@@ -1,0 +1,11 @@
+{
+  "name": "longge",
+  "owner": { "name": "龙哥" },
+  "plugins": [
+    {
+      "name": "longge-template",
+      "source": "./",
+      "description": "龙哥剪辑模板（授权版）：问答系列口播（中文 / 马来文 / 英文）。订阅后用 Gmail 开通。"
+    }
+  ]
+}

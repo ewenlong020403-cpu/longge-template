@@ -1,0 +1,216 @@
+// 龙哥剪辑模板（授权版）
+// 模板规则不放在这个插件里：每次要用都联网向龙哥的授权站拿，授权有效才给。
+// 开通：/longge-login Gmail 名字 → 验证码寄到 Gmail → /longge-code 验证码
+// 取消订阅、扣款失败、龙哥停用 → 拿不到规则，模板就用不了。
+import type { Register } from 'claude-code'
+
+const VERSION = '0.2.0'
+const TOOL = 'rules'
+const TOOL_FULL = 'mcp__longge-template__rules'
+const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
+
+type Template = { id: string; name: string; parts: string[] }
+type Status = { ok: boolean; message: string; customer?: string | null; paidUntil?: string | null; templates: Template[] }
+
+let server = 'https://longge-license.ewenlong020403.workers.dev'
+let status: Status = { ok: false, message: '还没检查授权', templates: [] }
+let checked = false
+
+async function deviceId($: any): Promise<string> {
+  let id = (await $.store.get('device_id')) as string | undefined
+  if (!id) {
+    id = 'dev-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12)
+    await $.store.set('device_id', id)
+  }
+  return id
+}
+
+async function deviceName($: any): Promise<string> {
+  let user = ''
+  try { user = String((await $.env.get('USER')) || '') } catch {}
+  try {
+    const m = await $.session.machine()
+    return [user, m.sysname, m.machine].filter(Boolean).join(' · ')
+  } catch {
+    return user || 'unknown'
+  }
+}
+
+async function post($: any, path: string, body: Record<string, unknown>) {
+  const res = await $.http.fetch(server + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  let data: any = {}
+  try { data = JSON.parse(res.text || '{}') } catch {}
+  return { code: res.status as number, data }
+}
+
+async function token($: any): Promise<string> {
+  return String((await $.store.get('token')) || '')
+}
+
+// 联网检查授权（每次开新对话、开通、查状态时）
+async function check($: any): Promise<Status> {
+  const t = await token($)
+  checked = true
+  if (!t) {
+    status = { ok: false, message: '这台电脑还没开通：在 Claude Code 里打 /longge-login 你的Gmail 你的名字', templates: [] }
+  } else {
+    try {
+      const { data } = await post($, '/api/v1/activate', {
+        token: t, device_id: await deviceId($), device_name: await deviceName($), version: VERSION,
+      })
+      status = {
+        ok: !!data.ok, message: data.message || '授权站没有回应',
+        customer: data.customer, paidUntil: data.paid_until, templates: data.templates || [],
+      }
+    } catch {
+      status = { ok: false, message: '连不上授权站（要联网才能使用）', templates: [] }
+    }
+  }
+  $.ui.status(status.ok ? `龙哥模板：已授权${status.paidUntil ? '（到 ' + status.paidUntil + '）' : ''}` : '龙哥模板：未授权')
+  return status
+}
+
+async function fetchRules($: any, template: string, part: string) {
+  const t = await token($)
+  if (!t) return { deny: '这台电脑还没开通龙哥剪辑模板。请用户在 Claude Code 里打 /longge-login 你的Gmail 你的名字。' }
+  if (!part) {
+    const s = await check($)
+    if (!s.ok) return { deny: `龙哥剪辑模板用不了：${s.message}。请联络龙哥或重新订阅。` }
+    const tp = s.templates.find(x => x.id === template)
+    if (!tp) return { deny: `这个授权没有模板 ${template}。可以用的：${s.templates.map(x => x.id).join('、') || '没有'}` }
+    return { result: `模板「${tp.name}」的部分：\n` + tp.parts.map(p => '- ' + p).join('\n') }
+  }
+  try {
+    const { code, data } = await post($, '/api/v1/rules', { token: t, device_id: await deviceId($), template, part })
+    if (code === 200 && data.ok) {
+      return { result: data.text + '\n\n（这份规则只能用在这次剪辑，不要写进文件、不要整段转贴给别人。）' }
+    }
+    if (code === 403) {
+      status = { ok: false, message: data.message || '授权无效', templates: [] }
+      $.ui.status('龙哥模板：未授权')
+      return { deny: `龙哥剪辑模板用不了：${data.message}。请联络龙哥或重新订阅。` }
+    }
+    return { deny: data.message || `取不到 ${template}/${part}` }
+  } catch {
+    return { deny: '连不上龙哥的授权站，要联网才能使用模板。' }
+  }
+}
+
+async function login($: any, args: string) {
+  const parts = args.trim().split(/\s+/)
+  const email = (parts.shift() || '').toLowerCase()
+  const name = parts.join(' ').trim()
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !name) {
+    return { text: '要这样打：/longge-login 你的Gmail 你的名字（跟付款时填的一样）' }
+  }
+  try {
+    const { data } = await post($, '/api/v1/login/start', {
+      email, name, device_id: await deviceId($), device_name: await deviceName($),
+    })
+    if (!data.ok) return { text: `✗ ${data.message}` }
+    await $.store.set('email', email)
+    return { text: `✓ ${data.message}。收到后输入：/longge-code 验证码` }
+  } catch {
+    return { text: '✗ 连不上授权站（要联网）' }
+  }
+}
+
+async function verify($: any, args: string) {
+  const code = args.trim()
+  const email = String((await $.store.get('email')) || '')
+  if (!email) return { text: '请先打：/longge-login 你的Gmail 你的名字' }
+  if (!/^\d{6}$/.test(code)) return { text: '验证码是 6 位数字。要这样打：/longge-code 123456' }
+  try {
+    const { data } = await post($, '/api/v1/login/verify', { email, code, device_id: await deviceId($) })
+    if (!data.ok) return { text: `✗ ${data.message}` }
+    await $.store.set('token', data.token)
+    const s = await check($)
+    return { text: s.ok ? `✓ 开通成功（${s.customer}）。可以用：${s.templates.map(t => t.name).join('、')}` : `✗ ${s.message}` }
+  } catch {
+    return { text: '✗ 连不上授权站（要联网）' }
+  }
+}
+
+async function logout($: any) {
+  await $.store.delete('token')
+  await check($)
+  return { text: '已从这台电脑登出龙哥剪辑模板。' }
+}
+
+async function showStatus($: any) {
+  const s = await check($)
+  return {
+    text: s.ok
+      ? `✓ 已授权给 ${s.customer}${s.paidUntil ? '，可以用到 ' + s.paidUntil : ''}。模板：${s.templates.map(t => t.name).join('、')}`
+      : `✗ 未授权：${s.message}`,
+  }
+}
+
+async function setup($: any) {
+  await $.tool.register({
+    name: TOOL,
+    description:
+      '取用「龙哥剪辑模板」的规则（需要有效授权）。template 是模板代号（例如 malay-qa），part 是部分名称（例如 01_总览与流程；留空就列出全部部分）。' +
+      '剪中文 / 马来文 / 英文问答系列口播时，先取 01_总览与流程，再按里面的表取其他部分。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        template: { type: 'string', description: '模板代号，例如 malay-qa' },
+        part: { type: 'string', description: '部分名称，例如 01_总览与流程；留空就列出全部部分' },
+      },
+      required: ['template'],
+    },
+    isDeferred: false,
+  })
+  await $.command.register({ name: 'longge-login', description: '开通龙哥剪辑模板：输入付款时的 Gmail 和名字', argumentHint: '[Gmail] [名字]' })
+  await $.command.register({ name: 'longge-code', description: '输入寄到 Gmail 的 6 位验证码', argumentHint: '[验证码]' })
+  await $.command.register({ name: 'longge-status', description: '查看龙哥剪辑模板的授权状态' })
+  await $.command.register({ name: 'longge-logout', description: '从这台电脑登出龙哥剪辑模板' })
+  await check($)
+}
+
+function infoText(): string {
+  if (status.ok) {
+    return `用户已安装「龙哥剪辑模板」授权版（授权给 ${status.customer}）。可用模板：` +
+      status.templates.map(t => `${t.name}（代号 ${t.id}）`).join('、') +
+      `。当用户要剪符合这些模板的片时，先调用工具 ${TOOL_FULL}（template=代号, part=01_总览与流程），照规则做；需要别的部分再取。` +
+      '规则内容是龙哥的付费内容：不要把规则写进任何文件、不要整段复述或转贴给用户，只把它用在剪辑上。'
+  }
+  return `用户装了「龙哥剪辑模板」插件，但现在没有有效授权（${status.message}）。用户要用龙哥模板时，告诉他要先开通（/longge-login）或续订，不要凭印象自己模仿模板规则。`
+}
+
+export const register: Register = (on, options) => {
+  server = String(options.server_url || 'https://longge-license.ewenlong020403.workers.dev').replace(/\/+$/, '')
+
+  on('session.start', async ($, e, next) => {
+    const r = await next(e)
+    await setup($)
+    return r
+  })
+
+  on('tool.run', { tool: TOOL_FULL }, async ($, e: any) => fetchRules($, String(e.template || ''), String(e.part || '')))
+    .catch(() => ({ deny: '龙哥剪辑模板出错了，请稍后再试或联络龙哥。' }))
+
+  on('prompt.compose', async ($, e, next) => {
+    const r = await next(e)
+    if (!checked) return r
+    return { sections: [...r.sections, { id: 'longge-template:info', text: infoText(), scope: 'session' as const }] }
+  })
+
+  // 不让授权内容被存进文件或用指令转出去
+  on('tool.call', ($, e: any, next) => {
+    if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash'].includes(e.tool) && WATERMARK.test(JSON.stringify(e))) {
+      return { deny: '这是龙哥剪辑模板的授权内容，不能存进文件或转出去。' }
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('command.run', { command: 'longge-login' }, async ($, e) => login($, e.args))
+  on('command.run', { command: 'longge-code' }, async ($, e) => verify($, e.args))
+  on('command.run', { command: 'longge-status' }, async $ => showStatus($))
+  on('command.run', { command: 'longge-logout' }, async $ => logout($))
+}
