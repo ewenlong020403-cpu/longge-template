@@ -3,8 +3,9 @@
 // 开通：/longge-login Gmail 名字 → 验证码寄到 Gmail → /longge-code 验证码
 // 取消订阅、扣款失败、龙哥停用 → 拿不到规则，模板就用不了。
 import type { Register } from 'claude-code'
+import { liveSessionStart, liveCompose, liveSubmit, liveToolCall, liveSessionEnd, liveOpenPanel } from './live'
 
-const VERSION = '0.2.0'
+const VERSION = '0.3.0'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
@@ -183,32 +184,81 @@ function infoText(): string {
   return `用户装了「龙哥剪辑模板」插件，但现在没有有效授权（${status.message}）。用户要用龙哥模板时，告诉他要先开通（/longge-login）或续订，不要凭印象自己模仿模板规则。`
 }
 
-export const register: Register = (on, options) => {
-  server = String(options.server_url || 'https://longge-license.ewenlong020403.workers.dev').replace(/\/+$/, '')
+// 龙哥AI剪辑器工作台（/longge-live）和授权部分接成一条链：工作台先看一眼，再交给授权部分。
+// 工作台出任何错，都照常走授权部分，不影响模板使用。
+async function chainSessionStart($: any, e: any, inner: (e2: any) => Promise<any>) {
+  let called = false, out: any
+  const wrapped = async (e2: any) => { called = true; out = await inner(e2); return out }
+  try { return await liveSessionStart($, e, wrapped) } catch (err) {
+    try { $.ui.log('longge-live: ' + String(err), { to: 'debug' }) } catch {}
+    return called ? out : inner(e)
+  }
+}
+async function chainCompose($: any, e: any, inner: (e2: any) => Promise<any>) {
+  let called = false, out: any
+  const wrapped = async (e2: any) => { called = true; out = await inner(e2); return out }
+  try { return await liveCompose($, e, wrapped) } catch (err) {
+    try { $.ui.log('longge-live: ' + String(err), { to: 'debug' }) } catch {}
+    return called ? out : inner(e)
+  }
+}
+async function chainSubmit($: any, e: any, inner: (e2: any) => Promise<any>) {
+  let called = false, out: any
+  const wrapped = async (e2: any) => { called = true; out = await inner(e2); return out }
+  try { return await liveSubmit($, e, wrapped) } catch (err) {
+    try { $.ui.log('longge-live: ' + String(err), { to: 'debug' }) } catch {}
+    return called ? out : inner(e)
+  }
+}
+async function chainToolCall($: any, e: any, inner: (e2: any) => Promise<any>) {
+  let called = false, out: any
+  const wrapped = async (e2: any) => { called = true; out = await inner(e2); return out }
+  try { return await liveToolCall($, e, wrapped) } catch (err) {
+    try { $.ui.log('longge-live: ' + String(err), { to: 'debug' }) } catch {}
+    return called ? out : inner(e)
+  }
+}
+async function chainSessionEnd($: any, e: any, inner: (e2: any) => Promise<any>) {
+  let called = false, out: any
+  const wrapped = async (e2: any) => { called = true; out = await inner(e2); return out }
+  try { return await liveSessionEnd($, e, wrapped) } catch (err) {
+    try { $.ui.log('longge-live: ' + String(err), { to: 'debug' }) } catch {}
+    return called ? out : inner(e)
+  }
+}
 
-  on('session.start', async ($, e, next) => {
-    const r = await next(e)
-    await setup($)
+export const register: Register = (on, options) => {
+  server = String((options && (options as any).server_url) || 'https://longge-license.ewenlong020403.workers.dev').replace(/\/+$/, '')
+
+  on('session.start', async ($, e, next) => chainSessionStart($, e, async (e2: any) => {
+    const r = await next(e2)
+    // 授权部分出错也不要连累工作台（反之亦然）
+    try { await setup($) } catch (err) { try { $.ui.log('longge-template: ' + String(err), { to: 'debug' }) } catch {} }
     return r
-  })
+  }))
 
   on('tool.run', { tool: TOOL_FULL }, async ($, e: any) => fetchRules($, String(e.template || ''), String(e.part || '')))
     .catch(() => ({ deny: '龙哥剪辑模板出错了，请稍后再试或联络龙哥。' }))
 
-  on('prompt.compose', async ($, e, next) => {
-    const r = await next(e)
+  on('prompt.compose', async ($, e, next) => chainCompose($, e, async (e2: any) => {
+    const r = await next(e2)
     if (!checked) return r
     return { sections: [...r.sections, { id: 'longge-template:info', text: infoText(), scope: 'session' as const }] }
-  })
+  }))
 
-  // 不让授权内容被存进文件或用指令转出去
+  on('prompt.submit', async ($, e, next) => chainSubmit($, e, (e2: any) => next(e2)))
+
+  // 不让授权内容被存进文件或用指令转出去（先挡，挡下来的工作台也不会当成剪辑动作）
   on('tool.call', ($, e: any, next) => {
     if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash'].includes(e.tool) && WATERMARK.test(JSON.stringify(e))) {
       return { deny: '这是龙哥剪辑模板的授权内容，不能存进文件或转出去。' }
     }
-    return next(e)
+    return chainToolCall($, e, (e2: any) => next(e2))
   }).catch(($, e, next) => next(e))
 
+  on('session.end', async ($, e, next) => chainSessionEnd($, e, (e2: any) => next(e2)))
+
+  on('command.run', { command: 'longge-live' }, async $ => liveOpenPanel($))
   on('command.run', { command: 'longge-login' }, async ($, e) => login($, e.args))
   on('command.run', { command: 'longge-code' }, async ($, e) => verify($, e.args))
   on('command.run', { command: 'longge-status' }, async $ => showStatus($))
