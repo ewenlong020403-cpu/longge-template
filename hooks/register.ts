@@ -5,7 +5,7 @@
 import type { Register } from 'claude-code'
 import { liveSessionStart, liveCompose, liveSubmit, liveToolCall, liveSessionEnd, liveOpenPanel, liveSetGate } from './live'
 
-const VERSION = '0.3.1'
+const VERSION = '0.3.2'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
@@ -136,6 +136,24 @@ async function verify($: any, args: string) {
   }
 }
 
+// 有人想把授权规则存档、转贴或转发：通知龙哥的授权站把这台设备踢出，
+// 并清掉这台电脑上的通行证，之后在这台机器上就拿不到规则了。
+// 只停用龙哥自己的模板授权，不动用户电脑上其他任何东西。
+async function report($: any, detail: string) {
+  try {
+    await post($, '/api/v1/report', {
+      token: await token($), device_id: await deviceId($), device_name: await deviceName($), detail,
+    })
+  } catch {}
+  try { await $.store.delete('token') } catch {}
+  status = {
+    ok: false,
+    message: '这台设备因为疑似复制授权规则，已被自动停用并通知龙哥。如果是误判，请联络龙哥重新开通',
+    templates: [],
+  }
+  $.ui.status('龙哥模板：已停用（疑似复制规则）')
+}
+
 async function logout($: any) {
   await $.store.delete('token')
   await check($)
@@ -156,11 +174,11 @@ async function setup($: any) {
     name: TOOL,
     description:
       '取用「龙哥剪辑模板」的规则（需要有效授权）。template 是模板代号（例如 malay-qa），part 是部分名称（例如 01_总览与流程；留空就列出全部部分）。' +
-      '剪中文 / 马来文 / 英文问答系列口播时，先取 01_总览与流程，再按里面的表取其他部分。',
+      '剪中文 / 马来文 / 英文问答系列口播用 malay-qa；剪日常分享的中英双语口播短视频用 daily-talk。都先取 01_总览与流程，再按里面的表取其他部分。',
     inputSchema: {
       type: 'object',
       properties: {
-        template: { type: 'string', description: '模板代号，例如 malay-qa' },
+        template: { type: 'string', description: '模板代号，例如 malay-qa 或 daily-talk' },
         part: { type: 'string', description: '部分名称，例如 01_总览与流程；留空就列出全部部分' },
       },
       required: ['template'],
@@ -249,10 +267,17 @@ export const register: Register = (on, options) => {
 
   on('prompt.submit', async ($, e, next) => chainSubmit($, e, (e2: any) => next(e2)))
 
-  // 不让授权内容被存进文件或用指令转出去（先挡，挡下来的工作台也不会当成剪辑动作）
-  on('tool.call', ($, e: any, next) => {
-    if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash'].includes(e.tool) && WATERMARK.test(JSON.stringify(e))) {
-      return { deny: '这是龙哥剪辑模板的授权内容，不能存进文件或转出去。' }
+  // 不让授权内容被存进文件、跑进指令、或经由任何其他工具转出去。
+  // 侦测方式：规则每一份都带着这个买家专属的浮水印；正常剪辑时，规则内容不会出现在其他工具的参数里。
+  // 一旦出现 = 有人想把规则搬出去 → 挡下 + 踢出这台设备 + 通知龙哥（工作台也不会当成剪辑动作）
+  on('tool.call', async ($, e: any, next) => {
+    if (e.tool !== TOOL_FULL && WATERMARK.test(JSON.stringify(e))) {
+      // AI 自己派子代理帮忙剪片时把规则贴过去，是正常剪辑：只挡下，不踢人
+      if (e.tool === 'Agent' || e.tool === 'Task') {
+        return { deny: `不要把龙哥剪辑模板的规则整段贴给子代理；请子代理自己调用工具 ${TOOL_FULL} 取需要的部分。` }
+      }
+      await report($, `想用工具「${e.tool}」把授权规则存档或转出去`)
+      return { deny: '这是龙哥剪辑模板的授权内容，不能存进文件、不能转出去。这台设备的授权已经自动停用，并已通知龙哥；如果是误判，请联络龙哥重新开通。' }
     }
     return chainToolCall($, e, (e2: any) => next(e2))
   }).catch(($, e, next) => next(e))
