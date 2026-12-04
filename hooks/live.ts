@@ -26,6 +26,27 @@ function useProject(d: string, fresh = true) {
   sid = 'S' + Date.now().toString(36); events = []; dur = 0; step = -1
   seen.clear(); mtimes.clear(); lastVideo = ''
 }
+// ---------- 授权门槛：没付费打不开工作台；只显示用授权模板剪的项目 ----------
+type Gate = { ok: boolean; templates: { id: string; name: string }[] }
+let gate: () => Gate = () => ({ ok: false, templates: [] })
+export function liveSetGate(g: () => Gate) { gate = g }
+const MARKER = '/.longge_template'
+let sessionTpl = ''                                // 这次对话取过规则的模板代号
+let sessCwd = ''
+const tplOk = (id: string) => gate().templates.some(t => t.id === id)
+async function okProject($: any, d: string): Promise<boolean> {
+  if (!gate().ok || !d) return false
+  const id = String(await $.fs.read(d + MARKER).catch(() => '')).trim()
+  if (tplOk(id)) return true
+  $.ui.status('龙哥AI剪辑器：这个项目不是用你开通的模板剪的，工作台不显示')
+  return false
+}
+// 用授权模板剪的项目 → 在项目里留一个记号，工作台才会显示它
+async function claim($: any, d: string) {
+  if (!sessionTpl || !tplOk(sessionTpl) || !d) return
+  const id = String(await $.fs.read(d + MARKER).catch(() => '')).trim()
+  if (!id) await $.fs.write(d + MARKER, sessionTpl).catch(() => {})
+}
 let lastVideo = ''
 let writing = false
 let dirty = false
@@ -101,6 +122,7 @@ async function readTable($: any, path: string) {
   try { data = JSON.parse(await $.fs.read(path)) } catch { return }
   const name = base(path).toLowerCase()
   const proj = dirOf(path)
+  if (!(await okProject($, proj))) return
   useProject(proj)
   const pk = proj + '|'
   const lanes = name === 'timeline.json' ? ['lv'] : (name === 'layout.json' || name === 'captions.json') ? ['lc', 'lm'] : (name === 'events.json' || name === 'sfx.json') ? ['ls'] : []
@@ -930,16 +952,19 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
 
 export async function liveSessionStart($: any, e: any, next: any) {
     const r = await next(e)
-    await $.command.register({ name: 'longge-live', description: '打开龙哥AI剪辑器的直播面板（看 AI 剪辑过程）' })
+    await $.command.register({ name: 'longge-live', description: '打开龙哥AI剪辑器工作台（看 AI 剪辑过程、直接在轨道上改）' })
+    if (!gate().ok) return r                       // 没开通 / 订阅停了：工作台不启动
+    sessCwd = String(e.cwd || '')
     await home($)
     let last = ''
     try { last = String(await $.fs.read((await home($)) + '/project.txt')).trim() } catch {}
     const lastOk = last && await $.fs.stat(last + '/timeline.json').then(() => true).catch(() => false)
     const cwdOk = e.cwd && await $.fs.stat(e.cwd + '/timeline.json').then(() => true).catch(() => false)
-    if (cwdOk) useProject(e.cwd, false)          // 在项目资料夹里开 Claude → 就用这个
-    else if (lastOk) { useProject(last, false); savedProj = last }   // 不然接着显示上次剪的项目
-    else if (e.cwd) useProject(e.cwd, false)
-    if (cwdOk || lastOk) await rescan($).catch(() => {})
+    const cwdIn = cwdOk && await okProject($, e.cwd)
+    const lastIn = !cwdIn && lastOk && await okProject($, last)
+    if (cwdIn) useProject(e.cwd, false)          // 在项目资料夹里开 Claude → 就用这个
+    else if (lastIn) { useProject(last, false); savedProj = last }   // 不然接着显示上次剪的项目
+    if (cwdIn || lastIn) await rescan($).catch(() => {})
     startWatcher($)
     startBridge($)
     status($)
@@ -953,11 +978,15 @@ export async function liveOpenPanel($: any) {
 
 export async function liveCompose($: any, e: any, next: any) {
     const r = await next(e)
-    return { sections: [...r.sections, { id: 'longge-live:rule', text: RULE, scope: 'session' as const }] }
+    if (!gate().ok) return r
+    const names = gate().templates.map(t => `「${t.name}」（代号 ${t.id}）`).join('、')
+    const only = `\n【工作台只给授权模板用】这位用户开通的模板是 ${names}。工作台只显示用这些模板剪的项目：剪片前一定先用 mcp__longge-template__rules 取这个模板的规则，再在项目资料夹建剪辑表，工作台才会显示。用户要剪不是这些模板的片时，告诉他工作台只能用在他开通的模板，不要替他建剪辑表或 .longge_template 记号来绕过。`
+    return { sections: [...r.sections, { id: 'longge-live:rule', text: RULE + only, scope: 'session' as const }] }
 }
 
   // 用户讲的话 → 「龙哥的指令」；剪贴板里有界面存的标记 → 自动附在这句话后面交给 AI
 export async function liveSubmit($: any, e: any, next: any) {
+    if (!gate().ok) return next(e)
     let text = e.text
     if (text && !/^\s*[\/<]/.test(text)) {
       let block = ''
@@ -985,6 +1014,7 @@ export async function liveSubmit($: any, e: any, next: any) {
 }
 
 export async function liveToolCall($: any, e: any, next: any) {
+    if (!gate().ok) return next(e)
     const tool = String(e.tool)
     // 做之前：先让代理去「做」
     if (tool === 'Bash' && typeof e.command === 'string') {
@@ -1001,12 +1031,15 @@ export async function liveToolCall($: any, e: any, next: any) {
     }
 
     const ran = await next(e)
+    // 取到授权模板的规则 → 记住这次对话剪的是哪个模板
+    if (/longge-template__rules/.test(tool) && e.part && tplOk(String(e.template || '')) && !(ran && (ran.deny || ran.error))) sessionTpl = String(e.template)
 
     // 做完以后：剪辑表写好了 → 把里面的决定一个个推出去
     try {
       if ((tool === 'Write' || tool === 'Edit') && typeof e.file_path === 'string' && WATCH.test(e.file_path)) {
         const st = await $.fs.stat(e.file_path).catch(() => null)
         if (st) mtimes.set(e.file_path, st.mtimeMs)
+        await claim($, dirOf(e.file_path))
         await readTable($, e.file_path)
       } else if (tool === 'Bash') {
         if (typeof e.command === 'string') {
@@ -1018,8 +1051,12 @@ export async function liveToolCall($: any, e: any, next: any) {
           }
           if (d && (d.startsWith('/') || /^[A-Za-z]:[\\/]/.test(d))) {
             const st = await $.fs.stat(d + '/timeline.json').catch(() => null)
-            if (st) useProject(d)
+            if (st) { await claim($, d); if (await okProject($, d)) useProject(d) }
           }
+        }
+        // 用程序在开对话的资料夹写剪辑表（没有 cd）也认得
+        if (!projects.size && sessCwd && await $.fs.stat(sessCwd + '/timeline.json').then(() => true).catch(() => false)) {
+          await claim($, sessCwd); if (await okProject($, sessCwd)) useProject(sessCwd)
         }
         await rescan($)
       }

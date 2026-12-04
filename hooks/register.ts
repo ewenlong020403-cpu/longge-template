@@ -3,9 +3,9 @@
 // 开通：/longge-login Gmail 名字 → 验证码寄到 Gmail → /longge-code 验证码
 // 取消订阅、扣款失败、龙哥停用 → 拿不到规则，模板就用不了。
 import type { Register } from 'claude-code'
-import { liveSessionStart, liveCompose, liveSubmit, liveToolCall, liveSessionEnd, liveOpenPanel } from './live'
+import { liveSessionStart, liveCompose, liveSubmit, liveToolCall, liveSessionEnd, liveOpenPanel, liveSetGate } from './live'
 
-const VERSION = '0.3.0'
+const VERSION = '0.3.1'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
@@ -228,6 +228,7 @@ async function chainSessionEnd($: any, e: any, inner: (e2: any) => Promise<any>)
 }
 
 export const register: Register = (on, options) => {
+  liveSetGate(() => ({ ok: status.ok, templates: status.templates.map(t => ({ id: t.id, name: t.name })) }))
   server = String((options && (options as any).server_url) || 'https://longge-license.ewenlong020403.workers.dev').replace(/\/+$/, '')
 
   on('session.start', async ($, e, next) => chainSessionStart($, e, async (e2: any) => {
@@ -258,7 +259,12 @@ export const register: Register = (on, options) => {
 
   on('session.end', async ($, e, next) => chainSessionEnd($, e, (e2: any) => next(e2)))
 
-  on('command.run', { command: 'longge-live' }, async $ => liveOpenPanel($))
+  // 工作台只给有效授权用：没付费打不开
+  on('command.run', { command: 'longge-live' }, async $ => {
+    if (!status.ok) await check($)
+    if (!status.ok) return { text: `✗ 龙哥AI剪辑器工作台要先开通才能用：${status.message}。订阅后打 /longge-login 你的Gmail 你的名字。` }
+    return liveOpenPanel($)
+  })
   on('command.run', { command: 'longge-login' }, async ($, e) => login($, e.args))
   on('command.run', { command: 'longge-code' }, async ($, e) => verify($, e.args))
   on('command.run', { command: 'longge-status' }, async $ => showStatus($))
