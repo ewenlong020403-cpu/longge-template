@@ -1754,7 +1754,7 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
   function stage(){if(typeof EXLAST!=='undefined'&&EXLAST)return 3;if(hasVideo)return 2;if(started||ALL.length)return 1;return 0}
   function draw(){const k=stage();if(k===lastStage)return;lastStage=k;
     flow.innerHTML=FL.map((t,i)=>`<span class="${i<k?'done':i==k?'now':''}${i==0||i==3?' click':''}" data-i="${i}"><i>${i<k?'✓':i+1}</i>${t}</span>`).join('<b>›</b>');
-    if(!hasVideo){wait.style.display='';wait.innerHTML=k==0
+    if(!hasVideo&&!$('v').dataset.raw){wait.style.display='';wait.innerHTML=k==0
       ?`<div class="go"><b style="font-size:20px">还没有影片</b><div class="bigstart" id="bigstart">＋ 新剪一支</div><div class="how"><em>① 放素材</em><em>② 选模板</em><em>③ 按开始</em></div><small style="display:block;margin-top:10px">AI 剪的过程会出现在下面的时间线，剪好会在这里播放</small></div>`
       :`<div class="go"><b style="font-size:18px">AI 正在剪…</b><small>第一版剪好会在这里自动播放<br>剪的过程看下面的时间线和左边的进度</small></div>`;
       const bs=$('bigstart');bs&&bs.addEventListener('click',e=>{e.stopPropagation();$('newjob').click()})}}
@@ -2497,5 +2497,146 @@ let AISTATE='idle';
 })();
 </script>
 
+<style>
+/* ---------- 预览不黑屏：原素材先看、播不出来会说明 ---------- */
+.vmsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:30;max-width:86%;padding:12px 16px;border-radius:12px;background:rgba(12,12,16,.86);border:1px solid rgba(255,255,255,.14);color:#eee;font-size:13px;line-height:1.6;text-align:center;display:none;pointer-events:none;backdrop-filter:blur(6px)}
+.vmsg.on{display:block}.vmsg b{display:block;font-size:14px;margin-bottom:2px}.vmsg .spin{display:inline-block;width:12px;height:12px;border:2px solid #666;border-top-color:#f5c451;border-radius:50%;animation:vsp 1s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes vsp{to{transform:rotate(360deg)}}
+.rawtag{position:absolute;left:10px;top:10px;z-index:29;padding:4px 9px;border-radius:999px;background:rgba(0,0,0,.62);color:#f5c451;font-size:12px;display:none;pointer-events:none}
+.rawtag.on{display:block}
+</style>
+<script>
+/* ---------- 预览不黑屏 ----------
+   1) Safari 不准网页直接读电脑里的影片和字体（只读得到工作台自己资料夹的档）→ 改走插件的本机小通道 http://127.0.0.1
+   2) 还没剪出片时先放原素材，不是一片黑
+   3) 影片播不出来：先换小通道，再请插件转一份一定播得出来的 H.264，最后才说明原因 */
+(function(){
+  const v=$('v');if(!v)return;
+  const SAFARI=/^((?!chrome|chromium|crios|edg|opr|android).)*safari/i.test(navigator.userAgent);
+  const HERE=location.href.replace(/[?#].*$/,'').replace(/[^/]*$/,'');
+  function viaBridge(u){
+    if(typeof u!=='string'||!u.startsWith('file://')||!BRIDGE||!window.__LGKEY||u.startsWith(HERE))return u;
+    const i=u.indexOf('?'),q=i>=0?u.slice(i+1):'',p=decodeURIComponent((i>=0?u.slice(0,i):u).replace(/^file:\/\/\/(?=[A-Za-z]:)/,'').replace(/^file:\/\//,''));
+    return 'http://127.0.0.1:'+BRIDGE+'/f?k='+encodeURIComponent(window.__LGKEY)+'&p='+encodeURIComponent(p)+(q?'&'+q:'');
+  }
+  window.__viaBridge=viaBridge;
+  function fix(o,d){if(!o||typeof o!=='object'||d>3)return o;for(const k in o){const x=o[k];if(typeof x==='string'&&x.startsWith('file://'))o[k]=viaBridge(x);else if(x&&typeof x==='object')fix(x,d+1)}return o}
+  const fr=document.querySelector('.fzin')||$('frame');
+  const msg=document.createElement('div');msg.className='vmsg';fr.parentNode.appendChild(msg);
+  const tag=document.createElement('div');tag.className='rawtag';tag.innerHTML='<span class="spin" style="display:inline-block;width:10px;height:10px;border:2px solid #666;border-top-color:#f5c451;border-radius:50%;animation:vsp 1s linear infinite;vertical-align:-1px;margin-right:6px"></span>先放原素材 · AI 正在剪，剪好会自动换上';fr.parentNode.appendChild(tag);
+  function say(h){if(h){msg.innerHTML=h;msg.classList.add('on')}else msg.classList.remove('on')}
+  let CUR=null,tried={};   // 现在画面放的是哪个档：{path,kind,proxy}
+  function useRaw(ev){CUR={path:ev.path,kind:'src',proxy:!!ev.proxy};tried={};v.dataset.raw='1';v.src=ev.url;v.loop=true;v.muted=true;v.play().catch(()=>{});
+    const w=$('wait');if(w)w.style.display='none';tag.classList.add('on');say('')}
+  const _hp=handle;handle=function(ev){
+    if(SAFARI)fix(ev,0);
+    if(ev.type=='srcpreview'){if(!hasVideo&&ev.url)useRaw(ev);return}
+    if(ev.type=='proxy'){
+      if(ev.state=='busy')say('<span class="spin"></span>'+(ev.msg||'正在转成可以看的预览…'));
+      else if(ev.state=='fail')say('<b>这支影片在这里播不出来</b>'+(ev.msg||'')+'<br>剪片不受影响，导出的成片照样会好');
+      else say('');return}
+    if(ev.type=='preview'){
+      if(v.dataset.raw){delete v.dataset.raw;v.removeAttribute('src');hasVideo=false}
+      tag.classList.remove('on');CUR={path:ev.path,kind:'preview',proxy:!!ev.proxy};tried={};say('')}
+    return _hp(ev)};
+  v.addEventListener('loadeddata',()=>say(''));
+  v.addEventListener('error',()=>{
+    const src=v.getAttribute('src')||'';if(!src||!CUR)return;
+    if(src.startsWith('file://')&&BRIDGE&&window.__LGKEY&&!tried.bridge){tried.bridge=1;const keepT=v.currentTime;v.src=viaBridge(src);v.addEventListener('loadedmetadata',()=>{try{v.currentTime=keepT}catch(e){}},{once:true});v.play().catch(()=>{});return}
+    if(!CUR.proxy&&!tried.proxy&&CUR.path&&typeof LGPOST==='function'){tried.proxy=1;say('<span class="spin"></span>这个影片格式浏览器播不出来，正在转一份可以看的预览…');LGPOST({proxy:CUR.path,kind:CUR.kind}).then(ok=>{if(!ok){tried.proxy=0;say('<b>还没连上插件</b>等一下会自动再试')}});return}
+    say('<b>预览播不出来</b>'+(SAFARI?'建议装 Google Chrome 再打开工作台（打 /longge-live）':'可以按「导出成片」直接看成品'));
+  });
+  // 插件的小通道比面板晚连上：连上以后自动再试一次
+  setInterval(()=>{if(v.error&&CUR&&BRIDGE&&window.__LGKEY&&(!tried.bridge&&(v.getAttribute('src')||'').startsWith('file://')||!tried.proxy))v.dispatchEvent(new Event('error'))},2500);
+})();
+</script>
+<style>
+/* ---------- AI 正在做：图示看流程，不看代码 ---------- */
+.flowc{margin-top:14px;border:1px solid var(--line2,#2a3340);border-radius:14px;background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.01));padding:12px 12px 10px;display:none}
+.flowc.on{display:block}
+.flowc .fh{display:flex;align-items:center;gap:7px;font-size:12px;color:#9aa4b2;letter-spacing:.02em}
+.flowc .fh i{width:7px;height:7px;border-radius:50%;background:#4ade80;box-shadow:0 0 0 0 rgba(74,222,128,.6);animation:fpulse 1.4s infinite}
+.flowc.idle .fh i{background:#6b7280;animation:none}
+.flowc .fh b{color:#e8ecf1;font-weight:600}.flowc .fh em{margin-left:auto;font-style:normal;font-variant-numeric:tabular-nums}
+@keyframes fpulse{70%{box-shadow:0 0 0 7px rgba(74,222,128,0)}100%{box-shadow:0 0 0 0 rgba(74,222,128,0)}}
+.flowc .now{display:flex;gap:11px;align-items:center;margin:10px 0 9px}
+.flowc .ic{flex:none;width:46px;height:46px;border-radius:13px;display:grid;place-items:center;color:#f5c451;background:radial-gradient(120% 120% at 30% 20%,rgba(245,196,81,.22),rgba(245,196,81,.05));border:1px solid rgba(245,196,81,.35);position:relative}
+.flowc:not(.idle) .ic::after{content:'';position:absolute;inset:-4px;border-radius:16px;border:2px solid transparent;border-top-color:rgba(245,196,81,.7);animation:vsp 1.6s linear infinite}
+.flowc .ic svg{width:24px;height:24px}
+.flowc .say{font-size:14px;line-height:1.4;color:#eef1f5}.flowc .say small{display:block;font-size:11.5px;color:#8b95a3;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px}
+.flowc .trail{display:flex;gap:5px;align-items:center;min-height:26px;overflow:hidden}
+.flowc .trail span{flex:none;width:24px;height:24px;border-radius:7px;display:grid;place-items:center;color:#9aa4b2;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);position:relative;animation:fin .35s ease}
+.flowc .trail span svg{width:13px;height:13px}
+.flowc .trail span::after{content:'✓';position:absolute;right:-3px;bottom:-4px;font-size:9px;color:#4ade80}
+.flowc .trail b{flex:none;color:#3a4350;font-weight:400}
+@keyframes fin{from{opacity:0;transform:translateX(8px) scale(.8)}}
+.flowc .map{display:flex;align-items:center;margin-top:9px;padding-top:9px;border-top:1px dashed rgba(255,255,255,.08)}
+.flowc .map span{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;color:#4b5563;border:1px solid #2a3340;background:#0e1217}
+.flowc .map span svg{width:11px;height:11px}
+.flowc .map span.done{color:#4ade80;border-color:rgba(74,222,128,.4)}
+.flowc .map span.act{color:#0b0d10;background:#f5c451;border-color:#f5c451;box-shadow:0 0 10px rgba(245,196,81,.5)}
+.flowc .map u{flex:1;height:1px;background:#2a3340;text-decoration:none}.flowc .map u.done{background:rgba(74,222,128,.45)}
+.flowc .mapl{font-size:11px;color:#8b95a3;margin-top:5px}
+</style>
+<script>
+/* AI 每做一步（插件送来的 flow 事件）→ 一个图示 + 一句白话；下面一排是做过的步骤，最下面是整支片的九个阶段 */
+(function(){
+  const side=document.querySelector('.side.l');if(!side)return;
+  const P='fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
+  const I={
+    mic:`<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>`,
+    film:`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>`,
+    eye:`<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>`,
+    check:`<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 11l3 3 5-6"/>`,
+    note:`<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>`,
+    text:`<path d="M4 6V4h16v2M12 4v16M9 20h6"/>`,
+    palette:`<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" opacity=".35"/>`,
+    wave:`<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2"/>`,
+    cut:`<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.5 8.5L20 20M8.5 15.5L20 4"/>`,
+    gear:`<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>`,
+    box:`<path d="M3 7l9-4 9 4-9 4-9-4zM3 7v10l9 4 9-4V7M12 11v10"/>`,
+    globe:`<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/>`,
+    search:`<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>`,
+    folder:`<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`,
+    doc:`<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>`,
+    pen:`<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>`,
+    book:`<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5M9 7h6"/>`,
+    team:`<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M15 14c3 0 6 1.5 6 4.5"/>`,
+    list:`<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>`,
+    ask:`<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/>`,
+    spark:`<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>`,
+    up:`<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v4h16v-4"/>`
+  };
+  const svg=k=>`<svg viewBox="0 0 24 24" ${P}>${I[k]||I.spark}</svg>`;
+  // 九个阶段（跟左边进度同一套）
+  const ST=[['eye','看素材 + 转写'],['book','挑每句最好的一遍'],['cut','剪空白和重讲'],['text','上字幕'],['spark','加动效'],['note','配音效 + 混音'],['palette','调色'],['check','逐帧审核'],['up','导出']];
+  const card=document.createElement('div');card.className='flowc idle';
+  card.innerHTML=`<div class="fh"><i></i><b>AI 正在做</b><em></em></div><div class="now"><div class="ic"></div><div class="say"></div></div><div class="trail"></div>
+    <div class="map">${ST.map((s,i)=>(i?'<u></u>':'')+`<span title="${s[1]}">${svg(s[0])}</span>`).join('')}</div><div class="mapl"></div>`;
+  side.appendChild(card);
+  const q=s=>card.querySelector(s);let cur=null,startAt=0,steps=0,stepI=-1,trail=[];
+  const esc=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  function drawMap(){const sp=card.querySelectorAll('.map span'),us=card.querySelectorAll('.map u');
+    sp.forEach((e,i)=>e.className=i<stepI?'done':i==stepI?'act':'');us.forEach((e,i)=>e.className=i<stepI?'done':'');
+    q('.mapl').textContent=stepI>=0?`第 ${Math.min(stepI+1,9)} / 9 阶段 · ${ST[Math.min(stepI,8)][1]}`:'整支片 9 个阶段'}
+  function show(ev,live){
+    if(cur){trail.push(cur);if(trail.length>7)trail.shift()}
+    cur={k:ev.k,say:ev.say};steps++;
+    q('.ic').innerHTML=svg(ev.k);q('.say').innerHTML=esc(ev.say)+(ev.f?`<small>${esc(ev.f)}</small>`:'');
+    q('.trail').innerHTML=trail.length?trail.map(x=>`<span title="${esc(x.say)}">${svg(x.k)}</span>`).join(''):'<b>刚开始</b>';
+    if(live){startAt=ev.t||Date.now();card.classList.add('on');card.classList.remove('idle');q('.fh b').textContent='AI 正在做'}
+  }
+  function tick(){if(card.classList.contains('idle')||!startAt){q('.fh em').textContent=steps?`做了 ${steps} 步`:'';return}
+    const s=Math.max(0,Math.round((Date.now()-startAt)/1000));q('.fh em').textContent=s<3?'':`${s} 秒`}
+  setInterval(tick,1000);
+  const _hf=handle;handle=function(ev){
+    if(ev.type=='flow'){const live=ev.t&&Date.now()-ev.t<90000;show(ev,live);return}
+    if(ev.type=='step'){stepI=Math.max(stepI,ev.i|0);drawMap()}
+    if(ev.type=='ai'){if(ev.state=='busy'){card.classList.add('on');card.classList.remove('idle');q('.fh b').textContent='AI 正在做';if(!cur)show({k:'spark',say:'思考、准备下一步',t:Date.now()},true)}
+      else{card.classList.add('idle');q('.fh b').textContent=ev.state=='stopped'?'AI 停下来了':'AI 做完这一轮';startAt=0;if(!cur){card.classList.remove('on')}}}
+    return _hf(ev)};
+  drawMap();
+})();
+</script>
 </body>
 </html>

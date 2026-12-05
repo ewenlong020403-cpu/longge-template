@@ -14,8 +14,8 @@ let seq = 0
 let events: Ev[] = []
 let dur = 0
 let step = -1
-// 素材、进度、版本这几种「状态」事件一定要留着：剪很多次以后旧事件会被切掉，不留的话重开面板素材框变空、进度变 0、换素材找不到档
-const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur', 'capfont', 'capbehind'])
+// 素材、进度、版本、预览影片这几种「状态」事件一定要留着：剪很多次以后旧事件会被切掉，不留的话重开面板素材框变空、进度变 0、换素材找不到档、画面变黑
+const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur', 'capfont', 'capbehind', 'preview', 'srcpreview'])
 const pinned = new Map<string, Ev>()
 const seen = new Map<string, string>()          // 每个剪辑决定的指纹，避免重复
 const mtimes = new Map<string, number>()        // 盯着的文件上次改动时间
@@ -27,8 +27,10 @@ function useProject(d: string, fresh = true) {
   projects.clear(); projects.add(d)
   if (!fresh || !had) return
   sid = 'S' + Date.now().toString(36); events = []; dur = 0; step = -1
-  seen.clear(); mtimes.clear(); lastVideo = ''; pinned.clear()
+  seen.clear(); mtimes.clear(); lastVideo = ''; lastSrc = ''; pinned.clear()
 }
+// 「新剪一支」交给 AI 的素材：AI 会在素材旁边建项目资料夹 → 插件自己去那里找（不靠 AI 的指令长什么样）
+let jobFiles: string[] = [], jobAt = 0, lastSrc = ''
 // ---------- 授权门槛：没付费打不开工作台；只显示用授权模板剪的项目 ----------
 type Gate = { ok: boolean; templates: { id: string; name: string }[] }
 let gate: () => Gate = () => ({ ok: false, templates: [] })
@@ -194,6 +196,74 @@ async function readTable($: any, path: string) {
   status($)
 }
 
+// AI 常把剪好的片放进这些资料夹（不一定放项目最上层）
+const OUT_DIRS = ['成片', 'renders', 'render', 'output', 'outputs', 'out', 'export', 'exports', 'preview', 'previews', '输出', '预览', '导出']
+const VID_RE = /\.(mp4|mov|m4v|webm|mkv)$/i
+// 还没剪出片时先放的「原素材」：项目素材资料夹 → 剪辑表第一段 → 新剪一支交给 AI 的档
+async function firstSource($: any, proj: string): Promise<string> {
+  for (const sub of ['素材', 'media', 'footage', 'raw', '原素材']) {
+    const L: any[] = await $.fs.list(proj + '/' + sub).catch(() => [])
+    const f = L.find(it => it.kind !== 'dir' && VID_RE.test(it.name) && !it.name.startsWith('.'))
+    if (f) return proj + '/' + sub + '/' + f.name
+  }
+  try {
+    const tl = JSON.parse(String(await $.fs.read(proj + '/timeline.json')))
+    const src = String((Array.isArray(tl) ? tl : tl.segments || [])[0]?.src || '')
+    for (const c of [src, proj + '/' + src, proj + '/素材/' + src]) if (src && VID_RE.test(c) && await $.fs.stat(c).then(() => true).catch(() => false)) return c
+  } catch {}
+  return jobFiles.find(f => VID_RE.test(f)) || ''
+}
+// 找出 AI 正在剪的项目：指令里提到的资料夹、新剪一支的素材旁边新建的资料夹（有 timeline.json 的）
+async function discover($: any, cmd: string) {
+  const H = (await home($)).replace(/[\\/]\.longge-live$/, '')
+  const cands = new Set<string>()
+  for (const m of String(cmd || '').slice(0, 20000).matchAll(/"([^"]+)"|'([^']+)'|([^\s"'|;&<>()]+)/g)) {
+    let x = (m[1] || m[2] || m[3] || '').replace(/^(~|\$HOME)(?=[\\/])/, H)
+    if (!(x.startsWith('/') || /^[A-Za-z]:[\\/]/.test(x)) || x.length < 3) continue
+    x = x.replace(/[\\/]+$/, '')
+    cands.add(x); cands.add(dirOf(x)); cands.add(dirOf(dirOf(x)))
+  }
+  if (jobAt) for (const f of jobFiles) {
+    const r = dirOf(f); cands.add(r)
+    for (const it of await $.fs.list(r).catch(() => [])) if (it.kind === 'dir' && !String(it.name).startsWith('.')) cands.add(r + '/' + it.name)
+  }
+  let best = '', bt = 0
+  for (const d of cands) {
+    if (!d || projects.has(d)) continue
+    const st = await $.fs.stat(d + '/timeline.json').catch(() => null)
+    if (st && st.mtimeMs > bt) { bt = st.mtimeMs; best = d }
+  }
+  if (!best) return
+  // 已经在显示一个项目：只有「新剪一支」之后新建的项目才换过去（AI 去看旧项目当参考时不会跳走）
+  if (projects.size && !(jobAt && bt > jobAt)) return
+  await claim($, best)
+  if (await okProject($, best)) useProject(best)
+}
+// 浏览器播不出来的影片（ProRes、Windows 上的 HEVC、怪格式）→ 转一份一定播得出来的 H.264 小档给面板看
+const proxyBusy = new Set<string>()
+async function makeProxy($: any, raw: string) {
+  let P: any = {}
+  try { P = JSON.parse(raw) } catch { return }
+  if (P.key !== BKEY || !gate().ok) return
+  const src = String(P.proxy || ''), kind = P.kind === 'src' ? 'srcpreview' : 'preview'
+  if (!VID_RE.test(src) && !/\.(avi|mts|mxf)$/i.test(src)) return
+  const st = await $.fs.stat(src).catch(() => null)
+  if (!st) { emit($, { type: 'proxy', state: 'fail', msg: '找不到这个影片档（被移走了？）' }); await flush($); return }
+  const out = (await home($)) + '/proxy/' + hashStr(src + '|' + st.mtimeMs + '|' + st.size) + '.mp4'
+  const done = () => { emit($, { type: kind, path: src, url: fileUrl(out) + '?v=' + st.mtimeMs, name: base(src), proxy: true }); emit($, { type: 'proxy', state: 'done' }) }
+  if (await $.fs.stat(out).then((x: any) => x.size > 2048).catch(() => false)) { done(); await flush($); return }
+  if (proxyBusy.has(out)) return
+  proxyBusy.add(out)
+  emit($, { type: 'proxy', state: 'busy', msg: '这个影片格式浏览器播不出来，正在转一份可以看的预览…' }); await flush($)
+  try {
+    await $.fs.write(dirOf(out) + '/.keep', '')
+    const tmp = out.replace(/\.mp4$/, '.tmp.mp4')
+    const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-vf', "scale='trunc(min(720,iw)/2)*2':-2", '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', tmp], { timeoutMs: 1800000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+    if (r.exitCode === 0) { await $.fs.rename(tmp, out); done() }
+    else emit($, { type: 'proxy', state: 'fail', msg: '转不出可以看的预览：' + String(r.stderr || '').slice(-160) })
+  } finally { proxyBusy.delete(out); await flush($) }
+}
+
 // Bash 跑完以后：看看盯着的剪辑表和输出的影片有没有变
 async function rescan($: any) {
   for (const proj of projects) {
@@ -218,13 +288,23 @@ async function rescan($: any) {
       } catch {}
     }
     try {
-      const list: any[] = await $.fs.list(proj)
       let best = '', bt = 0
-      for (const it of list) {
-        if (it.kind === 'dir' || !/\.(mp4|mov)$/i.test(it.name) || it.name.startsWith('.')) continue   // .render_tmp.mp4 这类写到一半的不算
-        const p = proj + '/' + it.name
-        const st = await $.fs.stat(p)
-        if (st.mtimeMs > bt) { bt = st.mtimeMs; best = p }
+      // 项目根目录，加上 AI 常放成品的资料夹（renders、output、输出…）：放哪里都找得到，不会剪好了还黑着
+      for (const sub of ['', ...OUT_DIRS]) {
+        const dir = sub ? proj + '/' + sub : proj
+        const list: any[] = await $.fs.list(dir).catch(() => [])
+        for (const it of list) {
+          if (it.kind === 'dir' || !/\.(mp4|mov|m4v|webm)$/i.test(it.name) || it.name.startsWith('.')) continue   // .render_tmp.mp4 这类写到一半的不算
+          const p = dir + '/' + it.name
+          const st = await $.fs.stat(p).catch(() => null)
+          if (!st || st.size < 2048) continue
+          if (st.mtimeMs > bt) { bt = st.mtimeMs; best = p }
+        }
+      }
+      // 还没有剪好的片：先放原素材，画面不会一片黑
+      if (!best && !lastVideo) {
+        const src = await firstSource($, proj)
+        if (src && src !== lastSrc) { lastSrc = src; emit($, { type: 'srcpreview', path: src, url: fileUrl(src), name: base(src) }) }
       }
       // 对比页用：每一版预览 / 草稿 / 导出的成片（按时间排）
       const vers: any[] = []
@@ -238,6 +318,7 @@ async function rescan($: any) {
         }
       }
       await addVer(proj, ''); await addVer(proj + '/成片', '成片')
+      for (const sub of OUT_DIRS) if (sub !== '成片') await addVer(proj + '/' + sub, '')
       vers.sort((x, y) => x.t - y.t)
       emit($, { type: 'versions', list: vers }, 'versions|' + proj)
       const key = best + '@' + bt
@@ -264,6 +345,58 @@ function classifyBash(cmd: string): Ev | null {
   if (/eq=|colorbalance|lut3d|curves/.test(c)) return { type: 'act', ag: '调色-01', job: '调色', log: '调色' }
   if (/ffprobe|ffmpeg/.test(c)) return { type: 'act', ag: '转写-01', job: '看素材', log: '读取素材规格' }
   return null
+}
+
+// ---------- 剪片过程可视化：AI 每做一步 → 面板用图示 + 白话显示（不给学员看代码） ----------
+// k 是图示种类（面板自己画的图示，不用别家的商标），say 是白话，f 是相关档名
+function flowOf(tool: string, e: any): { k: string; say: string; f?: string } {
+  const fn = (x: string) => base(String(x || '').replace(/["']/g, ''))
+  if (tool === 'Bash') {
+    const c = String(e.command || ''), lc = c.toLowerCase()
+    const py = c.match(/(?:python3?|node|bash|sh)\s+(?:-[a-z]\s+)*["']?([^\s"'|;&]+\.(?:py|js|mjs|sh))/i)
+    if (/scribe|elevenlabs|whisper|speech.?to.?text|transcri/.test(lc)) return { k: 'mic', say: '把讲的话转成文字（每个字的时间都记下来）' }
+    if (/hyperframes[^|;&]*render|render\.py|longge_draft|longge_final|render\.sh|finish\.sh/.test(lc)) return { k: 'film', say: '照剪辑表出预览影片' }
+    if (/\bffprobe\b/.test(lc)) return { k: 'eye', say: '看素材的长度、尺寸、声音', f: fn((c.match(/["']([^"']+\.(mp4|mov|m4v|mp3|wav|m4a))["']/i) || [])[1] || '') }
+    if (/\bffmpeg\b/.test(lc)) {
+      if (/-frames:v|select=|thumbnail|tile=|\.(jpg|png)\b/.test(lc)) return { k: 'check', say: '抽几格画面出来检查' }
+      if (/loudnorm|amix|volume=|afade|sidechain/.test(lc)) return { k: 'note', say: '混音：人声、音效、音乐调到刚好' }
+      if (/\bass=|subtitles=|drawtext/.test(lc)) return { k: 'text', say: '把字幕放进画面' }
+      if (/eq=|curves|lut3d|colorbalance|colortemperature/.test(lc)) return { k: 'palette', say: '调色' }
+      if (/silencedetect|astats|volumedetect|ebur128/.test(lc)) return { k: 'wave', say: '听声音，找停顿和音量' }
+      if (/-ss\b|trim=|-t\s|concat/.test(lc)) return { k: 'cut', say: '剪出要用的片段、接起来' }
+      return { k: 'film', say: '处理影片' }
+    }
+    if (py) return { k: 'gear', say: '跑小程序帮忙做事', f: fn(py[1]!) }
+    if (/\b(pip3?|brew|npm|npx|winget|choco)\b[^|;&]*\b(install|i|add)\b/.test(lc)) return { k: 'box', say: '安装需要的工具' }
+    if (/\b(curl|wget)\b/.test(lc)) return { k: 'globe', say: '上网取资料或素材' }
+    if (/\b(ls|find|dir|tree|du|stat|wc|grep|rg|head|tail|cat)\b/.test(lc)) return { k: 'search', say: '翻资料夹、找档案' }
+    if (/\b(mkdir|cp|mv|copy|move|ln|rename)\b/.test(lc)) return { k: 'folder', say: '整理项目资料夹' }
+    return { k: 'gear', say: '执行一个步骤' }
+  }
+  const f = String(e.file_path || e.path || '')
+  if (tool === 'Read') {
+    if (/\.(png|jpe?g|webp|gif)$/i.test(f)) return { k: 'check', say: '看画面检查', f: fn(f) }
+    if (/\.(mp4|mov|m4v|mp3|wav|m4a)$/i.test(f)) return { k: 'eye', say: '看素材', f: fn(f) }
+    if (/timeline|layout|events|captions|sfx/i.test(f) && /\.json$/i.test(f)) return { k: 'doc', say: '读剪辑表', f: fn(f) }
+    if (/\.(srt|vtt|ass)$|transcript|转写|逐字/i.test(f)) return { k: 'mic', say: '读逐字稿', f: fn(f) }
+    return { k: 'doc', say: '读档案', f: fn(f) }
+  }
+  if (tool === 'Write' || tool === 'Edit' || tool === 'MultiEdit') {
+    if (/timeline\.json$/i.test(f)) return { k: 'cut', say: '排画面顺序、剪掉空白和重讲', f: fn(f) }
+    if (/(layout|captions)\.json$/i.test(f)) return { k: 'text', say: '排字幕、重点字和动效', f: fn(f) }
+    if (/(events|sfx)\.json$/i.test(f)) return { k: 'note', say: '放音效', f: fn(f) }
+    if (/\.(srt|vtt|ass)$/i.test(f)) return { k: 'text', say: '写字幕', f: fn(f) }
+    if (/\.(py|js|mjs|ts|sh)$/i.test(f)) return { k: 'gear', say: '写一个帮忙出片的小程序', f: fn(f) }
+    if (/\.html?$/i.test(f)) return { k: 'spark', say: '做动画画面', f: fn(f) }
+    return { k: 'pen', say: '写档案', f: fn(f) }
+  }
+  if (/longge-template__rules/.test(tool)) return { k: 'book', say: '向龙哥授权站取模板规则' }
+  if (tool === 'Grep' || tool === 'Glob') return { k: 'search', say: '找档案' }
+  if (/^Web(Fetch|Search)$/.test(tool)) return { k: 'globe', say: '上网查资料' }
+  if (/^(Task|Agent)$/.test(tool)) return { k: 'team', say: '派一个小帮手去做一部分' }
+  if (/Todo|update_plan/i.test(tool)) return { k: 'list', say: '整理接下来要做的事' }
+  if (/AskUser/i.test(tool)) return { k: 'ask', say: '等你回答一个问题' }
+  return { k: 'spark', say: '思考、准备下一步' }
 }
 
 // ---------- 标记（界面存标记时复制到剪贴板，用户在 Claude 讲话时自动带上） ----------
@@ -495,7 +628,7 @@ const RULE = `【龙哥AI剪辑器 · 实时面板】这台电脑开着「龙哥
 - layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要出现 grade 这个字；没处理的话插件会在出片后对整支片补套，连字幕也会被调到。字幕位置也是用户在面板画面上拖的（由插件写，你不要改、不要删）：layout.capPos={"x":0.5,"y":0.75,"s":1} 是全部字幕的位置，某一句可以有自己的 caps[i].pos（同样格式，优先用它）；x、y 是字幕中心在画面宽、高的比例，s 是字大小的倍数（1 = 原本大小）。出片程序要照这个位置和大小出字幕（例如 ASS 用 \\an5\\pos(x*宽,y*高) 和字号×s），程序里要出现 capPos 这个字；没有 capPos 也没有 pos 时照模板原本的位置。字体也是用户在面板选的：layout.capFont={"name":"字体名","file":"字体/档名.ttf"} 是全部字幕的字体，某一句可以有 caps[i].font（同样格式，优先用它）；字体档在项目的「字体」资料夹，出片程序要用这个字体名出字幕（ASS 的 Fontname 或 \\fn字体名，ffmpeg 的 ass 滤镜加 fontsdir=字体），程序里要出现 capFont 这个字。layout.capBehind / caps[i].behind 是「字在人后」，由插件在出片后自己做（会暂时拿掉这几句再出一版、算人像盖回去），你不要改、不要删，出片程序也不用处理。layout.blur=[{"s":开始,"e":结束,"x":0.1,"y":0.2,"w":0.3,"h":0.1,"mode":"blur 或 mosaic"}] 是用户在面板画面上拉的打码框（x、y、w、h 是画面比例），由插件写、插件在出片后自己套上，你不要改、不要删，出片程序也不用处理
 - events.json：[{"start":1.2,"name":"音效名","what":"用在哪里"}]
 - 用到的素材放在项目的「素材」子资料夹（可用捷径，不要动原档）
-- 每出一版预览，存成项目根目录的 .mp4（例如 preview_v1.mp4、preview_v2.mp4）
+- 每出一版预览，存成项目根目录的 .mp4（例如 preview_v1.mp4、preview_v2.mp4），一律用 H.264（libx264）加 -pix_fmt yuv420p：手机的 HDR / 10 位元素材不转的话，有的电脑的工作台会播不出来
 - 项目根目录要有一个「照剪辑表出片」的程序：render.py（或 longge.json 写 {"render":["指令","参数"]}），只读上面三个剪辑表就能出预览；读写档案一律指定 UTF-8（Windows 不指定会读坏中文）。环境变量 LONGGE_OUT 有值时，输出到那个档名、不加版本号；LONGGE_DRAFT=1 时用低画质快速出（草稿）；LONGGE_FINAL=1 时用完整画质出成片（面板的「导出」键会用，原尺寸、高画质）。面板上简单的改动（字幕时间/文字/重点字、删除、剪短、切开、改顺序、音效移动）会由插件照这个程序自动改好出草稿，不经过你；剪辑表里像 S3b_2 这样带 _2 的片段，是用户在面板上把同一段素材切开的后半段，照常处理。项目里的 .longge_history 资料夹是自动改的备份（给撤销用），不要删
 收到以【龙哥剪辑器标记】开头的讯息时，那是用户在面板上拉播放头停下来写的修改意见（# 编号），以及他直接在轨道上拖动、拉长短、改字、删除的调整（E 编号）：逐条照改（讯息里只剩需要判断的改动，例如换素材要挑哪一段、新增动效怎么做；简单的改动插件已经自动改好），改完更新上面的剪辑表并出新一版预览，最后用一两句话说明每个编号改了什么。`
 
@@ -518,6 +651,25 @@ while (1) {
   if ($head eq '') { close $c; exit 0 if defined $pid; next }
   my ($len) = $head =~ /content-length:\s*(\d+)/i; $len ||= 0; my $body = '';
   while (length($body) < $len) { last unless $sel->can_read(2); my $n = sysread($c, my $buf, $len - length($body)); last unless $n; $body .= $buf }
+  # GET /f?k=钥匙&p=档案路径：把影片 / 图 / 字体传给面板（Safari 不准网页直接读电脑里的档，会黑屏）；支援 Range，影片才能拖进度
+  if ($head =~ /^GET \/f\?(\S*)/) {
+    $SIG{PIPE} = 'IGNORE';
+    my %q; for my $kv (split /&/, $1) { my ($k, $v) = split /=/, $kv, 2; $v = '' unless defined $v; $v =~ tr/+/ /; $v =~ s/%([0-9A-Fa-f]{2})/chr(hex $1)/ge; $q{$k} = $v }
+    my %ty = (mp4 => 'video/mp4', m4v => 'video/mp4', mov => 'video/quicktime', webm => 'video/webm', mkv => 'video/x-matroska', mp3 => 'audio/mpeg', wav => 'audio/wav', m4a => 'audio/mp4', aac => 'audio/aac', jpg => 'image/jpeg', jpeg => 'image/jpeg', png => 'image/png', ttf => 'font/ttf', otf => 'font/otf', woff => 'font/woff', woff2 => 'font/woff2');
+    my $f = defined $q{p} ? $q{p} : ''; my ($ext) = $f =~ /\.([A-Za-z0-9]+)$/; $ext = lc(defined $ext ? $ext : '');
+    my $key = $ENV{LONGGE_BKEY} || '';
+    my $fh;
+    unless ($key ne '' && defined $q{k} && $q{k} eq $key && $ty{$ext} && $f =~ m{^/} && $f !~ m{(^|/)\.\.(/|$)} && -f $f && open($fh, '<:raw', $f)) {
+      print $c "HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"; close $c; exit 0 if defined $pid; next;
+    }
+    my $size = -s $f; my ($a, $b, $part) = (0, $size - 1, 0);
+    if ($head =~ /\nrange:\s*bytes=(\d*)-(\d*)/i) { $part = 1; if ($1 ne '') { $a = $1; $b = $2 ne '' ? $2 : $size - 1 } else { $a = $size - ($2 || 0) } $b = $size - 1 if $b > $size - 1; $a = 0 if $a < 0 }
+    if ($a > $b) { print $c "HTTP/1.1 416 Range Not Satisfiable\r\nAccess-Control-Allow-Origin: *\r\nContent-Range: bytes */$size\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"; close $c; exit 0 if defined $pid; next }
+    my $n = $b - $a + 1;
+    print $c ($part ? "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $a-$b/$size\r\n" : "HTTP/1.1 200 OK\r\n") . "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Private-Network: true\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nContent-Type: $ty{$ext}\r\nContent-Length: $n\r\nConnection: close\r\n\r\n";
+    if ($head !~ /^HEAD/) { seek($fh, $a, 0); while ($n > 0) { my $r = sysread($fh, my $buf, $n > 262144 ? 262144 : $n); last unless $r; my $off = 0; while ($off < $r) { my $w = syswrite($c, $buf, $r - $off, $off); last unless $w; $off += $w } last if $off < $r; $n -= $r } }
+    close $fh; close $c; exit 0 if defined $pid; next;
+  }
   if ($head =~ /^POST \/edits/) { $body =~ s/\x03//g; print "EDITS $body\x03" }
   my $out = $head =~ /^GET \/ping/ ? 'longge' : 'ok';
   print $c "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Private-Network: true\r\nContent-Type: text/plain\r\nContent-Length: " . length($out) . "\r\nConnection: close\r\n\r\n$out";
@@ -656,6 +808,8 @@ async function newJob($: any, raw: string) {
       (note ? `用户补充：${note}\n` : '') +
       `先用 mcp__longge-template__rules 取这个模板的规则，在素材旁边建一个项目资料夹开始剪，工作台会跟着显示。`
     emit($, { type: 'started', seq, ok: true, msg: '已交给 AI，开始剪', tpl: tpl.name, n: files.length })
+    jobFiles = files; jobAt = Date.now()
+    { const v0 = files.find(f => VID_RE.test(f)); if (v0) { lastSrc = v0; emit($, { type: 'srcpreview', path: v0, url: fileUrl(v0), name: base(v0) }) } }   // 一按开始剪就先看到原素材
     status($, `新剪一支：${tpl.name} · ${files.length} 个素材`)
     await flush($)
     await $.prompt.submit({ text, asUser: true })
@@ -764,7 +918,7 @@ function startBridge($: any) {
     try {
       const win = await isWin($)
       const argv = win ? ['powershell', '-NoProfile', '-NonInteractive', '-EncodedCommand', b64utf16(BRIDGE_PS)] : ['/usr/bin/perl', '-e', BRIDGE_PL]
-      const ch = $.process.spawn({ argv, env: { LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } })
+      const ch = $.process.spawn({ argv, env: { LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', LONGGE_BKEY: BKEY } })
       let buf = ''
       for await (const piece of ch as any) {
         if (!piece || typeof piece.text !== 'string') continue
@@ -802,6 +956,7 @@ async function onEdits($: any, raw: string) {
   if (/^\s*\{\s*"lib"/.test(raw)) return library($, raw)
   if (/^\s*\{\s*"(motion|card)"/.test(raw)) return makeClip($, raw)
   if (/^\s*\{\s*"vision"/.test(raw)) return visionOp($, raw)
+  if (/^\s*\{\s*"proxy"/.test(raw)) return makeProxy($, raw)
   if (/^\s*\{\s*"open"/.test(raw)) return openExported($, raw)
   if (/^\s*\{\s*"export"/.test(raw)) {
     // 导出跟自动改用同一个出片程序：排在正在出的草稿后面，导出时新的改动先排队
@@ -1703,6 +1858,7 @@ export async function liveSubmit($: any, e: any, next: any) {
 export async function liveToolCall($: any, e: any, next: any) {
     if (!gate().ok) return next(e)
     const tool = String(e.tool)
+    try { const fl = flowOf(tool, e); emit($, { type: 'flow', ...fl, f: fl.f ? String(fl.f).slice(0, 60) : '', t: Date.now() }) } catch {}
     // 做之前：先让代理去「做」
     if (tool === 'Bash' && typeof e.command === 'string') {
       const ev = classifyBash(e.command)
@@ -1741,6 +1897,8 @@ export async function liveToolCall($: any, e: any, next: any) {
             if (st) { await claim($, d); if (await okProject($, d)) useProject(d) }
           }
         }
+        // 指令里提到的资料夹、新剪一支的素材旁边：AI 用程序写剪辑表、没有 cd 也认得
+        await discover($, e.command).catch(() => {})
         // 用程序在开对话的资料夹写剪辑表（没有 cd）也认得
         if (!projects.size && sessCwd && await $.fs.stat(sessCwd + '/timeline.json').then(() => true).catch(() => false)) {
           await claim($, sessCwd); if (await okProject($, sessCwd)) useProject(sessCwd)
