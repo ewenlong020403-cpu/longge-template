@@ -14,6 +14,9 @@ let seq = 0
 let events: Ev[] = []
 let dur = 0
 let step = -1
+// 素材、进度、版本这几种「状态」事件一定要留着：剪很多次以后旧事件会被切掉，不留的话重开面板素材框变空、进度变 0、换素材找不到档
+const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib'])
+const pinned = new Map<string, Ev>()
 const seen = new Map<string, string>()          // 每个剪辑决定的指纹，避免重复
 const mtimes = new Map<string, number>()        // 盯着的文件上次改动时间
 const projects = new Set<string>()              // 目前在剪的项目（只放一个）
@@ -24,7 +27,7 @@ function useProject(d: string, fresh = true) {
   projects.clear(); projects.add(d)
   if (!fresh || !had) return
   sid = 'S' + Date.now().toString(36); events = []; dur = 0; step = -1
-  seen.clear(); mtimes.clear(); lastVideo = ''
+  seen.clear(); mtimes.clear(); lastVideo = ''; pinned.clear()
 }
 // ---------- 授权门槛：没付费打不开工作台；只显示用授权模板剪的项目 ----------
 type Gate = { ok: boolean; templates: { id: string; name: string }[] }
@@ -62,6 +65,12 @@ async function home($: any) {
   return LIVE
 }
 
+function withPinned(): Ev[] {
+  const win = events.slice(-MAX), first = win.length ? win[0]!.n! : Infinity
+  const old = [...pinned.values()].filter(e => e.n! < first).sort((a, b) => a.n! - b.n!)
+  return old.length ? old.concat(win) : win
+}
+
 let savedProj = ''
 async function flush($: any) {
   if (writing) { dirty = true; return }
@@ -69,7 +78,7 @@ async function flush($: any) {
   try {
     do {
       dirty = false
-      const body = JSON.stringify({ sid, seq, dur, step, bridge: bridgePort, bkey: BKEY, tpls: gate().ok ? gate().templates : [], auto: !!autoRender, proj: [...projects][0] || '', events: events.slice(-MAX) })
+      const body = JSON.stringify({ sid, seq, dur, step, bridge: bridgePort, bkey: BKEY, tpls: gate().ok ? gate().templates : [], auto: !!autoRender, proj: [...projects][0] || '', events: withPinned() })
       // 先写到暂存档再一步换过去：面板不会读到写一半的档（Windows 档案被占用时就直接写）
       const hd = await home($), txt = `window.__LIVE&&window.__LIVE(${body});`
       // Windows：面板正在读 live.js 时换不过去 → 等一下再换（最多 8 次），真的不行才直接写
@@ -103,6 +112,7 @@ function emit($: any, ev: Ev, key?: string) {
   }
   ev.n = ++seq
   events.push(ev)
+  if (PIN.has(ev.type) && (ev.type !== 'lib' || key)) pinned.set(ev.type === 'step' ? 'step|' + ev.i : ev.type + '|' + (key || ''), ev)
   if (events.length > MAX * 2) events = events.slice(-MAX)
   void flush($)
 }
@@ -204,7 +214,7 @@ async function rescan($: any) {
       const list: any[] = await $.fs.list(proj)
       let best = '', bt = 0
       for (const it of list) {
-        if (it.kind === 'dir' || !/\.(mp4|mov)$/i.test(it.name)) continue
+        if (it.kind === 'dir' || !/\.(mp4|mov)$/i.test(it.name) || it.name.startsWith('.')) continue   // .render_tmp.mp4 这类写到一半的不算
         const p = proj + '/' + it.name
         const st = await $.fs.stat(p)
         if (st.mtimeMs > bt) { bt = st.mtimeMs; best = p }
@@ -781,6 +791,9 @@ let autoBusy = false, autoNext: string | null = null
 async function onEdits($: any, raw: string) {
   if (/^\s*\{\s*"(pick|locate|start)"/.test(raw)) return newJob($, raw)
   if (/^\s*\{\s*"gen"/.test(raw)) return genImage($, raw)
+  if (/^\s*\{\s*"(say|stop)"/.test(raw)) return aiControl($, raw)
+  if (/^\s*\{\s*"lib"/.test(raw)) return library($, raw)
+  if (/^\s*\{\s*"(motion|card)"/.test(raw)) return makeClip($, raw)
   if (/^\s*\{\s*"open"/.test(raw)) return openExported($, raw)
   if (/^\s*\{\s*"export"/.test(raw)) {
     // 导出跟自动改用同一个出片程序：排在正在出的草稿后面，导出时新的改动先排队
@@ -1216,6 +1229,7 @@ export async function liveSessionStart($: any, e: any, next: any) {
     if (cwdIn || lastIn) await rescan($).catch(() => {})
     startWatcher($)
     startBridge($)
+    void libRefreshKeys($).catch(() => {})
     status($)
     return r
 }
@@ -1316,4 +1330,218 @@ export async function liveToolCall($: any, e: any, next: any) {
 }
 
   // 每次重载就换一个直播编号，窗口会自动清空重来
+// ================= 工作台为主：在面板跟 AI 讲话、随时叫 AI 停 =================
+let turnId: string | undefined, aiBusy = false
+export async function liveTurn($: any, e: any, phase: 'start' | 'end') {
+  if (!gate().ok || e.agentId !== undefined) return       // 只管主对话，不管子代理
+  if (phase === 'start') { turnId = e.turnId; aiBusy = true; emit($, { type: 'ai', state: 'busy' }, 'ai') }
+  else if (!e.turnId || e.turnId === turnId) { aiBusy = false; turnId = undefined; emit($, { type: 'ai', state: e.isAborted ? 'stopped' : 'idle' }, 'ai') }
+}
+async function aiControl($: any, raw: string) {
+  let P: any = {}
+  try { P = JSON.parse(raw) } catch { return }
+  if (P.key !== BKEY || !gate().ok) return
+  if (P.stop) {
+    if (!aiBusy || !turnId) { emit($, { type: 'ai', state: 'idle', msg: 'AI 现在没在做事' }, 'ai'); await flush($); return }
+    try { await $.turn.abort({ turnId }) ; status($, '你在工作台按了停，AI 停下来了') }
+    catch (err) { emit($, { type: 'ai', state: 'busy', msg: '停不下来：' + String(err).slice(0, 80) }); await flush($) }
+    return
+  }
+  const text = String(P.say || '').replace(/\u0000/g, '').trim().slice(0, 3000)
+  if (!text) return
+  // AI 正在做事：「马上插话」就插进这一轮，不然等它做完这一轮再说
+  void $.prompt.submit(aiBusy && P.now ? { text, asUser: true, wait: false } : { text, asUser: true }).catch((err: any) => {
+    emit($, { type: 'ai', state: aiBusy ? 'busy' : 'idle', msg: '送不出去：' + String(err).slice(0, 80) }); void flush($)
+  })
+}
+
+// ================= 工作台自己的素材库：免费素材网站（影片、音乐、音效），下载进项目 =================
+// 来源一律是可以免费商用的：Pexels、Pixabay 影片（要各自的免费钥匙）；Openverse 音乐 / 音效（不用钥匙，只取 CC0 和 CC BY）
+// 以后要加别的来源（其他素材站、GitHub 上的开源音效包），在 LIB_SRC 加一行就好
+type LibItem = { id: string; title: string; thumb: string; preview: string; dl: string; dur: number; w?: number; h?: number; by: string; lic: string; page: string; credit: string; src: string; kind: 'video' | 'music' | 'sfx' }
+const LIB_HOSTS = /^https:\/\/([a-z0-9-]+\.)*(pexels\.com|pixabay\.com|freesound\.org|jamendo\.com|wikimedia\.org|openverse\.org|ccmixter\.org)\//i
+async function libKeys($: any): Promise<{ pexels: string; pixabay: string }> {
+  let k: any = {}
+  try { k = JSON.parse(String(await $.fs.read((await home($)) + '/keys.json'))) } catch {}
+  return { pexels: String(k.pexels || (await $.env.get('LONGGE_PEXELS_KEY')) || ''), pixabay: String(k.pixabay || (await $.env.get('LONGGE_PIXABAY_KEY')) || '') }
+}
+let libHas = { pexels: false, pixabay: false }
+async function libRefreshKeys($: any) { const k = await libKeys($); libHas = { pexels: !!k.pexels, pixabay: !!k.pixabay }; emit($, { type: 'lib', op: 'keys', has: libHas }, 'libkeys') }
+async function getJSON($: any, url: string, headers: any = {}) {
+  const r = await $.http.fetch(url, { headers: { Accept: 'application/json', ...headers }, timeoutMs: 20000 })
+  if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? '钥匙不对或没开通（' + r.status + '）' : r.status === 429 ? '这个小时搜太多次了，等一下再搜' : '素材网站回 ' + r.status)
+  return JSON.parse(r.text)
+}
+async function libSearch($: any, src: string, q: string, page: number): Promise<{ items: LibItem[]; more: boolean }> {
+  const k = await libKeys($), Q = encodeURIComponent(q)
+  if (src === 'pexels') {
+    if (!k.pexels) throw new Error('NOKEY')
+    const d = await getJSON($, `https://api.pexels.com/videos/search?query=${Q}&orientation=portrait&size=medium&per_page=20&page=${page}`, { Authorization: k.pexels })
+    const items = (d.videos || []).map((v: any): LibItem => {
+      const fs = (v.video_files || []).filter((f: any) => /mp4/i.test(f.file_type || '') && f.link)
+      const best = fs.filter((f: any) => (f.height || 0) >= (f.width || 0)).sort((a: any, b: any) => Math.abs((a.height || 0) - 1920) - Math.abs((b.height || 0) - 1920))[0] || fs[0] || {}
+      const small = fs.slice().sort((a: any, b: any) => (a.width || 9e9) - (b.width || 9e9))[0] || best
+      const by = (v.user && v.user.name) || 'Pexels'
+      return { id: 'px' + v.id, title: (String(v.url || '').match(/video\/([^/]+?)-\d+\/?$/) || [, '影片 ' + v.id])[1]!.replace(/-/g, ' '), thumb: v.image || '', preview: small.link || '', dl: best.link || '', dur: v.duration || 0, w: best.width, h: best.height, by, lic: 'Pexels License（免费商用）', page: v.url || 'https://www.pexels.com', credit: `影片：${by} / Pexels（${v.url || ''}）`, src: 'Pexels', kind: 'video' }
+    }).filter((x: LibItem) => x.dl)
+    return { items, more: !!d.next_page }
+  }
+  if (src === 'pixabay') {
+    if (!k.pixabay) throw new Error('NOKEY')
+    const d = await getJSON($, `https://pixabay.com/api/videos/?key=${encodeURIComponent(k.pixabay)}&q=${Q}&per_page=20&page=${page}&safesearch=true`)
+    const items = (d.hits || []).map((v: any): LibItem => {
+      const V = v.videos || {}, best = V.large && V.large.url ? V.large : V.medium || V.small || {}, small = V.tiny || V.small || best
+      return { id: 'pb' + v.id, title: String(v.tags || '影片 ' + v.id), thumb: best.thumbnail || small.thumbnail || '', preview: small.url || '', dl: best.url || '', dur: v.duration || 0, w: best.width, h: best.height, by: v.user || 'Pixabay', lic: 'Pixabay License（免费商用）', page: v.pageURL || 'https://pixabay.com', credit: `影片：${v.user || ''} / Pixabay（${v.pageURL || ''}）`, src: 'Pixabay', kind: 'video' }
+    }).filter((x: LibItem) => x.dl).sort((a: LibItem, b: LibItem) => Number((b.h || 0) >= (b.w || 0)) - Number((a.h || 0) >= (a.w || 0)))   // 竖的排前面
+    return { items, more: (d.totalHits || 0) > page * 20 }
+  }
+  if (src === 'music' || src === 'sfx') {
+    const len = src === 'sfx' ? 'short' : 'medium,long'
+    const d = await getJSON($, `https://api.openverse.org/v1/audio/?q=${Q}&license=cc0,by&length=${len}&page_size=20&page=${page}&mature=false`)
+    const items = (d.results || []).map((a: any): LibItem => {
+      const lic = String(a.license || '').toLowerCase() === 'cc0' ? 'CC0（免费商用，不用标出处）' : 'CC BY（免费商用，要标出处）'
+      return { id: 'ov' + a.id, title: String(a.title || '无标题'), thumb: a.thumbnail || '', preview: a.url || '', dl: a.url || '', dur: Math.round((a.duration || 0) / 1000), by: a.creator || '', lic, page: a.foreign_landing_url || '', credit: String(a.attribution || `${a.title} by ${a.creator} (${a.license} ${a.license_version || ''})`), src: a.source === 'jamendo' ? 'Jamendo' : a.source === 'freesound' ? 'Freesound' : /wikimedia/.test(String(a.source)) ? 'Wikimedia' : a.source === 'ccmixter' ? 'ccMixter' : String(a.source || 'Openverse'), kind: src as 'music' | 'sfx' }
+    }).filter((x: LibItem) => x.dl && LIB_HOSTS.test(x.dl))
+    if (src === 'sfx') items.sort((a: LibItem, b: LibItem) => (a.dur || 999) - (b.dur || 999))   // 音效：短的排前面
+    return { items, more: (d.page_count || 0) > page }
+  }
+  throw new Error('不认得的来源')
+}
+const safeName = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || '素材'
+async function freeName($: any, dir: string, stem: string, ext: string) {
+  for (let k = 1; k < 500; k++) { const n = `${stem}${k > 1 ? '_' + k : ''}${ext}`; if (!(await $.fs.stat(dir + '/' + n).then(() => true).catch(() => false))) return n }
+  return `${stem}_${Date.now()}${ext}`
+}
+async function download($: any, url: string, dest: string) {
+  const tmp = dest + '.part'
+  const r = await $.process.run([(await isWin($)) ? 'curl.exe' : 'curl', '-sSL', '--fail', '--max-time', '300', '-A', 'longge-workbench', '-o', tmp, url], { timeoutMs: 320000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  if (r.exitCode !== 0) { try { await $.fs.remove(tmp) } catch {} ; throw new Error('下载失败：' + String(r.stderr || '').trim().slice(0, 120)) }
+  const st = await $.fs.stat(tmp).catch(() => null)
+  if (!st || st.size < 1000) { try { await $.fs.remove(tmp) } catch {} ; throw new Error('下载到的档案是空的') }
+  await $.fs.rename(tmp, dest)
+}
+async function library($: any, raw: string) {
+  let P: any = {}
+  try { P = JSON.parse(raw) } catch { return }
+  if (P.key !== BKEY || !gate().ok) return
+  const seq = Number(P.seq) || 0
+  const say = async (o: any) => { emit($, { type: 'lib', seq, ...o }); await flush($) }
+  if (P.lib === 'keys') {
+    const f = (await home($)) + '/keys.json'
+    let k: any = {}
+    try { k = JSON.parse(String(await $.fs.read(f))) } catch {}
+    for (const n of ['pexels', 'pixabay']) if (typeof P[n] === 'string') k[n] = P[n].trim().slice(0, 200)
+    await $.fs.write(f, JSON.stringify(k))
+    await libRefreshKeys($); return say({ op: 'saved' })
+  }
+  if (P.lib === 'search') {
+    const q = String(P.q || '').trim().slice(0, 80)
+    if (!q) return say({ op: 'fail', msg: '先打要找什么' })
+    try {
+      const { items, more } = await libSearch($, String(P.src), q, Math.max(1, Math.min(50, Number(P.page) || 1)))
+      return say({ op: 'results', src: P.src, page: Number(P.page) || 1, items, more })
+    } catch (err) {
+      const m = String((err as any)?.message || err)
+      return say({ op: 'fail', msg: m === 'NOKEY' ? 'NOKEY' : '搜不到：' + m.slice(0, 120), src: P.src })
+    }
+  }
+  if (P.lib === 'get') {
+    const it = P.item || {}
+    const proj = [...projects][0]
+    if (!proj) return say({ op: 'fail', msg: '还没有在剪的项目：先按「新剪一支」开始剪，再加素材' })
+    if (!LIB_HOSTS.test(String(it.dl || ''))) return say({ op: 'fail', msg: '这个下载网址不是素材库的来源，不下载' })
+    const kind = it.kind === 'sfx' ? 'sfx' : it.kind === 'music' ? 'music' : 'video'
+    const dir = proj + (kind === 'sfx' ? '/音效' : '/素材')
+    const ext = kind === 'video' ? '.mp4' : (String(it.dl).match(/\.(mp3|wav|ogg|m4a)(\?|$)/i)?.[0].replace(/\?$/, '') || '.mp3')
+    const stem = (kind === 'video' ? '网上影片_' : kind === 'music' ? '音乐_' : '') + safeName(String(it.title || ''))
+    try {
+      await $.fs.write(dir + '/.keep', '')
+      const name = await freeName($, dir, stem, ext)
+      await say({ op: 'getting', id: it.id, name })
+      await download($, String(it.dl), dir + '/' + name)
+      // 出处一律记下来（CC BY 一定要在影片说明写出处）
+      const cf = proj + '/素材/素材出处与授权.txt'
+      const old = String(await $.fs.read(cf).catch(() => ''))
+      await $.fs.write(cf, (old ? old.trimEnd() + '\n' : '这个项目从网上素材库下载的素材（标「要标出处」的，发片时请把出处写在影片说明里）：\n') + `- ${name}：${String(it.credit || '').slice(0, 300)} ｜ ${String(it.lic || '')} ｜ ${String(it.page || '')}\n`)
+      if (kind !== 'sfx') await rescan($)
+      return say({ op: 'got', id: it.id, kind, name, path: dir + '/' + name, credit: it.credit, lic: it.lic })
+    } catch (err) { return say({ op: 'fail', id: it.id, msg: String((err as any)?.message || err).slice(0, 160) }) }
+  }
+}
+
+// ================= 在这台电脑自己做：图片做成动态、动态字卡（免费，不用网路、不花点数） =================
+async function cardFont($: any) {
+  const L = (await isWin($))
+    ? ['C:/Windows/Fonts/msyhbd.ttc', 'C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/simhei.ttf']
+    : ['/System/Library/Fonts/STHeiti Medium.ttc', '/System/Library/Fonts/Hiragino Sans GB.ttc', '/Library/Fonts/Arial Unicode.ttf', '/System/Library/Fonts/PingFang.ttc']
+  for (const f of L) if (await $.fs.stat(f).then(() => true).catch(() => false)) return f
+  return ''
+}
+const ffq = (p: string) => "'" + p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'") + "'"   // 滤镜里的档名
+let clipBusy = false
+async function makeClip($: any, raw: string) {
+  let P: any = {}
+  try { P = JSON.parse(raw) } catch { return }
+  if (P.key !== BKEY || !gate().ok) return
+  const seq = Number(P.seq) || 0, kind = P.motion ? 'motion' : 'card'
+  const say = async (o: any) => { emit($, { type: 'clip', seq, kind, ...o }); await flush($) }
+  const proj = [...projects][0]
+  if (!proj) return say({ state: 'fail', msg: '还没有在剪的项目：先按「新剪一支」开始剪' })
+  if (clipBusy) return say({ state: 'fail', msg: '上一个还在做，等一下' })
+  clipBusy = true
+  try {
+    await say({ state: 'run' })
+    const dir = proj + '/素材'
+    await $.fs.write(dir + '/.keep', '')
+    const sec = Math.max(1.5, Math.min(10, Number(P.sec) || (kind === 'motion' ? 4 : 3)))
+    const F = Math.round(sec * 30)
+    let args: string[], name: string
+    if (kind === 'motion') {
+      const src = String(P.path || '')
+      if (!src.startsWith(proj) || !/\.(png|jpe?g|webp)$/i.test(src) || !(await $.fs.stat(src).catch(() => null))) return say({ state: 'fail', msg: '找不到这张图（只能用项目素材里的图片）' })
+      const st = String(P.style || 'in')
+      const zp = st === 'out' ? `z='1.18-0.18*on/${F}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
+        : st === 'left' ? `z=1.15:x='(iw-iw/zoom)*(1-on/${F})':y='ih/2-(ih/zoom/2)'`
+        : st === 'right' ? `z=1.15:x='(iw-iw/zoom)*on/${F}':y='ih/2-(ih/zoom/2)'`
+        : st === 'up' ? `z=1.15:x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*(1-on/${F})'`
+        : `z='1+0.18*on/${F}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
+      name = await freeName($, dir, '动态_' + safeName(base(src).replace(/\.[^.]+$/, '')), '.mp4')
+      args = ['-loop', '1', '-framerate', '30', '-t', String(sec), '-i', src, '-vf', `scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,zoompan=${zp}:d=1:s=1080x1920:fps=30,format=yuv420p`]
+    } else {
+      const font = await cardFont($)
+      if (!font) return say({ state: 'fail', msg: '这台电脑找不到中文字体' })
+      const main = String(P.text || '').trim().slice(0, 40), sub = String(P.sub || '').trim().slice(0, 40)
+      if (!main) return say({ state: 'fail', msg: '先写字卡上的字' })
+      const col = /^#?[0-9a-f]{6}$/i.test(String(P.color || '')) ? '0x' + String(P.color).replace('#', '') : '0xf5c451'
+      const bg = /^#?[0-9a-f]{6}$/i.test(String(P.bg || '')) ? '0x' + String(P.bg).replace('#', '') : '0x0b0f14'
+      const wd = (await home($)) + '/card'
+      await $.fs.write(wd + '/main.txt', main); await $.fs.write(wd + '/sub.txt', sub || ' ')
+      const ff = ffq(font), tm = ffq(wd + '/main.txt'), ts = ffq(wd + '/sub.txt')
+      const st = String(P.style || 'title')
+      let vf = ''
+      if (st === 'num') {
+        const n = Math.max(0, Math.min(999999999, Math.round(Number(main.replace(/[^0-9.]/g, '')) || 0)))
+        vf = `drawtext=fontfile=${ff}:text='%{eif\\:min(${n}\\,${n}*pow(min(t/1.2\\,1)\\,0.5))\\:d}':fontsize=210:fontcolor=${col}:x=(w-tw)/2:y=h/2-th,`
+          + `drawtext=fontfile=${ff}:textfile=${ts}:fontsize=64:fontcolor=white:x=(w-tw)/2:y=h/2+70:alpha='min(t/0.4\\,1)'`
+      } else if (st === 'key') {
+        vf = `drawbox=x=0:y=ih/2-170:w=iw:h=340:color=${col}@0.95:t=fill:enable='gte(t\\,0.12)',`
+          + `drawtext=fontfile=${ff}:textfile=${tm}:fontsize=120:fontcolor=0x111111:x=(w-tw)/2:y=h/2-th/2+40*(1-min(t/0.3\\,1)):alpha='min(t/0.3\\,1)',`
+          + `drawtext=fontfile=${ff}:textfile=${ts}:fontsize=56:fontcolor=white:x=(w-tw)/2:y=h/2+220:alpha='max(0\\,min((t-0.35)/0.35\\,1))'`
+      } else {
+        vf = `drawbox=x=(iw-560)/2:y=ih/2+70:w=560:h=10:color=${col}:t=fill:enable='gte(t\\,0.25)',`
+          + `drawtext=fontfile=${ff}:textfile=${tm}:fontsize=96:fontcolor=white:x=(w-tw)/2:y=h/2-th-20+60*(1-min(t/0.35\\,1)):alpha='min(t/0.35\\,1)',`
+          + `drawtext=fontfile=${ff}:textfile=${ts}:fontsize=54:fontcolor=${col}:x=(w-tw)/2:y=h/2+120:alpha='max(0\\,min((t-0.3)/0.35\\,1))'`
+      }
+      name = await freeName($, dir, '字卡_' + safeName(main), '.mp4')
+      args = ['-f', 'lavfi', '-i', `color=c=${bg}:s=1080x1920:d=${sec}:r=30`, '-vf', vf + ',format=yuv420p']
+    }
+    const out = dir + '/' + name
+    const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', ...args, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-r', '30', '-t', String(sec), '-an', out + '.part.mp4'], { timeoutMs: 180000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+    if (r.exitCode !== 0) return say({ state: 'fail', msg: '做不出来：' + String(r.stderr || '').trim().split('\n').pop()!.slice(0, 140) })
+    await $.fs.rename(out + '.part.mp4', out)
+    await rescan($)
+    return say({ state: 'done', name, path: out, url: fileUrl(out), sec })
+  } finally { clipBusy = false }
+}
+
 export async function liveSessionEnd($: any, e: any, next: any) { sid = 'S' + Date.now().toString(36); return next(e) }

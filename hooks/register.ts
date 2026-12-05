@@ -3,7 +3,7 @@
 // 开通：/longge-login Gmail 名字 → 验证码寄到 Gmail → /longge-code 验证码
 // 取消订阅、扣款失败、龙哥停用 → 拿不到规则，模板就用不了。
 import type { Register } from 'claude-code'
-import { liveSessionStart, liveCompose, liveSubmit, liveToolCall, liveSessionEnd, liveOpenPanel, liveSetGate, isWin, b64utf16 } from './live'
+import { liveSessionStart, liveCompose, liveSubmit, liveToolCall, liveSessionEnd, liveOpenPanel, liveSetGate, liveTurn, isWin, b64utf16 } from './live'
 
 const VERSION = '0.4.0'
 const TOOL = 'rules'
@@ -770,6 +770,9 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // 工作台的「AI 在做事 / 停下了」和「⏹ 停」按钮：只看主对话的每一轮
+  on('turn.start', async ($: any, e: any, next: any) => { try { await liveTurn($, e, 'start') } catch {} return next(e) })
+  on('turn.complete', async ($: any, e: any, next: any) => { try { await liveTurn($, e, 'end') } catch {} return next(e) })
   on('session.end', async ($, e, next) => {
     try { await scrubSession($) } catch {}
     return chainSessionEnd($, e, (e2: any) => next(e2))
