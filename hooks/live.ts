@@ -15,7 +15,7 @@ let events: Ev[] = []
 let dur = 0
 let step = -1
 // 素材、进度、版本这几种「状态」事件一定要留着：剪很多次以后旧事件会被切掉，不留的话重开面板素材框变空、进度变 0、换素材找不到档
-const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur'])
+const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur', 'capfont', 'capbehind'])
 const pinned = new Map<string, Ev>()
 const seen = new Map<string, string>()          // 每个剪辑决定的指纹，避免重复
 const mtimes = new Map<string, number>()        // 盯着的文件上次改动时间
@@ -163,7 +163,9 @@ async function readTable($: any, path: string) {
       if (s == null) continue
       dur = Math.max(dur, Number(e ?? s))
       const pos = !Array.isArray(c) && c.pos && typeof c.pos === 'object' ? normPos(c.pos) : null
-      emit($, { type: 'cap', s: r2(s), e: r2(e ?? s), t: String(t), k: String(k), ...(pos ? { pos } : {}) }, pk + 'cap' + i++)
+      const font = !Array.isArray(c) && c.font ? fontRef(proj, c.font) : null
+      const behind = !Array.isArray(c) && typeof c.behind === 'boolean' ? c.behind : null
+      emit($, { type: 'cap', s: r2(s), e: r2(e ?? s), t: String(t), k: String(k), ...(pos ? { pos } : {}), ...(font ? { font } : {}), ...(behind != null ? { behind } : {}) }, pk + 'cap' + i++)
     }
     const box: any[] = (data && data.box) || []
     for (const b of box) {
@@ -174,6 +176,8 @@ async function readTable($: any, path: string) {
     }
     if (!Array.isArray(data)) emit($, { type: 'grade', g: (data && data.grade) || null }, pk + 'grade')
     if (!Array.isArray(data)) emit($, { type: 'blur', list: normBlur(data && data.blur) }, pk + 'blur')
+    if (!Array.isArray(data)) emit($, { type: 'capbehind', on: !!(data && data.capBehind === true) }, pk + 'capbehind')
+    if (!Array.isArray(data)) emit($, { type: 'capfont', f: (data && data.capFont && fontRef(proj, data.capFont)) || null }, pk + 'capfont')
     if (!Array.isArray(data)) emit($, { type: 'cappos', p: (data && data.capPos && normPos(data.capPos)) || null }, pk + 'cappos')
     if (data && data.grade) setStep($, 6)
     if (caps.length) setStep($, 3)
@@ -488,7 +492,7 @@ async function onGo($: any, clip: string) {
 
 const RULE = `【龙哥AI剪辑器 · 实时面板】这台电脑开着「龙哥AI剪辑器」面板，它读项目资料夹里的剪辑表来显示剪辑过程。剪片时请一直维护这些文件（秒为单位，时间是成片时间）：
 - timeline.json：[{"id":"S1","src":"素材名","src_in":0,"src_out":3.2,"t0":0,"t1":3.2}, …] 成片的每个片段
-- layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要出现 grade 这个字；没处理的话插件会在出片后对整支片补套，连字幕也会被调到。字幕位置也是用户在面板画面上拖的（由插件写，你不要改、不要删）：layout.capPos={"x":0.5,"y":0.75,"s":1} 是全部字幕的位置，某一句可以有自己的 caps[i].pos（同样格式，优先用它）；x、y 是字幕中心在画面宽、高的比例，s 是字大小的倍数（1 = 原本大小）。出片程序要照这个位置和大小出字幕（例如 ASS 用 \\an5\\pos(x*宽,y*高) 和字号×s），程序里要出现 capPos 这个字；没有 capPos 也没有 pos 时照模板原本的位置。layout.blur=[{"s":开始,"e":结束,"x":0.1,"y":0.2,"w":0.3,"h":0.1,"mode":"blur 或 mosaic"}] 是用户在面板画面上拉的打码框（x、y、w、h 是画面比例），由插件写、插件在出片后自己套上，你不要改、不要删，出片程序也不用处理
+- layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要出现 grade 这个字；没处理的话插件会在出片后对整支片补套，连字幕也会被调到。字幕位置也是用户在面板画面上拖的（由插件写，你不要改、不要删）：layout.capPos={"x":0.5,"y":0.75,"s":1} 是全部字幕的位置，某一句可以有自己的 caps[i].pos（同样格式，优先用它）；x、y 是字幕中心在画面宽、高的比例，s 是字大小的倍数（1 = 原本大小）。出片程序要照这个位置和大小出字幕（例如 ASS 用 \\an5\\pos(x*宽,y*高) 和字号×s），程序里要出现 capPos 这个字；没有 capPos 也没有 pos 时照模板原本的位置。字体也是用户在面板选的：layout.capFont={"name":"字体名","file":"字体/档名.ttf"} 是全部字幕的字体，某一句可以有 caps[i].font（同样格式，优先用它）；字体档在项目的「字体」资料夹，出片程序要用这个字体名出字幕（ASS 的 Fontname 或 \\fn字体名，ffmpeg 的 ass 滤镜加 fontsdir=字体），程序里要出现 capFont 这个字。layout.capBehind / caps[i].behind 是「字在人后」，由插件在出片后自己做（会暂时拿掉这几句再出一版、算人像盖回去），你不要改、不要删，出片程序也不用处理。layout.blur=[{"s":开始,"e":结束,"x":0.1,"y":0.2,"w":0.3,"h":0.1,"mode":"blur 或 mosaic"}] 是用户在面板画面上拉的打码框（x、y、w、h 是画面比例），由插件写、插件在出片后自己套上，你不要改、不要删，出片程序也不用处理
 - events.json：[{"start":1.2,"name":"音效名","what":"用在哪里"}]
 - 用到的素材放在项目的「素材」子资料夹（可用捷径，不要动原档）
 - 每出一版预览，存成项目根目录的 .mp4（例如 preview_v1.mp4、preview_v2.mp4）
@@ -797,6 +801,7 @@ async function onEdits($: any, raw: string) {
   if (/^\s*\{\s*"(say|stop)"/.test(raw)) return aiControl($, raw)
   if (/^\s*\{\s*"lib"/.test(raw)) return library($, raw)
   if (/^\s*\{\s*"(motion|card)"/.test(raw)) return makeClip($, raw)
+  if (/^\s*\{\s*"vision"/.test(raw)) return visionOp($, raw)
   if (/^\s*\{\s*"open"/.test(raw)) return openExported($, raw)
   if (/^\s*\{\s*"export"/.test(raw)) {
     // 导出跟自动改用同一个出片程序：排在正在出的草稿后面，导出时新的改动先排队
@@ -877,6 +882,43 @@ function gradeFF(g: any): string {
   if (g.sat) eq.push('saturation=' + f2(1 + g.sat / 50))
   return [cb.length ? 'colorbalance=' + cb.join(':') : '', eq.length ? 'eq=' + eq.join(':') : ''].filter(Boolean).join(',')
 }
+/* ================= 字在人后：再出一版「不含这些字幕」的画面，用 Mac 人像分割把人那一块盖回去 ================= */
+async function behindApply($: any, proj: string, rend: string[], file: string, final: boolean): Promise<string> {
+  const lp = proj + '/layout.json'
+  let raw = '', ly: any = null
+  try { raw = String(await $.fs.read(lp)); ly = JSON.parse(raw) } catch { return '' }
+  if (!ly || Array.isArray(ly)) return ''
+  const key = ly.caps ? 'caps' : ly.captions ? 'captions' : 'caps'
+  const caps: any[] = ly[key] || []
+  const isB = (c: any) => c && !Array.isArray(c) && (c.behind === true || (ly.capBehind === true && c.behind !== false))
+  if (!caps.some(isB)) return ''
+  if (await isWin($)) return ' · 字在人后目前只支援 Mac'
+  let bin = ''
+  try { bin = await visionBin($) } catch (e) { return ' · 字在人后没做：' + String((e as any)?.message || e).slice(0, 80) }
+  const nocap = '.longge_nocap.mp4', mask = '.longge_mask.mp4'
+  const env = { ...(final ? { LONGGE_FINAL: '1' } : { LONGGE_DRAFT: '1' }), LONGGE_OUT: nocap, PYTHONIOENCODING: 'utf-8' }
+  let r: any
+  try {
+    await $.fs.write(lp, JSON.stringify({ ...ly, [key]: caps.filter(c => !isB(c)) }, null, 1))   // 暂时拿掉「人后」那几句，出一版没有它们的画面
+    r = await $.process.run(rend, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+    if (r.exitCode !== 0 && rend[0] === 'python') r = await $.process.run(['py', ...rend.slice(1)], { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  } finally {
+    await $.fs.write(lp, raw)   // 放回原样，面板不重读
+    const st = await $.fs.stat(lp).catch(() => null); if (st) mtimes.set(lp, st.mtimeMs)
+  }
+  if (r.exitCode !== 0) return ' · 字在人后没做：出片程序出错'
+  const m = await $.process.run([bin, 'mask', proj + '/' + nocap, proj + '/' + mask], { timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  if (m.exitCode !== 0) return ' · 字在人后没做：算不出人像'
+  let W = 0, H = 0
+  try { const q = await $.process.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { cwd: proj, timeoutMs: 30000 }); const a = String(q.stdout || '').trim().split(','); W = Number(a[0]); H = Number(a[1]) } catch {}
+  if (!W || !H) return ' · 字在人后没做：读不到影片大小'
+  const tmp = '.behind_tmp.mp4'
+  const f = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', file, '-i', nocap, '-i', mask, '-filter_complex', `[2:v]format=gray,scale=${W}:${H}[m];[0:v]format=yuv420p[a];[1:v]format=yuv420p,scale=${W}:${H}[b];[a][b][m]maskedmerge[v]`, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', '-shortest', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  for (const x of [nocap, mask]) { try { await $.fs.remove(proj + '/' + x) } catch {} }
+  if (f.exitCode !== 0) return ' · 字在人后没做：' + String(f.stderr || '').trim().split('\n').pop()?.slice(0, 80)
+  try { await $.fs.rename(proj + '/' + tmp, proj + '/' + file) } catch { return ' · 字在人后没做' }
+  return ''
+}
 /* 打码 / 模糊：x、y、w、h 是框在画面的比例（左上角 + 宽高），s、e 是成片时间，mode = blur（模糊）或 mosaic（马赛克） */
 function normBlur(list: any): any[] {
   if (!Array.isArray(list)) return []
@@ -887,7 +929,12 @@ function normBlur(list: any): any[] {
     const x = c(b.x, 0, 0.98), y = c(b.y, 0, 0.98), w = c(b.w, 0.02, 1 - x), h = c(b.h, 0.02, 1 - y)
     const s = Math.max(0, r3(Number(b.s) || 0)), e = r3(Number(b.e) || 0)
     if (!(e > s + 0.05)) continue
-    out.push({ s, e, x, y, w, h, mode: b.mode === 'mosaic' ? 'mosaic' : 'blur' })
+    const o: any = { s, e, x, y, w, h, mode: b.mode === 'mosaic' ? 'mosaic' : 'blur' }
+    if (Array.isArray(b.track) && b.track.length > 1) {   // 跟踪：[[秒, x, y, w, h], …]（每秒约 10 格）
+      const tk = b.track.slice(0, 6000).map((k: any) => Array.isArray(k) ? [r3(Number(k[0]) || 0), c(k[1], 0, 1), c(k[2], 0, 1), c(k[3], 0.01, 1), c(k[4], 0.01, 1)] : null).filter((k: any) => k && k[0] >= s - 0.05 && k[0] <= e + 0.05)
+      if (tk.length > 1) o.track = tk.sort((a: any, b: any) => a[0] - b[0])
+    }
+    out.push(o)
   }
   return out.sort((a, b) => a.s - b.s)
 }
@@ -903,13 +950,53 @@ async function blurApply($: any, proj: string, rend: string[], file: string, fin
   const ev2 = (n: number) => Math.max(2, Math.round(n / 2) * 2)
   const fc: string[] = [`[0:v]split=${list.length + 1}[base]` + list.map((_, i) => `[c${i}]`).join('')]
   let last = 'base'
-  list.forEach((b, i) => {
-    const x = Math.min(W - 2, ev2(b.x * W)), y = Math.min(H - 2, ev2(b.y * H)), w = Math.min(W - x, ev2(b.w * W)), h = Math.min(H - y, ev2(b.h * H))
-    const fx = b.mode === 'mosaic'
-      ? `scale=${Math.max(1, Math.round(w / Math.max(8, W / 45)))}:${Math.max(1, Math.round(h / Math.max(8, W / 45)))},scale=${w}:${h}:flags=neighbor`
-      : `boxblur=${Math.max(1, Math.min(Math.floor(Math.min(w, h) / 2) - 1, Math.round(W / 40)))}:3`
-    fc.push(`[c${i}]crop=${w}:${h}:${x}:${y},${fx}[b${i}]`)
-    fc.push(`[${last}][b${i}]overlay=${x}:${y}:enable='between(t,${b.s},${b.e})'[o${i}]`); last = 'o' + i
+  // 每一块要遮的：没跟踪 = 一个固定框；有跟踪 = 切成每 1 秒一段，框的位置照跟踪结果随时间移动
+  type Piece = { s: number, e: number, w: number, h: number, x: string, y: string, mode: string }
+  const pieces: Piece[] = []
+  const fx2 = (b: any) => b.mode
+  for (const b of list) {
+    if (!b.track) {
+      const x = Math.min(W - 2, ev2(b.x * W)), y = Math.min(H - 2, ev2(b.y * H))
+      pieces.push({ s: b.s, e: b.e, w: Math.min(W - x, ev2(b.w * W)), h: Math.min(H - y, ev2(b.h * H)), x: String(x), y: String(y), mode: fx2(b) })
+      continue
+    }
+    const tk: any[] = b.track
+    const first = tk[0], lastK = tk[tk.length - 1]
+    const cut: number[] = [b.s]
+    for (let t = Math.floor(b.s) + 1; t < b.e; t++) cut.push(t)
+    cut.push(b.e)
+    for (let j = 0; j + 1 < cut.length; j++) {
+      const a = cut[j]!, z = cut[j + 1]!
+      if (z - a < 0.02) continue
+      // 这一段用到的关键格（含前后各一格，接得顺）
+      let ks = tk.filter(k => k[0] >= a && k[0] <= z)
+      const before = [...tk].reverse().find(k => k[0] < a), after = tk.find(k => k[0] > z)
+      if (before) ks = [before, ...ks]; if (after) ks = [...ks, after]
+      if (!ks.length) ks = [a < first[0] ? first : lastK]
+      const cw = Math.min(W, ev2(Math.max(...ks.map(k => k[3])) * W * 1.08)), ch = Math.min(H, ev2(Math.max(...ks.map(k => k[4])) * H * 1.15))
+      const pts: any[] = ks.map((k: any) => [k[0], (k[1] + k[3] / 2) * W - cw / 2, (k[2] + k[4] / 2) * H - ch / 2])
+      const lerp = (ix: number) => {
+        if (pts.length === 1) return String(Math.round(pts[0][ix]))
+        let ex = String(Math.round(pts[pts.length - 1][ix]))
+        for (let q = pts.length - 2; q >= 0; q--) {
+          const t0 = pts[q]![0]!, t1 = pts[q + 1]![0]!, v0 = pts[q]![ix]!, v1 = pts[q + 1]![ix]!
+          const seg = t1 - t0 > 1e-3 ? `${v0.toFixed(1)}+(t-${t0})*${((v1 - v0) / (t1 - t0)).toFixed(3)}` : v0.toFixed(1)
+          ex = `if(lt(t,${t1}),${seg},${ex})`
+        }
+        if (pts[0]![0]! > a) ex = `if(lt(t,${pts[0]![0]}),${pts[0]![ix]!.toFixed(1)},${ex})`
+        return ex
+      }
+      pieces.push({ s: a, e: z, w: cw, h: ch, x: `clip(${lerp(1)},0,${W - cw})`, y: `clip(${lerp(2)},0,${H - ch})`, mode: fx2(b) })
+    }
+  }
+  if (!pieces.length) return ''
+  fc[0] = `[0:v]split=${pieces.length + 1}[base]` + pieces.map((_, i) => `[c${i}]`).join('')
+  pieces.forEach((p, i) => {
+    const fx = p.mode === 'mosaic'
+      ? `scale=${Math.max(1, Math.round(p.w / Math.max(8, W / 45)))}:${Math.max(1, Math.round(p.h / Math.max(8, W / 45)))},scale=${p.w}:${p.h}:flags=neighbor`
+      : `boxblur=${Math.max(1, Math.min(Math.floor(Math.min(p.w, p.h) / 2) - 1, Math.round(W / 40)))}:3`
+    fc.push(`[c${i}]crop=w=${p.w}:h=${p.h}:x='${p.x}':y='${p.y}',${fx}[b${i}]`)
+    fc.push(`[${last}][b${i}]overlay=x='${p.x}':y='${p.y}':enable='between(t,${p.s},${p.e})'[o${i}]`); last = 'o' + i
   })
   const tmp = '.blur_tmp.mp4'
   const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', file, '-filter_complex', fc.join(';'), '-map', `[${last}]`, '-map', '0:a?', '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
@@ -917,12 +1004,238 @@ async function blurApply($: any, proj: string, rend: string[], file: string, fin
   try { await $.fs.rename(proj + '/' + tmp, proj + '/' + file) } catch { return '（打码没套上）' }
   return ''
 }
+/* ================= Mac 视觉小工具：智能选物件、跟踪（苹果系统内建 Vision，免费、不上网；第一次用时在这台电脑编译） ================= */
+const LGVISION_VER = '2'
+const LGVISION_SRC = String.raw`// 龙哥AI剪辑器 · Mac 视觉小工具（用苹果系统内建的 Vision，免费、不上网）
+// lgvision detect <影片> <秒> <x> <y> <w> <h>        找出框附近有哪些东西：文字（车牌、贴纸、招牌）、人脸、显眼物件
+// lgvision track  <影片> <开始秒> <结束秒> <x> <y> <w> <h>   从开始那一格框住的东西一路跟到结束
+// lgvision mask   <影片> <输出.mp4>                     每一格算出人像遮罩（字在人后用）
+// 座标一律是画面比例，左上角为 0,0（跟面板一样）
+import Foundation
+import AVFoundation
+import Vision
+import CoreImage
+
+func out(_ o: Any) {
+  let d = try! JSONSerialization.data(withJSONObject: o, options: [])
+  FileHandle.standardOutput.write(d); FileHandle.standardOutput.write("\n".data(using: .utf8)!)
+}
+func fail(_ m: String) -> Never { out(["ok": false, "msg": m]); exit(1) }
+// Vision 的座标左下角为 0,0 → 转成左上角
+func toTL(_ r: CGRect) -> [Double] { [Double(r.minX), Double(1 - r.maxY), Double(r.width), Double(r.height)] }
+func toVis(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect { CGRect(x: x, y: 1 - y - h, width: w, height: h) }
+func r4(_ v: Double) -> Double { (v * 10000).rounded() / 10000 }
+
+let A = CommandLine.arguments
+if A.count < 2 { fail("用法：detect / track") }
+let url = URL(fileURLWithPath: A[2])
+let asset = AVURLAsset(url: url)
+
+if A[1] == "detect" {
+  guard A.count >= 8, let t = Double(A[3]), let x = Double(A[4]), let y = Double(A[5]), let w = Double(A[6]), let h = Double(A[7]) else { fail("参数不对") }
+  let gen = AVAssetImageGenerator(asset: asset)
+  gen.appliesPreferredTrackTransform = true
+  gen.requestedTimeToleranceBefore = .zero; gen.requestedTimeToleranceAfter = .zero
+  var cg: CGImage?
+  let sem = DispatchSemaphore(value: 0)
+  gen.generateCGImageAsynchronously(for: CMTime(seconds: t, preferredTimescale: 600)) { img, _, _ in cg = img; sem.signal() }
+  sem.wait()
+  guard let img = cg else { fail("读不到这一格画面") }
+  // 只看使用者拉的框往外放大一点的范围
+  let px = max(0, x - w * 0.35), py = max(0, y - h * 0.35), pw = min(1 - px, w * 1.7), ph = min(1 - py, h * 1.7)
+  let roi = toVis(px, py, pw, ph)
+  var cands: [[String: Any]] = []
+  func add(_ kind: String, _ r: CGRect, _ conf: Float, _ text: String = "") {
+    let b = toTL(r)   // 结果已经是整张画面的比例
+    cands.append(["kind": kind, "x": r4(b[0]), "y": r4(b[1]), "w": r4(b[2]), "h": r4(b[3]), "conf": Double(conf), "text": text])
+  }
+  let txt = VNRecognizeTextRequest()
+  txt.recognitionLevel = .accurate; txt.usesLanguageCorrection = false
+  txt.recognitionLanguages = ["zh-Hans", "en-US"]; txt.regionOfInterest = roi
+  let face = VNDetectFaceRectanglesRequest(); face.regionOfInterest = roi
+  let obj = VNGenerateObjectnessBasedSaliencyImageRequest(); obj.regionOfInterest = roi
+  do { try VNImageRequestHandler(cgImage: img, options: [:]).perform([txt, face, obj]) } catch { fail("Vision 出错：\(error.localizedDescription)") }
+  // regionOfInterest 的结果座标是相对 roi 的 → 换回整张画面
+  func full(_ r: CGRect) -> CGRect { CGRect(x: roi.minX + r.minX * roi.width, y: roi.minY + r.minY * roi.height, width: r.width * roi.width, height: r.height * roi.height) }
+  for o in txt.results ?? [] { if let c = o.topCandidates(1).first { add("text", full(o.boundingBox), c.confidence, c.string) } }
+  for o in face.results ?? [] { add("face", full(o.boundingBox), o.confidence) }
+  for o in obj.results ?? [] { for s in o.salientObjects ?? [] { add("object", full(s.boundingBox), s.confidence) } }
+  out(["ok": true, "cands": cands])
+  exit(0)
+}
+
+if A[1] == "track" {
+  guard A.count >= 9, let t0 = Double(A[3]), let t1 = Double(A[4]), let x = Double(A[5]), let y = Double(A[6]), let w = Double(A[7]), let h = Double(A[8]) else { fail("参数不对") }
+  guard let vt = asset.tracks(withMediaType: .video).first else { fail("影片没有画面") }
+  let reader: AVAssetReader
+  do { reader = try AVAssetReader(asset: asset) } catch { fail("读不了影片") }
+  reader.timeRange = CMTimeRange(start: CMTime(seconds: t0, preferredTimescale: 600), end: CMTime(seconds: t1, preferredTimescale: 600))
+  let ro = AVAssetReaderTrackOutput(track: vt, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+  reader.add(ro); reader.startReading()
+  let seq = VNSequenceRequestHandler()
+  var last = VNDetectedObjectObservation(boundingBox: toVis(x, y, w, h))
+  var kf: [[Double]] = []
+  var bad = 0, lost: Double? = nil, first = true
+  while let sb = ro.copyNextSampleBuffer() {
+    guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
+    let t = CMSampleBufferGetPresentationTimeStamp(sb).seconds
+    if t < t0 - 0.02 { continue }
+    if t > t1 + 0.02 { break }
+    if first { first = false; kf.append([r4(t), r4(x), r4(y), r4(w), r4(h), 1]); continue }
+    let req = VNTrackObjectRequest(detectedObjectObservation: last)
+    req.trackingLevel = .accurate
+    do { try seq.perform([req], on: pb) } catch { lost = t; break }
+    guard let o = req.results?.first as? VNDetectedObjectObservation else { lost = t; break }
+    if o.confidence < 0.3 { bad += 1; if bad >= 4 { lost = t; break } } else { bad = 0 }
+    last = o
+    let b = toTL(o.boundingBox)
+    kf.append([r4(t), r4(b[0]), r4(b[1]), r4(b[2]), r4(b[3]), r4(Double(o.confidence))])
+  }
+  var res: [String: Any] = ["ok": true, "kf": kf]
+  if let l = lost { res["lost"] = r4(l) }
+  out(res)
+  exit(0)
+}
+if A[1] == "mask" {
+  // lgvision mask <影片> <输出遮罩.mp4>：每一格算出「人」在哪里（白 = 人），给「字在人后」用
+  guard A.count >= 4 else { fail("参数不对") }
+  guard let vt = asset.tracks(withMediaType: .video).first else { fail("影片没有画面") }
+  let size = vt.naturalSize
+  let W = Int(size.width), H = Int(size.height)
+  let reader: AVAssetReader
+  do { reader = try AVAssetReader(asset: asset) } catch { fail("读不了影片") }
+  let ro = AVAssetReaderTrackOutput(track: vt, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+  reader.add(ro); reader.startReading()
+  let outURL = URL(fileURLWithPath: A[3])
+  try? FileManager.default.removeItem(at: outURL)
+  guard let writer = try? AVAssetWriter(outputURL: outURL, fileType: .mp4) else { fail("写不了遮罩档") }
+  let wi = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: W, AVVideoHeightKey: H,
+    AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 6_000_000]])
+  wi.expectsMediaDataInRealTime = false
+  let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: wi, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: W, kCVPixelBufferHeightKey as String: H])
+  writer.add(wi)
+  writer.startWriting(); writer.startSession(atSourceTime: .zero)
+  let req = VNGeneratePersonSegmentationRequest()
+  req.qualityLevel = .balanced
+  req.outputPixelFormat = kCVPixelFormatType_OneComponent8
+  let seq = VNSequenceRequestHandler()
+  let ctx = CIContext()
+  var n = 0
+  while let sb = ro.copyNextSampleBuffer() {
+    guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
+    let t = CMSampleBufferGetPresentationTimeStamp(sb)
+    var maskImg = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+    if (try? seq.perform([req], on: pb)) != nil, let m = req.results?.first?.pixelBuffer {
+      let mi = CIImage(cvPixelBuffer: m)
+      maskImg = mi.transformed(by: CGAffineTransform(scaleX: CGFloat(W) / mi.extent.width, y: CGFloat(H) / mi.extent.height))
+    }
+    while !wi.isReadyForMoreMediaData { usleep(2000) }
+    guard let pool = ad.pixelBufferPool else { fail("遮罩档出错") }
+    var ob: CVPixelBuffer?
+    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &ob)
+    guard let outPB = ob else { fail("遮罩档出错") }
+    ctx.render(maskImg, to: outPB)
+    ad.append(outPB, withPresentationTime: t)
+    n += 1
+  }
+  wi.markAsFinished()
+  let sem = DispatchSemaphore(value: 0)
+  writer.finishWriting { sem.signal() }
+  sem.wait()
+  if writer.status != .completed { fail("遮罩档没写好") }
+  out(["ok": true, "frames": n])
+  exit(0)
+}
+fail("不认识的指令：\(A[1])")
+`
+async function visionBin($: any): Promise<string> {
+  if (await isWin($)) throw new Error('NOWIN')
+  const dir = (await home($)) + '/bin', bin = dir + '/lgvision', ver = dir + '/lgvision.ver'
+  const v = String(await $.fs.read(ver).catch(() => ''))
+  if (v.trim() === LGVISION_VER && await $.fs.stat(bin).then(() => true).catch(() => false)) return bin
+  await $.fs.write(dir + '/lgvision.swift', LGVISION_SRC)
+  const r = await $.process.run(['swiftc', '-O', dir + '/lgvision.swift', '-o', bin], { timeoutMs: 300000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  if (r.exitCode !== 0) throw new Error('编译视觉小工具失败（要先装 Xcode 命令列工具：终端机打 xcode-select --install）：' + String(r.stderr || '').split('\n').filter((l: string) => /error/.test(l)).slice(0, 2).join(' ').slice(0, 160))
+  await $.fs.write(ver, LGVISION_VER)
+  return bin
+}
+/* 跟踪、智能选要看「没打码」的画面：刚出的草稿有一份没打码的 .longge_clean.mp4 */
+async function visionVideo($: any, proj: string): Promise<string> {
+  const st = async (f: string) => { const x = await $.fs.stat(proj + '/' + f).catch(() => null); return x ? x.mtimeMs : 0 }
+  const clean = await st('.longge_clean.mp4'), draft = await st('preview_draft.mp4')
+  let best = '', bt = 0
+  try { for (const f of await $.fs.list(proj)) if (/^preview_v\d+\.mp4$/i.test(f.name)) { const t = await st(f.name); if (t > bt) { bt = t; best = f.name } } } catch {}
+  if (draft > bt) { if (clean && clean >= draft - 900000) return proj + '/.longge_clean.mp4'; best = 'preview_draft.mp4'; bt = draft }
+  return best ? proj + '/' + best : ''
+}
+async function visionOp($: any, raw: string) {
+  let P: any
+  try { P = JSON.parse(raw) } catch { return }
+  if (P.key !== BKEY || !gate().ok) return
+  const seq = Number(P.seq) || 0, op = String(P.vision)
+  const say = async (o: any) => { emit($, { type: 'vision', op, seq, ...o }); await flush($) }
+  const proj = [...projects][0]
+  if (!proj) return say({ state: 'fail', msg: '还没有在剪的项目' })
+  const num = (v: any) => String(Math.round((Number(v) || 0) * 10000) / 10000)
+  try {
+    await say({ state: 'run', msg: op === 'track' ? '跟踪中…' : '找框里有什么…' })
+    const bin = await visionBin($)
+    const vid = await visionVideo($, proj)
+    if (!vid) return say({ state: 'fail', msg: '还没有预览影片可以看' })
+    const b = P.box || {}
+    const argv = op === 'track'
+      ? [bin, 'track', vid, num(P.s), num(P.e), num(b.x), num(b.y), num(b.w), num(b.h)]
+      : [bin, 'detect', vid, num(P.t), num(b.x), num(b.y), num(b.w), num(b.h)]
+    const r = await $.process.run(argv, { timeoutMs: 600000 })
+    let j: any = null
+    try { j = JSON.parse(String(r.stdout || '').trim().split('\n').pop() || '') } catch {}
+    if (!j || !j.ok) return say({ state: 'fail', msg: (j && j.msg) || ('视觉小工具出错：' + String(r.stderr || '').slice(0, 120)) })
+    if (op === 'track') {
+      // 每秒留 10 格就够顺，送回面板
+      const kf: number[][] = []
+      let lastT = -1
+      for (const k of j.kf || []) if (k[0] - lastT >= 0.095 || k === j.kf[j.kf.length - 1]) { kf.push([k[0], k[1], k[2], k[3], k[4]]); lastT = k[0] }
+      return say({ state: 'done', idx: P.idx, kf, lost: j.lost ?? null })
+    }
+    return say({ state: 'done', idx: P.idx, cands: j.cands || [] })
+  } catch (err) {
+    const m = String((err as any)?.message || err)
+    return say({ state: 'fail', msg: m === 'NOWIN' ? '跟踪和智能选目前只支援 Mac（Windows 版之后做）' : m.slice(0, 200) })
+  }
+}
 /* 字幕位置：x、y 是字幕中心在画面的比例（0–1），s 是字的大小倍数（1 = 出片程序原本的大小） */
 function normPos(p: any): any {
   if (!p || typeof p !== 'object') return null
   const c = (v: any, a: number, b: number, d: number) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.max(a, Math.min(b, n)) * 1000) / 1000 : d }
   return { x: c(p.x, 0.05, 0.95, 0.5), y: c(p.y, 0.04, 0.96, 0.75), s: c(p.s, 0.4, 2.5, 1) }
 }
+async function layoutHasFont($: any, proj: string): Promise<boolean> {
+  try { const ly = JSON.parse(String(await $.fs.read(proj + '/layout.json'))); return !!(ly && !Array.isArray(ly) && (ly.capFont || (ly.caps || ly.captions || []).some((c: any) => c && c.font))) } catch { return false }
+}
+/* ================= 免费开源字体（Google Fonts，SIL OFL 1.1：可以免费商用、可以放进影片） ================= */
+const FONTS: { id: string, name: string, zh: string, path: string, mb: number, tag: string }[] = [
+  { id: 'notosans', name: 'Noto Sans SC', zh: '思源黑体', path: 'notosanssc/NotoSansSC%5Bwght%5D.ttf', mb: 17, tag: '干净好读 · 万用' },
+  { id: 'notoserif', name: 'Noto Serif SC', zh: '思源宋体', path: 'notoserifsc/NotoSerifSC%5Bwght%5D.ttf', mb: 25, tag: '文艺 · 质感' },
+  { id: 'kuaile', name: 'ZCOOL KuaiLe', zh: '站酷快乐体', path: 'zcoolkuaile/ZCOOLKuaiLe-Regular.ttf', mb: 1.5, tag: '可爱 · 活泼' },
+  { id: 'huangyou', name: 'ZCOOL QingKe HuangYou', zh: '站酷庆科黄油体', path: 'zcoolqingkehuangyou/ZCOOLQingKeHuangYou-Regular.ttf', mb: 8, tag: '粗 · 吸睛标题' },
+  { id: 'xiaowei', name: 'ZCOOL XiaoWei', zh: '站酷小薇体', path: 'zcoolxiaowei/ZCOOLXiaoWei-Regular.ttf', mb: 6, tag: '优雅 · 宋体感' },
+  { id: 'mashanzheng', name: 'Ma Shan Zheng', zh: '马善政毛笔楷书', path: 'mashanzheng/MaShanZheng-Regular.ttf', mb: 6, tag: '毛笔 · 古风' },
+  { id: 'zhimangxing', name: 'Zhi Mang Xing', zh: '钟齐志莽行书', path: 'zhimangxing/ZhiMangXing-Regular.ttf', mb: 4, tag: '行书 · 潇洒' },
+  { id: 'longcang', name: 'Long Cang', zh: '龙藏体', path: 'longcang/LongCang-Regular.ttf', mb: 5, tag: '手写 · 随性' },
+  { id: 'liujian', name: 'Liu Jian Mao Cao', zh: '刘建毛草', path: 'liujianmaocao/LiuJianMaoCao-Regular.ttf', mb: 5, tag: '草书 · 狂放' },
+  { id: 'anton', name: 'Anton', zh: 'Anton（英文）', path: 'anton/Anton-Regular.ttf', mb: 0.2, tag: '英文粗标题' },
+  { id: 'bebas', name: 'Bebas Neue', zh: 'Bebas Neue（英文）', path: 'bebasneue/BebasNeue-Regular.ttf', mb: 0.1, tag: '英文窄体 · 大写' },
+]
+const FONT_BASE = 'https://raw.githubusercontent.com/google/fonts/main/ofl/'
+function fontFile(f: { path: string }) { return '字体/' + decodeURIComponent(f.path.split('/').pop() || '') }
+function normFont(f: any): any {
+  if (!f || typeof f !== 'object') return null
+  const name = String(f.name || '').slice(0, 80), file = String(f.file || '').slice(0, 160)
+  if (!name || !/^字体\/[^/\\]+\.(ttf|otf|ttc)$/i.test(file)) return null
+  return { name, file }
+}
+/* 给面板：字体名 + 档案位置（面板用来即时预览） */
+function fontRef(proj: string, f: any): any { const n = normFont(f); return n ? { ...n, url: fileUrl(proj + '/' + n.file) } : null }
 async function layoutHasPos($: any, proj: string): Promise<boolean> {
   try { const ly = JSON.parse(String(await $.fs.read(proj + '/layout.json'))); return !!(ly && !Array.isArray(ly) && (ly.capPos || (ly.caps || ly.captions || []).some((c: any) => c && c.pos))) } catch { return false }
 }
@@ -1062,6 +1375,8 @@ async function applyAuto($: any, raw: string) {
         const sp: [number, number] | null = moved ? [r3(mapVis(ed.n.s)), r3(mapVis(ed.n.e))] : span(gS(c), gE(c))
         if (!sp) return
         out.push(set(c, sp[0], sp[1], ed.n.t !== ed.o.t ? String(ed.n.t) : undefined, ed.n.k != null && String(ed.n.k) !== String(ed.o.k ?? '') ? String(ed.n.k) : undefined, ed.n.pos !== undefined ? (ed.n.pos ? normPos(ed.n.pos) : null) : undefined))
+        if (ed.n.behind !== undefined) { const lc = out[out.length - 1]; if (lc && !Array.isArray(lc)) { if (typeof ed.n.behind === 'boolean') lc.behind = ed.n.behind; else delete lc.behind } }
+        if (ed.n.font !== undefined) { const lc = out[out.length - 1]; if (lc && !Array.isArray(lc)) { const f = normFont(ed.n.font); if (f) lc.font = f; else delete lc.font } }
         return
       }
       const sp = span(gS(c), gE(c))
@@ -1094,7 +1409,12 @@ async function applyAuto($: any, raw: string) {
     let blurOut: any[] | null = null
     if (remap && !Array.isArray(LY) && Array.isArray(LY.blur) && LY.blur.length) {
       blurOut = []
-      for (const b of normBlur(LY.blur)) { const sp = span(b.s, b.e); if (sp) blurOut.push({ ...b, s: sp[0], e: sp[1] }) }
+      for (const b of normBlur(LY.blur)) {
+        const sp = span(b.s, b.e); if (!sp) continue
+        const nb: any = { ...b, s: sp[0], e: sp[1] }
+        if (b.track) { const tk = b.track.map((k: any) => { const m = mapOld(k[0]); return m == null ? null : [r3(m), k[1], k[2], k[3], k[4]] }).filter(Boolean); if (tk.length > 1) nb.track = tk; else delete nb.track }
+        blurOut.push(nb)
+      }
       touched = true
     }
     if (touched) {
@@ -1122,6 +1442,21 @@ async function applyAuto($: any, raw: string) {
       const nxt = normBlur(P.blur)
       if (JSON.stringify(normBlur(baseLy.blur)) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt.length) lyOut.blur = nxt; else delete lyOut.blur }
     } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，打码没写进去' })
+  }
+
+  // ---- 2e. 字幕字体：面板选的「全部字幕」字体 → layout.json 的 capFont（null = 回到模板原本的字体） ----
+  if (P.capFont !== undefined) {
+    if (LY && !Array.isArray(LY)) {
+      const baseLy = lyOut || LY
+      const nxt = normFont(P.capFont)
+      if (JSON.stringify(baseLy.capFont || null) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt) lyOut.capFont = nxt; else delete lyOut.capFont }
+    }
+  }
+
+  // ---- 2f. 字在人后：全部字幕 capBehind（true = 字在人后，拿掉 = 人前） ----
+  if (P.capBehind !== undefined && LY && !Array.isArray(LY)) {
+    const baseLy = lyOut || LY, on = P.capBehind === true
+    if (!!baseLy.capBehind !== on) { lyOut = { ...baseLy }; if (on) lyOut.capBehind = true; else delete lyOut.capBehind }
   }
 
   // ---- 2c. 字幕位置：面板画面上拖的「全部字幕」位置 → layout.json 的 capPos（null = 回到出片程序预设） ----
@@ -1226,7 +1561,7 @@ async function exportFinal($: any, raw: string) {
     const why = String(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 200)
     return fail(r.exitCode !== 0 ? '导出失败：' + (why || '出片程序出错') : '出片程序没有照 LONGGE_OUT 出档（' + file + '）')
   }
-  const gNote = (await gradeFallback($, proj, rend, file, true)) + (await blurApply($, proj, rend, file, true))
+  const gNote = (await behindApply($, proj, rend, file, true)) + (await gradeFallback($, proj, rend, file, true)) + (await blurApply($, proj, rend, file, true))
   if (gNote) emit($, { type: 'auto', state: 'fail', seq, msg: '导出' + gNote })
   const dest = proj + sep + '成片' + sep + file
   let final = dest
@@ -1283,7 +1618,10 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
     if (r.exitCode !== 0 && rend[0] === 'python') r = await tryRun(['py', ...rend.slice(1)]).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
     ok = r.exitCode === 0
     if (ok) gradeNote = await gradeFallback($, proj, rend, 'preview_draft.mp4', false)
+    if (ok) gradeNote += await behindApply($, proj, rend, 'preview_draft.mp4', false)
+    if (ok) { try { await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', 'preview_draft.mp4', '-c', 'copy', '.longge_clean.mp4'], { cwd: proj, timeoutMs: 120000 }) } catch {} }   // 没打码的版本：跟踪、智能选用
     if (ok) gradeNote += await blurApply($, proj, rend, 'preview_draft.mp4', false)
+    if (ok && (await layoutHasFont($, proj)) && !(await scriptKnows($, proj, rend, /capFont/))) { gradeNote += ' · 字体已存好，但这个项目的出片程序还不会换字体'; emit($, { type: 'cappos_nosupport', seq, what: 'font' }) }
     if (ok && (await layoutHasPos($, proj)) && !(await scriptKnows($, proj, rend, /capPos/))) { gradeNote += ' · 字幕位置已存好，但这个项目的出片程序还不会照位置出字幕'; emit($, { type: 'cappos_nosupport', seq }) }
     if (!ok) why = String(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 200)
   } catch (err) { why = String(err).slice(0, 200) }
@@ -1512,6 +1850,29 @@ async function library($: any, raw: string) {
   if (P.key !== BKEY || !gate().ok) return
   const seq = Number(P.seq) || 0
   const say = async (o: any) => { emit($, { type: 'lib', seq, ...o }); await flush($) }
+  if (P.lib === 'fonts' || P.lib === 'fontget') {
+    const proj = [...projects][0]
+    const has = async (f: any) => !!proj && !!(await $.fs.stat(proj + '/' + fontFile(f)).catch(() => null))
+    if (P.lib === 'fonts') {
+      const list = []
+      for (const f of FONTS) list.push({ id: f.id, name: f.name, zh: f.zh, mb: f.mb, tag: f.tag, file: fontFile(f), got: await has(f), ...(proj && await has(f) ? { url: fileUrl(proj + '/' + fontFile(f)) } : {}) })
+      return say({ op: 'fonts', list })
+    }
+    const f = FONTS.find(x => x.id === P.id)
+    if (!f) return say({ op: 'fail', msg: '没有这个字体' })
+    if (!proj) return say({ op: 'fail', msg: '还没有在剪的项目' })
+    try {
+      if (!(await has(f))) {
+        await $.fs.write(proj + '/字体/.keep', '')
+        await say({ op: 'fontgetting', id: f.id })
+        await download($, FONT_BASE + f.path, proj + '/' + fontFile(f))
+        const cf = proj + '/素材/素材出处与授权.txt'
+        const old = String(await $.fs.read(cf).catch(() => ''))
+        await $.fs.write(cf, (old ? old.trimEnd() + '\n' : '这个项目从网上素材库下载的素材（标「要标出处」的，发片时请把出处写在影片说明里）：\n') + `- ${fontFile(f)}：字体 ${f.zh}（${f.name}），Google Fonts ｜ SIL Open Font License 1.1，可免费商用，不用标出处 ｜ https://fonts.google.com/specimen/${f.name.replace(/ /g, '+')}\n`)
+      }
+      return say({ op: 'fontgot', id: f.id, name: f.name, file: fontFile(f), url: fileUrl(proj + '/' + fontFile(f)) })
+    } catch (err) { return say({ op: 'fail', id: 'font:' + f.id, msg: String((err as any)?.message || err).slice(0, 160) }) }
+  }
   if (P.lib === 'keys') {
     const f = (await home($)) + '/keys.json'
     let k: any = {}
