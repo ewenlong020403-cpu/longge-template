@@ -25,13 +25,15 @@ claude plugin install longge-template --marketplace ewenlong020403-cpu/longge-te
 - （选装）ChatGPT 桌面版并登入：只有用工作台的「🎨 生成图」才需要。
 
 ## 更新到新版本
-**最简单（不用开终端机）**：在 Claude Code 里直接打这一行（前面的 `!` 要打，整行复制贴上就好），按 Enter：
+**v0.4.7 起：在 Claude Code 里只打「更新」两个字，按 Enter**，插件会自动帮你更新到最新版（不会交给 AI，也不花额度）。更新好后输入框会帮你填好 `/reload-plugins`，再按一次 Enter 就换成新版，然后打 `/longge-live` 打开工作台。（也可以打 `/longge-update`。）
+
+**还在 v0.4.6 或更早的版本**：第一次要先用下面这行更新一次，之后就可以只打「更新」。在 Claude Code 里贴这一行（前面的 `!` 要一起贴）按 Enter：
 
 ```
 !claude plugin marketplace update longge && claude plugin update longge-template@longge
 ```
 
-看到更新成功后，再打 `/reload-plugins`（或把 Claude Code 关掉重开），然后打 `/longge-live` 就是新版工作台。
+然后打 `/reload-plugins`（或把 Claude Code 关掉重开）。
 
 也可以直接跟 Claude 说：「帮我把 longge-template 插件更新到最新版」，它会帮你跑上面的指令（问你要不要执行时按同意）。
 
@@ -59,6 +61,10 @@ claude plugin install longge-template --marketplace ewenlong020403-cpu/longge-te
 
 - 工作台要有效订阅才能打开；订阅取消或扣款失败后就打不开。
 - 工作台只能用来剪你开通的模板的影片（目前是「问答系列口播」和「日常口播短视频」）。先让 Claude 用龙哥模板开始剪，工作台才会显示这个项目；别的影片工作台不显示。
+
+### v0.4.7 打「更新」就自动更新
+- 在 Claude Code 里只打「更新」两个字，插件自动帮你更新到最新版；已经是最新版会告诉你版本号。
+- 小修正：程序检查更严格（不影响使用）。
 
 ### v0.4.6 抠像换背景、字在人后变快、工作台新外观
 - **✂ 抠像换背景（不用绿幕）**：画面下方按「✂ 抠像」，AI 自动把人抠出来，背景可以换成模糊背景、纯色，或你素材里的图片 / 影片；可以整支片，也可以用「这里开始 / 这里结束」只换一段。在你的电脑上算，免费、不上网（目前只支援 Mac）。

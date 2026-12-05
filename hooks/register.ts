@@ -389,6 +389,46 @@ async function report($: any, detail: string) {
   $.ui.status('龙哥模板：已停用（疑似复制规则）')
 }
 
+/* 一打「更新」（或 /longge-update）就帮学员把插件更新到最新版：
+   先刷新龙哥的插件清单，再更新插件本身；更新好后在输入框填好 /reload-plugins，学员按 Enter 就换成新版 */
+const UPDATE_WORDS = /^\s*[\/／]?\s*(更新|更新龙哥|龙哥更新|更新插件|更新工作台|更新龙哥插件|longge-update|update)\s*[。.!！]?\s*$/i
+let updating = false
+async function runClaude($: any, args: string[]): Promise<{ ok: boolean, out: string }> {
+  const win = await isWin($)
+  const tries: string[][] = win
+    ? [['cmd', '/c', 'claude', ...args], ['cmd', '/c', '%USERPROFILE%\\.local\\bin\\claude.exe', ...args]]
+    : [['sh', '-c', 'for c in "$(command -v claude 2>/dev/null)" "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" /opt/homebrew/bin/claude /usr/local/bin/claude $(ls -dt "$HOME/Library/Application Support/Claude/claude-code/"*/*/claude.app/Contents/MacOS/claude 2>/dev/null | head -1 | sed "s/ /\\\\ /g"); do [ -n "$c" ] && [ -x "$c" ] && exec "$c" "$@"; done; c=$(ls -dt "$HOME/Library/Application Support/Claude/claude-code/"*/*/claude.app/Contents/MacOS/claude 2>/dev/null | head -1); [ -n "$c" ] && exec "$c" "$@"; echo "找不到 Claude Code 程序" >&2; exit 127', 'x', ...args]]
+  let last = ''
+  for (const t of tries) {
+    const r: any = await $.process.run(t, { timeoutMs: 180000 }).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
+    const out = (String(r.stdout || '') + '\n' + String(r.stderr || '')).trim()
+    if (r.exitCode === 0) return { ok: true, out }
+    last = out
+  }
+  return { ok: false, out: last }
+}
+async function selfUpdate($: any): Promise<string> {
+  if (updating) return '正在更新中，请等一下。'
+  updating = true
+  try {
+    try { $.ui.status('龙哥插件：正在更新…') } catch {}
+    let before = ''
+    try { before = JSON.parse(String(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`))).version || '' } catch {}
+    const m = await runClaude($, ['plugin', 'marketplace', 'update', 'longge'])
+    if (!m.ok) return '✗ 更新没成功（刷新龙哥的插件清单时出错）：' + m.out.split('  ').pop()?.slice(0, 160) + '  请检查网络后再打一次「更新」；还是不行就联络龙哥。'
+    const u = await runClaude($, ['plugin', 'update', 'longge-template@longge'])
+    if (!u.ok) return '✗ 更新没成功：' + u.out.split('  ').pop()?.slice(0, 160) + '  请再打一次「更新」；还是不行就联络龙哥。'
+    const vs = u.out.match(/\d+\.\d+\.\d+/g) || []
+    const now = vs.length ? vs[vs.length - 1] : ''
+    if (/already|最新/i.test(u.out) || (now && now === before)) return `✓ 已经是最新版${now || before ? '（' + (now || before) + '）' : ''}，不用更新。`
+    try { await $.prompt.fill({ text: '/reload-plugins', mode: 'replace' }) } catch {}
+    return `✓ 龙哥插件已更新${before ? '：' + before + ' → ' : '到 '}${now || '最新版'}。  输入框已经帮你填好 /reload-plugins，直接按 Enter 就换成新版（或把 Claude Code 关掉重开），然后打 /longge-live 打开工作台。`
+  } finally {
+    updating = false
+    try { $.ui.status(status.ok ? `龙哥模板：已授权${status.paidUntil ? '（到 ' + status.paidUntil + '）' : ''}` : '龙哥模板：未授权') } catch {}
+  }
+}
+
 async function logout($: any) {
   // 通知授权站：空出这台电脑的名额（换电脑不用找龙哥）
   try { const t = await token($); if (t) await post($, '/api/v1/logout', { token: t, device_id: await deviceId($) }) } catch {}
@@ -426,6 +466,7 @@ async function setup($: any) {
   await $.command.register({ name: 'longge-code', description: '输入寄到 Gmail 的 6 位验证码', argumentHint: '[验证码]' })
   await $.command.register({ name: 'longge-status', description: '查看龙哥剪辑模板的授权状态' })
   await $.command.register({ name: 'longge-logout', description: '从这台电脑登出龙哥剪辑模板' })
+  await $.command.register({ name: 'longge-update', description: '把龙哥剪辑模板和工作台更新到最新版（也可以直接打「更新」两个字）' })
   await check($)
 }
 
@@ -622,7 +663,11 @@ export const register: Register = (on, options) => {
     return { sections: [...r.sections, { id: 'longge-template:info', text: infoText(), scope: 'session' as const }] }
   }))
 
-  on('prompt.submit', async ($, e, next) => chainSubmit($, e, (e2: any) => next(e2)))
+  // 只打「更新」两个字：直接帮学员更新插件，不送给 AI
+  on('prompt.submit', async ($, e: any, next) => {
+    if (typeof e.text === 'string' && UPDATE_WORDS.test(e.text) && (!e.origin || ['composer', 'bridge', 'sdk'].includes(e.origin.kind))) return { drop: await selfUpdate($) }
+    return chainSubmit($, e, (e2: any) => next(e2))
+  })
 
   // 不让授权内容被存进文件、跑进指令、或经由任何其他工具转出去。
   // 侦测方式：规则每一份都带着这个买家专属的浮水印；正常剪辑时，规则内容不会出现在其他工具的参数里。
@@ -788,4 +833,5 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'longge-code' }, async ($, e) => verify($, e.args))
   on('command.run', { command: 'longge-status' }, async $ => showStatus($))
   on('command.run', { command: 'longge-logout' }, async $ => logout($))
+  on('command.run', { command: 'longge-update' }, async $ => ({ text: await selfUpdate($) }))
 }

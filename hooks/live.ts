@@ -1158,7 +1158,7 @@ async function behindApply($: any, proj: string, rend: string[], file: string, f
   const key = ly.caps ? 'caps' : ly.captions ? 'captions' : 'caps'
   const caps: any[] = ly[key] || []
   const isB = (c: any) => c && !Array.isArray(c) && (c.behind === true || (ly.capBehind === true && c.behind !== false))
-  const rng: number[][] = []
+  const rng: [number, number][] = []
   for (const c of caps) if (isB(c)) { const s = Number(c.s), e = Number(c.e ?? c.s); if (e > s) rng.push([Math.max(0, s - 0.04), e + 0.04]) }
   if (!rng.length) return ''
   if (await isWin($)) return ' · 字在人后目前只支援 Mac'
