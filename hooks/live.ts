@@ -161,6 +161,8 @@ async function readTable($: any, path: string) {
       if (t == null) continue
       emit($, { type: 'mo', s: r2(Math.max(Number(t) - 0.4, 0)), label: String(label) }, pk + 'mo' + label + t)
     }
+    if (!Array.isArray(data)) emit($, { type: 'grade', g: (data && data.grade) || null }, pk + 'grade')
+    if (data && data.grade) setStep($, 6)
     if (caps.length) setStep($, 3)
     if (box.length) setStep($, 4)
   } else if (name === 'events.json' || name === 'sfx.json') {
@@ -473,7 +475,7 @@ async function onGo($: any, clip: string) {
 
 const RULE = `【龙哥AI剪辑器 · 实时面板】这台电脑开着「龙哥AI剪辑器」面板，它读项目资料夹里的剪辑表来显示剪辑过程。剪片时请一直维护这些文件（秒为单位，时间是成片时间）：
 - timeline.json：[{"id":"S1","src":"素材名","src_in":0,"src_out":3.2,"t0":0,"t1":3.2}, …] 成片的每个片段
-- layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长}
+- layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要出现 grade 这个字；没处理的话插件会在出片后对整支片补套，连字幕也会被调到
 - events.json：[{"start":1.2,"name":"音效名","what":"用在哪里"}]
 - 用到的素材放在项目的「素材」子资料夹（可用捷径，不要动原档）
 - 每出一版预览，存成项目根目录的 .mp4（例如 preview_v1.mp4、preview_v2.mp4）
@@ -833,6 +835,45 @@ async function undoAuto($: any, raw: string) {
 }
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000
+/* ================= 调色：面板拖出来的数值 → layout.json 的 grade（含 ffmpeg 滤镜 ff）=================
+   色轮 lift/gamma/gain 是 {x,y}（-1~1，往上=红，顺时针=黄、绿、青、蓝、品红）；temp/bri/con/sat 是 -50~50。
+   换算跟面板预览同一套，出片程序在画面拼好后、上字幕前加 grade.ff */
+const cl1 = (x: number) => Math.max(-1, Math.min(1, x))
+function normGrade(g: any): any {
+  if (g === undefined) return undefined
+  if (!g || typeof g !== 'object') return null
+  const n = (x: any) => Math.max(-50, Math.min(50, Math.round(Number(x) || 0)))
+  const w = (o: any) => { let x = Number(o && o.x) || 0, y = Number(o && o.y) || 0; const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m } return { x: r3(x), y: r3(y) } }
+  const o = { lift: w(g.lift), gamma: w(g.gamma), gain: w(g.gain), temp: n(g.temp), bri: n(g.bri), con: n(g.con), sat: n(g.sat) }
+  const zero = ['lift', 'gamma', 'gain'].every(k => Math.hypot((o as any)[k].x, (o as any)[k].y) < 0.02) && !o.temp && !o.bri && !o.con && !o.sat
+  return zero ? null : o
+}
+function gradeFF(g: any): string {
+  const tint = (w: any) => { const a = Math.hypot(w.x, w.y); if (a < 0.001) return [0, 0, 0]; const th = Math.atan2(w.x, -w.y); return [a * Math.cos(th), a * Math.cos(th - 2 * Math.PI / 3), a * Math.cos(th - 4 * Math.PI / 3)] }
+  const L = tint(g.lift), M = tint(g.gamma), H = tint(g.gain), t = g.temp / 50
+  const f2 = (x: number) => String(Math.round(x * 100) / 100)
+  const zones: [string, number[]][] = [['s', L.map(x => x * 0.25)], ['m', M.map((x, i) => x * 0.25 + [t * 0.08, t * 0.015, -t * 0.08][i]!)], ['h', H.map((x, i) => x * 0.2 + [t * 0.14, t * 0.02, -t * 0.14][i]!)]]
+  const cb: string[] = []
+  for (const [z, a] of zones) a.forEach((x, i) => { x = cl1(x); if (Math.abs(x) >= 0.01) cb.push('rgb'[i] + z + '=' + f2(x)) })
+  const eq: string[] = []
+  if (g.bri) eq.push('brightness=' + f2(g.bri / 250))
+  if (g.con) eq.push('contrast=' + f2(1 + g.con / 100))
+  if (g.sat) eq.push('saturation=' + f2(1 + g.sat / 50))
+  return [cb.length ? 'colorbalance=' + cb.join(':') : '', eq.length ? 'eq=' + eq.join(':') : ''].filter(Boolean).join(',')
+}
+/* 出片程序自己没处理调色（render.py 里没有 grade 这个字）→ 出完后插件对整支片补套一次 */
+async function gradeFallback($: any, proj: string, rend: string[], file: string, final: boolean): Promise<string> {
+  let ff = ''
+  try { const ly = JSON.parse(String(await $.fs.read(proj + '/layout.json'))); ff = String((ly && ly.grade && ly.grade.ff) || '') } catch {}
+  if (!ff || !/^[a-z0-9_=:.,\-]+$/i.test(ff)) return ''
+  const script = rend.find(a => /\.(py|js|mjs|sh|ps1)$/i.test(a))
+  if (script) { try { if (/grade/.test(String(await $.fs.read(/^([a-zA-Z]:|\/)/.test(script) ? script : proj + '/' + script)))) return '' } catch {} }
+  const tmp = '.grade_tmp.mp4'
+  const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', file, '-vf', ff, '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  if (r.exitCode !== 0) return '（调色没套上：' + String(r.stderr || '').trim().split('\n').pop()?.slice(0, 80) + '）'
+  try { await $.fs.rename(proj + '/' + tmp, proj + '/' + file) } catch { return '（调色没套上）' }
+  return ''
+}
 async function applyAuto($: any, raw: string) {
   let P: any
   try { P = JSON.parse(raw) } catch { return }
@@ -985,6 +1026,16 @@ async function applyAuto($: any, raw: string) {
     for (const it of items) if (it.kind === 'cap' || it.kind === 'mo') left.push(Number(it.eid))
   }
 
+  // ---- 2b. 调色：面板送来 grade 就写进 layout.json（null = 归零，拿掉 grade） ----
+  const G = normGrade(P.grade)
+  if (G !== undefined) {
+    if (LY && !Array.isArray(LY)) {
+      const baseLy = lyOut || LY
+      const nxt = G ? { ...G, ff: gradeFF(G) } : null
+      if (JSON.stringify(baseLy.grade || null) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt) lyOut.grade = nxt; else delete lyOut.grade }
+    } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，调色没写进去' })
+  }
+
   // ---- 3. 音效：移动、删除照做；新增的照名字在音效资料夹里找，找不到留给 AI ----
   let evOut: any = null
   const sfxFiles: string[] = []
@@ -1078,6 +1129,8 @@ async function exportFinal($: any, raw: string) {
     const why = String(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 200)
     return fail(r.exitCode !== 0 ? '导出失败：' + (why || '出片程序出错') : '出片程序没有照 LONGGE_OUT 出档（' + file + '）')
   }
+  const gNote = await gradeFallback($, proj, rend, file, true)
+  if (gNote) emit($, { type: 'auto', state: 'fail', seq, msg: '导出' + gNote })
   const dest = proj + sep + '成片' + sep + file
   let final = dest
   try { await $.fs.rename(rootOut, dest) } catch { final = rootOut }
@@ -1126,12 +1179,13 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
   emit($, { type: 'auto', state: 'render', seq, msg: '出草稿中' }); await flush($)
   const pre = await snap()
   const t0 = Date.now()
-  let ok = false, why = ''
+  let ok = false, why = '', gradeNote = ''
   const tryRun = async (argv: string[]) => $.process.run(argv, { cwd: proj, env: { LONGGE_DRAFT: '1', LONGGE_OUT: 'preview_draft.mp4', PYTHONIOENCODING: 'utf-8' }, timeoutMs: 600000 })
   try {
     let r = await tryRun(rend).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
     if (r.exitCode !== 0 && rend[0] === 'python') r = await tryRun(['py', ...rend.slice(1)]).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
     ok = r.exitCode === 0
+    if (ok) gradeNote = await gradeFallback($, proj, rend, 'preview_draft.mp4', false)
     if (!ok) why = String(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 200)
   } catch (err) { why = String(err).slice(0, 200) }
   // 出片程序若顺手整理过剪辑表：记下来（撤销比对用），内容真的变了才再重读
@@ -1140,7 +1194,7 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
   const changed = FS.filter(f => post[f] !== pre[f])
   if (changed.length) await reread(changed)
   else for (const f of FS) { const st = await $.fs.stat(proj + '/' + f).catch(() => null); if (st) mtimes.set(proj + '/' + f, st.mtimeMs) }
-  emit($, { type: 'auto', state: ok ? 'done' : 'fail', seq, msg: ok ? `${okMsg} · ${((Date.now() - t0) / 1000).toFixed(1)} 秒` : '出草稿失败：' + why })
+  emit($, { type: 'auto', state: ok ? 'done' : 'fail', seq, msg: ok ? `${okMsg} · ${((Date.now() - t0) / 1000).toFixed(1)} 秒${gradeNote}` : '出草稿失败：' + why })
   await rescan($)
   await flush($)
 }

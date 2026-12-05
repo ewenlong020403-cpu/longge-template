@@ -407,13 +407,110 @@ canvas.wv{position:absolute;left:0;top:0;width:100%;height:100%}
 .guide h4{color:var(--gold);font-size:15px;margin-bottom:8px}.guide ol{padding-left:20px}.guide li{margin-bottom:8px}.guide b{color:#fff}
 .guide .tip{margin-top:10px;padding:10px 12px;border-radius:10px;background:#141b23;color:#9fb1c3;font-size:12.5px}
 body.simple .guide{display:block}
-body.simple header .tools,body.simple header .dots,body.simple .ptabs .spd,body.simple .col.r>.sec,body.simple .col.r>.rule,body.simple .col>.log,body.simple .sfbtn,body.simple #autochip,body.simple .pzc{display:none!important}
+body.simple header .tools,body.simple header .dots,body.simple .ptabs .spd,body.simple .col.r>.sec:not(#grade),body.simple .col.r>.rule,body.simple .col>.log,body.simple .sfbtn,body.simple #autochip,body.simple .pzc{display:none!important}
 .genbtn{margin-left:auto;margin-right:8px;padding:3px 9px;border-radius:99px;font-size:11.5px;color:#e9d5ff;background:rgba(167,139,250,.16);border:1px solid rgba(167,139,250,.45);cursor:pointer;transition:transform .14s cubic-bezier(.3,1.6,.5,1),filter .14s}
 .genbtn:hover{filter:brightness(1.25);transform:translateY(-1px)}.genbtn:active{transform:scale(.88)}
 .gnp .prompt{white-space:pre-wrap;word-break:break-all;background:#0b1016;border:1px solid #26313d;border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.6;color:#cfd8e2;max-height:220px;overflow:auto}
 .gnp .cost{margin-top:8px;font-size:12px;color:#c4b5fd}
 .gnp .spin{display:flex;align-items:center;gap:12px;padding:26px 0;font-size:15px;color:#fff}.gnp .spin i{width:26px;height:26px;border-radius:50%;border:3px solid #3b2f63;border-top-color:#a78bfa;animation:gsp .8s linear infinite}@keyframes gsp{to{transform:rotate(360deg)}}
 .gnp .res{display:flex;gap:16px;align-items:flex-start}.gnp .res img{width:180px;border-radius:10px;border:1px solid #2a3441;background:#000}
+
+/* ================= v2 按钮尺寸 / 比例 / 动效统一（2026-12-05） =================
+   三档高度：小 28 · 中 36 · 大 46；圆角跟高度走；同一套缓动。 */
+:root{--ease:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.45,.55,1);--h-s:28px;--h-m:36px;--h-l:46px;--ring:0 0 0 3px rgba(245,196,81,.35)}
+/* 顶栏 */
+header{gap:12px}
+.again,.newjob,.export{height:var(--h-m);padding:0 16px;border-radius:10px;display:inline-flex;align-items:center;gap:6px;font-size:13.5px;font-weight:700;white-space:nowrap;flex-shrink:0;cursor:pointer}
+.export{padding:0 20px;box-shadow:0 6px 18px rgba(245,196,81,.25),inset 0 1px 0 rgba(255,255,255,.35)}
+.status{height:32px;padding:0 14px;font-size:12.5px;white-space:nowrap;flex-shrink:0;max-width:280px;overflow:hidden}
+.logo,.brand,.crumb{flex-shrink:0;white-space:nowrap}.tools,.dots{flex-shrink:1;min-width:0;overflow:hidden}
+.status #stxt{overflow:hidden;text-overflow:ellipsis}
+/* 右栏内容多（专业模式）时可以上下滑，调色不会被挡 */
+.col.r{overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#3a4450 transparent}
+.col.r::-webkit-scrollbar{width:6px}.col.r::-webkit-scrollbar-thumb{background:#3a4450;border-radius:3px}
+.col.r>.sec{flex:none;padding:10px 14px}.col.r .h{margin-bottom:8px}#grade .gbar{margin-top:8px}
+.agents li{padding:2px 0}
+canvas.scope{height:56px}
+.modesw{height:32px;align-items:stretch;padding:3px;gap:2px;background:#0b0f14}
+.modesw span{display:flex;align-items:center;padding:0 12px;border-radius:99px;transition:background .2s var(--ease),color .2s var(--ease)}
+.modesw span:not(.on):hover{color:#fff;background:rgba(255,255,255,.06)}
+.flow span{height:30px;padding:0 12px}
+/* 预览上方小页签 */
+.ptabs span{height:var(--h-s);display:inline-flex;align-items:center;padding:0 12px;border-radius:8px}
+/* 播放列 */
+.transport{gap:10px}
+.transport .btn{width:var(--h-m);height:var(--h-m);padding:0;display:grid;place-items:center;border-radius:10px;font-size:13px}
+.transport .pl{width:var(--h-l);height:var(--h-l);font-size:16px;box-shadow:0 6px 20px rgba(245,196,81,.3)}
+.transport .tc{margin-left:6px}
+.mkbtn,.gobtn{height:var(--h-m);padding:0 15px;border-radius:10px;gap:7px}
+.mkbtn{margin-left:auto}
+.mkcount{height:var(--h-s);display:inline-flex;align-items:center;padding:0 10px;border-radius:99px;border:1px solid var(--line2)}
+.mkcount:hover{color:#fff;border-color:var(--line2)}
+.undob,.autochip{height:var(--h-s);line-height:var(--h-s);border-radius:99px}
+.undob{width:var(--h-s);padding:0;display:inline-grid;place-items:center;margin-left:0}
+.autochip{margin-left:0;padding:0 12px}
+.genbtn{height:24px;display:inline-flex;align-items:center;padding:0 10px}
+.zm b{width:20px;height:20px;line-height:18px}
+/* 弹窗里的按钮统一中号 */
+.mkpop .row div,.exb em,.ckpop em,.mklist .foot div{min-height:34px;display:inline-flex;align-items:center;justify-content:center;padding:0 14px;border-radius:10px}
+.njgo b{height:42px;display:inline-flex;align-items:center;padding:0 26px;border-radius:12px}
+.njbtn{height:var(--h-m);display:inline-flex;align-items:center;padding:0 16px;border-radius:10px}
+.njopt span{height:34px;padding:0 14px}
+/* 统一动效：滑过轻抬 + 投影，按下轻压（不再缩太多），放开回弹 */
+.again,.newjob,.export,.mkbtn,.gobtn,.mkcount,.undob,.autochip,.genbtn,.transport .btn,.transport .pl,.njbtn,.njgo b,.njopt span,.njtpl>div,.mkpop .row div,.exb em,.ckpop em,.mklist .foot div,.ptabs span,.flow span.click,.sfbtn,.zm b,.gb{
+  transition:transform .22s var(--spring),box-shadow .22s var(--ease),filter .18s var(--ease),background-color .18s var(--ease),border-color .18s var(--ease),color .18s var(--ease),opacity .2s var(--ease)!important;
+  will-change:transform;user-select:none;-webkit-user-select:none}
+.again:hover,.newjob:hover,.export:hover,.mkbtn:hover,.gobtn:hover,.njbtn:hover,.njgo b:not(.off):hover,.njopt span:hover,.mkpop .row div:hover,.exb em:hover,.ckpop em:hover,.mklist .foot div:hover,.genbtn:hover,.autochip:hover,.undob:hover,.gb:hover{
+  transform:translateY(-1.5px);filter:brightness(1.1);box-shadow:0 8px 20px rgba(0,0,0,.35)}
+.export:hover,.mkbtn:hover,.njgo b:not(.off):hover,.gb.pri:hover{box-shadow:0 10px 26px rgba(245,196,81,.38),inset 0 1px 0 rgba(255,255,255,.35)}
+.transport .btn:hover{transform:translateY(-1px)}
+.transport .pl:hover{transform:scale(1.07);box-shadow:0 8px 28px rgba(245,196,81,.5)}
+.again:active,.newjob:active,.export:active,.mkbtn:active,.gobtn:active,.njbtn:active,.njgo b:not(.off):active,.njopt span:active,.njtpl>div:active,.transport .pl:active,.transport .btn:active,.mkpop .row div:active,.exb em:active,.ckpop em:active,.mklist .foot div:active,.genbtn:active,.autochip:active,.undob:active,.mkcount:active,.gb:active{
+  transform:translateY(0) scale(.95)!important;filter:brightness(.94);box-shadow:none;transition-duration:.08s!important}
+:is(.again,.newjob,.export,.mkbtn,.gobtn,.gb,.transport .btn,.transport .pl):focus-visible{outline:none;box-shadow:var(--ring)}
+.transport .pl.bump{animation:plBump2 .42s var(--spring)}
+@keyframes plBump2{0%{transform:scale(.9)}60%{transform:scale(1.08)}100%{transform:scale(1)}}
+/* 弹出层：淡入 + 轻微放大，更顺 */
+.mkpop.on{animation:popIn2 .26s var(--ease)}
+.mklist.on{animation:popIn2 .22s var(--ease);transform-origin:100% 100%}
+.keyhelp.on>div,.ckpop.on>div,.expop.on>div,.njp.on>div{animation:popIn2 .3s var(--ease)}
+.keyhelp.on,.ckpop.on,.expop.on,.njp.on{animation:fadeIn .22s var(--ease)}
+@keyframes popIn2{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes fadeIn{from{opacity:0}}
+.toast2.on{animation:t2b 2.6s var(--ease) forwards}
+@keyframes t2b{0%{opacity:0;transform:translate(-50%,-12px) scale(.96)}10%,82%{opacity:1;transform:translate(-50%,0) scale(1)}100%{opacity:0;transform:translate(-50%,-6px)}}
+.steps li{transition:background .3s var(--ease),color .3s var(--ease)}
+.pbar i{transition:width .5s var(--ease)}
+
+/* ================= 调色：真的能拖 ================= */
+#grade .h span{font-family:var(--mono);letter-spacing:.3px;text-transform:none;transition:color .2s}
+#grade.dirty .h span{color:var(--gold)}
+.wheels{gap:8px;margin-bottom:12px}
+.wheels>div{display:flex;flex-direction:column;align-items:center;flex:1}
+.wheel{width:88px;height:88px;opacity:.95;cursor:grab;touch-action:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08),0 4px 14px rgba(0,0,0,.45);transition:box-shadow .2s var(--ease),transform .2s var(--spring)}
+.wheel:hover{box-shadow:inset 0 0 0 1px rgba(255,255,255,.2),0 0 0 3px rgba(255,255,255,.06),0 6px 18px rgba(0,0,0,.5)}
+.wheel.drag{cursor:grabbing;transform:scale(1.04);box-shadow:inset 0 0 0 1px rgba(255,255,255,.3),0 0 0 3px rgba(245,196,81,.35)}
+.wheel::after{content:'';position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:rgba(255,255,255,.5)}
+.wheel i{width:16px;height:16px;left:36px;top:36px;border:2px solid #fff;background:rgba(0,0,0,.25);box-shadow:0 2px 6px rgba(0,0,0,.6);transition:transform .35s var(--spring);z-index:1}
+.wheel.drag i{transition:none;width:18px;height:18px;left:35px;top:35px}
+.wl{margin-top:6px;font-size:11px;color:var(--tx2)}.wl em{font-style:normal;color:var(--gold);font-size:10px}
+.sl{grid-template-columns:40px 1fr 38px;margin:2px 0;height:24px;cursor:pointer;touch-action:none;border-radius:6px}
+.sl .t{height:4px;background:var(--line2);border-radius:4px}
+.sl .t.tmp{background:linear-gradient(90deg,#4ea8ff,#3a4554 50%,#ffae4a)}
+.sl .t b{position:absolute;top:0;bottom:0;border-radius:4px;background:var(--gold);opacity:.75}
+.sl .t.tmp b{opacity:0}
+.sl .t::after{content:'';position:absolute;left:50%;top:-3px;width:1px;height:10px;background:rgba(255,255,255,.25)}
+.sl .t i{top:-6px;width:16px;height:16px;margin-left:-8px;background:#fff;border:3px solid var(--gold);box-shadow:0 2px 6px rgba(0,0,0,.55);transition:left .35s var(--spring),transform .18s var(--spring);z-index:1}
+.sl:hover .t i{transform:scale(1.15)}
+.sl.drag .t i{transition:none;transform:scale(1.25)}
+.sl em{font-size:11px}
+.gbar{display:flex;gap:6px;margin-top:10px}
+.gb{height:30px;display:inline-flex;align-items:center;justify-content:center;padding:0 10px;border-radius:9px;font-size:12px;font-weight:700;color:var(--tx2);border:1px solid var(--line2);background:var(--panel2);cursor:pointer;white-space:nowrap}
+.gb:hover{color:#fff;border-color:#3d4b5a}
+.gb.pri{margin-left:auto;background:var(--gold);color:#1a1204;border-color:var(--gold)}
+.gb.held{background:#fff;color:#111}
+.gb.off{opacity:.4;pointer-events:none}
+.frame.gcmp::after{content:'调色前';position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:8;font:700 11px/22px var(--mono);padding:0 10px;border-radius:11px;background:rgba(0,0,0,.6);color:#fff}
 </style>
 </head>
 <body>
@@ -466,13 +563,15 @@ body.simple header .tools,body.simple header .dots,body.simple .ptabs .spd,body.
       <div class="sec"><div class="h"><b>代理</b><span id="act">0 / 9 工作中</span></div><ul class="agents" id="agents"></ul></div>
       <div class="sec"><div class="h"><b>波形 · 响度</b><span id="lufs">-14.0 LUFS</span></div><canvas class="scope" id="scope" width="632" height="184"></canvas></div>
       <div class="sec" id="grade">
-        <div class="h"><b>调色</b><span>LUT · 暖金</span></div>
-        <div class="wheels"><div><div class="wheel"><i id="w1"></i></div><div class="wl">暗部</div></div>
-          <div><div class="wheel"><i id="w2"></i></div><div class="wl">中间调</div></div>
-          <div><div class="wheel"><i id="w3"></i></div><div class="wl">高光</div></div></div>
-        <div class="sl">色温<div class="t"><i id="s1" style="left:50%"></i></div><em id="e1">+0</em></div>
-        <div class="sl">对比<div class="t"><i id="s2" style="left:50%"></i></div><em id="e2">+0</em></div>
-        <div class="sl">饱和<div class="t"><i id="s3" style="left:50%"></i></div><em id="e3">+0</em></div>
+        <div class="h"><b>调色</b><span id="gsum">原色 · 拖一下试试</span></div>
+        <div class="wheels"><div><div class="wheel" data-w="lift" title="拖小圆点：暗部往哪个颜色偏 · 双击归零"><i id="w1"></i></div><div class="wl">暗部 <em id="wv1"></em></div></div>
+          <div><div class="wheel" data-w="gamma" title="拖小圆点：中间调往哪个颜色偏 · 双击归零"><i id="w2"></i></div><div class="wl">中间调 <em id="wv2"></em></div></div>
+          <div><div class="wheel" data-w="gain" title="拖小圆点：高光往哪个颜色偏 · 双击归零"><i id="w3"></i></div><div class="wl">高光 <em id="wv3"></em></div></div></div>
+        <div class="sl" data-s="temp" title="左冷右暖 · 双击归零">色温<div class="t tmp"><b></b><i id="s1" style="left:50%"></i></div><em id="e1">+0</em></div>
+        <div class="sl" data-s="bri" title="双击归零">亮度<div class="t"><b></b><i id="s4" style="left:50%"></i></div><em id="e4">+0</em></div>
+        <div class="sl" data-s="con" title="双击归零">对比<div class="t"><b></b><i id="s2" style="left:50%"></i></div><em id="e2">+0</em></div>
+        <div class="sl" data-s="sat" title="双击归零">饱和<div class="t"><b></b><i id="s3" style="left:50%"></i></div><em id="e3">+0</em></div>
+        <div class="gbar"><span class="gb" id="gcmp" title="按住不放：看调色前的样子">◐ 按住看调色前</span><span class="gb" id="grst">↺ 重置</span><span class="gb pri" id="gsend" title="把这组调色写成修改，交给 AI 用到成片">⚡ 交给 AI 调整片</span></div>
       </div>
       <div class="guide"><h4>怎么用</h4><ol>
         <li>按 <b>「＋ 新剪一支」</b>：放素材、选模板，按开始</li>
@@ -1600,6 +1699,107 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
     if(ev.state=='done'){RES={name:ev.name+(ev.size?'（'+ev.size+'）':''),url:'file://'+encodeURI(ev.path)};STAGE='done';toast('🎨 ChatGPT 画好了：'+ev.name);snd.done&&snd.done()}
     else{STAGE='fail';MSG=ev.msg||'没画成功'}
     SEQ=0;draw();box.classList.add('on')};
+})();
+
+/* ================= 🎨 调色：色轮、滑杆真的能拖，画面即时变色；一停手自动写进剪辑表（layout.json 的 grade）出草稿，导出照着调 ================= */
+(function(){
+  const Z=()=>({lift:{x:0,y:0},gamma:{x:0,y:0},gain:{x:0,y:0},temp:0,bri:0,con:0,sat:0});
+  const cp=o=>JSON.parse(JSON.stringify(o)),norm=o=>Object.assign(Z(),o?cp(o):{});
+  let G=Z(),LYG=Z(),B=Z(),GDIRTY=false,GSEQ=0,CMP=false,DRAG=false,LOADED=false;
+  // B = 现在播的这支影片里已经调进去的颜色（出片程序做的）；面板只模拟「还没做进去的差额」，免得颜色叠两次
+  const W=[['lift','w1','wv1','暗部'],['gamma','w2','wv2','中间调'],['gain','w3','wv3','高光']],
+        S=[['temp','s1','e1','色温'],['bri','s4','e4','亮度'],['con','s2','e2','对比'],['sat','s3','e3','饱和']];
+  const HUE=['红','橙','黄','黄绿','绿','青绿','青','天蓝','蓝','紫','品红','玫红'];
+  const R=38.4;
+  const NS='http://www.w3.org/2000/svg',svg=document.createElementNS(NS,'svg');svg.setAttribute('width','0');svg.setAttribute('height','0');svg.style.position='absolute';
+  svg.innerHTML=`<filter id="lgGrade" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+    <feComponentTransfer id="gfL"><feFuncR type="linear"/><feFuncG type="linear"/><feFuncB type="linear"/></feComponentTransfer>
+    <feComponentTransfer id="gfM"><feFuncR type="gamma"/><feFuncG type="gamma"/><feFuncB type="gamma"/></feComponentTransfer>
+    <feComponentTransfer id="gfH"><feFuncR type="linear"/><feFuncG type="linear"/><feFuncB type="linear"/></feComponentTransfer>
+    <feComponentTransfer id="gfC"><feFuncR type="linear"/><feFuncG type="linear"/><feFuncB type="linear"/></feComponentTransfer>
+    <feColorMatrix id="gfS" type="saturate" values="1"/></filter>`;
+  document.body.appendChild(svg);
+  const tint3=w=>{const a=Math.hypot(w.x,w.y);if(a<.001)return[0,0,0];const th=Math.atan2(w.x,-w.y);return[a*Math.cos(th),a*Math.cos(th-2*Math.PI/3),a*Math.cos(th-4*Math.PI/3)]};
+  const set=(id,attrs)=>{const fe=svg.querySelector('#'+id);['R','G','B'].forEach((c,i)=>{const f=fe.querySelector('feFunc'+c);for(const k in attrs)f.setAttribute(k,Array.isArray(attrs[k])?attrs[k][i]:attrs[k])})};
+  const zero=g=>['lift','gamma','gain'].every(k=>Math.hypot(g[k].x,g[k].y)<.02)&&['temp','bri','con','sat'].every(k=>!g[k]);
+  const same=(a,b)=>JSON.stringify(norm(a))===JSON.stringify(norm(b));
+  const diff=(a,b)=>{const d=Z();['lift','gamma','gain'].forEach(k=>d[k]={x:a[k].x-b[k].x,y:a[k].y-b[k].y});['temp','bri','con','sat'].forEach(k=>d[k]=a[k]-b[k]);return d};
+  function filt(D){
+    const L=tint3(D.lift),M=tint3(D.gamma),H=tint3(D.gain),t=D.temp/50,b=D.bri/50;
+    const lift=L.map(x=>x*.10);
+    set('gfL',{slope:lift.map(x=>(1-x).toFixed(4)),intercept:lift.map(x=>x.toFixed(4))});
+    set('gfM',{amplitude:1,offset:0,exponent:M.map(x=>(1/Math.max(.3,1+x*.35+b*.35)).toFixed(4))});
+    const tc=[t*.12,t*.02,-t*.12];
+    set('gfH',{slope:H.map((x,i)=>(1+x*.22+tc[i]).toFixed(4)),intercept:0});
+    const c=Math.max(.2,1+D.con/100);set('gfC',{slope:c.toFixed(4),intercept:(.5*(1-c)).toFixed(4)});
+    svg.querySelector('#gfS').setAttribute('values',Math.max(0,1+D.sat/50).toFixed(4))}
+  const sgn=n=>(n>0?'+':'')+n;
+  const hueName=w=>{const th=(Math.atan2(w.x,-w.y)*180/Math.PI+360)%360;return HUE[Math.round(th/30)%12]};
+  function summary(g){const a=[];S.forEach(([k,,,n])=>{if(g[k])a.push(n+sgn(g[k]))});W.forEach(([k,,,n])=>{const m=Math.round(Math.hypot(g[k].x,g[k].y)*100);if(m>=2)a.push(n+'偏'+hueName(g[k]))});return a.join(' · ')||'原色'}
+  const autoOn=()=>typeof AUTO_ON!=='undefined'&&AUTO_ON&&BRIDGE&&AUTO_OK;
+  function apply(){
+    const D=CMP?diff(Z(),B):diff(G,B),on=!zero(D);
+    if(on)filt(D);
+    [v,typeof repv!=='undefined'?repv:null].forEach(el=>el&&(el.style.filter=on?'url(#lgGrade)':''));
+    $('frame').classList.toggle('gcmp',CMP);
+    $('grade').classList.toggle('dirty',!zero(G));
+    $('gsum').textContent=zero(G)?(GDIRTY?'归零 · 等一下出草稿':'原色 · 拖一下试试'):summary(G)+(GDIRTY?' · 待套用':same(G,LYG)?' · ✓ 已记进剪辑表':'');
+    const sb=$('gsend');sb.textContent=autoOn()?(GDIRTY?'⚡ 马上套用':'✓ 已套用'):'⚡ 交给 AI 调整片';
+    sb.title=autoOn()?'调色会写进剪辑表（layout.json），草稿和导出的成片都照这个颜色出':'自动改没开：把这组调色写成修改，交给 AI';
+    sb.classList.toggle('off',autoOn()?!GDIRTY:zero(G))}
+  function draw(){
+    W.forEach(([k,id,lab])=>{$(id).style.transform=`translate(${G[k].x*R}px,${G[k].y*R}px)`;const m=Math.round(Math.hypot(G[k].x,G[k].y)*100);$(lab).textContent=m>=2?hueName(G[k])+' '+m+'%':''});
+    S.forEach(([k,id,e])=>{const p=50+G[k];$(id).style.left=p+'%';$(e).textContent=sgn(G[k]);const b=$(id).parentNode.querySelector('b');b.style.left=Math.min(50,p)+'%';b.style.width=Math.abs(G[k])+'%'});
+    apply()}
+  const changed=()=>{GDIRTY=!same(G,LYG);draw()};
+  const settle=()=>{DRAG=false;if(GDIRTY&&autoOn())autoKick()};   // 放手：跟其他改动一样，一停手就自动改
+  /* 色轮：拖小圆点，双击归零 */
+  document.querySelectorAll('#grade .wheel').forEach(wh=>{const k=wh.dataset.w;
+    const at=e=>{const r=wh.getBoundingClientRect(),sc=r.width/88;let x=(e.clientX-r.left-r.width/2)/(R*sc),y=(e.clientY-r.top-r.height/2)/(R*sc);const m=Math.hypot(x,y);if(m>1){x/=m;y/=m}G[k]={x:+x.toFixed(3),y:+y.toFixed(3)};changed()};
+    wh.addEventListener('pointerdown',e=>{e.preventDefault();DRAG=true;wh.setPointerCapture(e.pointerId);wh.classList.add('drag');at(e)});
+    wh.addEventListener('pointermove',e=>{if(wh.classList.contains('drag'))at(e)});
+    const up=()=>{if(wh.classList.contains('drag')){wh.classList.remove('drag');settle()}};wh.addEventListener('pointerup',up);wh.addEventListener('pointercancel',up);
+    wh.addEventListener('dblclick',()=>{G[k]={x:0,y:0};changed();settle()})});
+  /* 滑杆：点哪里跳哪里、可拖、滚轮微调；靠近中间吸回 0；双击归零 */
+  document.querySelectorAll('#grade .sl').forEach(sl=>{const k=sl.dataset.s,tr=sl.querySelector('.t');
+    const at=e=>{const r=tr.getBoundingClientRect();let n=Math.round(((e.clientX-r.left)/r.width-.5)*100);n=Math.max(-50,Math.min(50,n));if(Math.abs(n)<=1)n=0;if(n!==G[k]){G[k]=n;changed()}};
+    sl.addEventListener('pointerdown',e=>{e.preventDefault();DRAG=true;sl.setPointerCapture(e.pointerId);sl.classList.add('drag');at(e)});
+    sl.addEventListener('pointermove',e=>{if(sl.classList.contains('drag'))at(e)});
+    const up=()=>{if(sl.classList.contains('drag')){sl.classList.remove('drag');settle()}};sl.addEventListener('pointerup',up);sl.addEventListener('pointercancel',up);
+    sl.addEventListener('dblclick',()=>{G[k]=0;changed();settle()});
+    sl.addEventListener('wheel',e=>{e.preventDefault();G[k]=Math.max(-50,Math.min(50,G[k]+(e.deltaY<0?1:-1)));changed();settle()},{passive:false})});
+  /* 按住看调色前 */
+  const cb=$('gcmp'),hold=on=>{CMP=on;cb.classList.toggle('held',on);apply()};
+  cb.addEventListener('pointerdown',e=>{e.preventDefault();cb.setPointerCapture(e.pointerId);hold(true)});
+  ['pointerup','pointercancel','pointerleave'].forEach(t=>cb.addEventListener(t,()=>CMP&&hold(false)));
+  $('grst').addEventListener('click',()=>{G=Z();changed();settle();toast('调色已归零')});
+  /* 跟「一停手自动改」走同一条路：送出的改动里带上调色 */
+  const _ap=autoPayload;autoPayload=function(){const P=_ap();if(GDIRTY){P.grade=zero(G)?null:cp(G);GSEQ=P.seq;GDIRTY=false;setTimeout(apply,0)}return P};
+  const _aw=autoWanted;autoWanted=function(){return _aw()||GDIRTY};
+  const _as=autoSend;autoSend=function(){if(DRAG){autoKick();return}return _as()};   // 手还在拖：等放开再送
+  const _hg=handle;handle=function(ev){
+    if(ev.type=='grade'){LYG=norm(ev.g);if(!DRAG&&!GDIRTY){G=cp(LYG)}if(!LOADED&&!(v.currentSrc||v.src))B=cp(LYG);GDIRTY=!same(G,LYG)&&GDIRTY;draw();return}
+    if(ev.type=='auto'&&GSEQ&&ev.seq==GSEQ&&ev.state=='fail'){GDIRTY=true;GSEQ=0;apply()}
+    if(ev.type=='auto'&&GSEQ&&ev.seq==GSEQ&&ev.state=='done'){GSEQ=0;setTimeout(apply,0)}
+    return _hg(ev)};
+  /* 新影片载入：出片程序已经把剪辑表里的调色做进去了 → 面板只模拟差额 */
+  let lastSrc='';
+  v.addEventListener('loadeddata',()=>{const s=v.currentSrc||v.src;if(s!==lastSrc){lastSrc=s;LOADED=true;B=cp(LYG);apply()}});
+  /* 自动改没开 / 项目没出片程序：退回「写成修改交给 AI」 */
+  const f2=x=>(+x.toFixed(2)).toString();
+  $('gsend').addEventListener('click',()=>{
+    if(autoOn()){if(!GDIRTY)return;clearTimeout(autoT);autoSend();return}
+    if(zero(G))return;
+    const note=`整片调色（我在面板上拖好的）：${summary(G)}。请把 layout.json 加上 "grade":${JSON.stringify(G)}，并在出片程序里画面拼好之后、上字幕之前套用对应滤镜；出完抽 3 帧跟面板预览对照，颜色要接近。`;
+    MARKS=MARKS.filter(m=>!(m.grade&&!m.sent));
+    const id=MARKS.reduce((a,m)=>Math.max(a,m.id),0)+1;
+    MARKS.push({id,t:0,note,ctx:ctxAt(0),pv:pvName(),sent:false,grade:true});MARKS.sort((a,b)=>a.t-b.t);saveMarks();
+    try{updCount()}catch(e){}
+    $('mkgo').click()});
+  setInterval(apply,1500);   // 自动改开关、连线状态变了按钮字跟着变
+  /* AI 跑「调色」时只晃一下色轮，不盖掉数值 */
+  grade=function(){['w1','w2','w3'].forEach((id,i)=>{const k=W[i][0];$(id).style.transform=`translate(${G[k].x*R+(Math.random()*2-1)*8}px,${G[k].y*R+(Math.random()*2-1)*8}px)`});setTimeout(draw,700)};
+  draw();
 })();
 </script>
 </body>
