@@ -25,7 +25,21 @@ claude plugin install longge-template --marketplace ewenlong020403-cpu/longge-te
 - （选装）ChatGPT 桌面版并登入：只有用工作台的「🎨 生成图」才需要。
 
 ## 更新到新版本
-已经装过的人，在 Claude Code 里打 `/plugin marketplace update longge`，再把 Claude Code 关掉重开，就会换成新版。
+**最简单（不用开终端机）**：在 Claude Code 里直接打这一行（前面的 `!` 要打，整行复制贴上就好），按 Enter：
+
+```
+!claude plugin marketplace update longge && claude plugin update longge-template@longge
+```
+
+看到更新成功后，再打 `/reload-plugins`（或把 Claude Code 关掉重开），然后打 `/longge-live` 就是新版工作台。
+
+也可以直接跟 Claude 说：「帮我把 longge-template 插件更新到最新版」，它会帮你跑上面的指令（问你要不要执行时按同意）。
+
+**用画面更新**：打 `/plugin` → 按 Tab 切到「Installed」→ 选 `longge-template` →「Update now」→ 再打 `/reload-plugins`。
+
+注意：只打 `/plugin marketplace update longge` 只会刷新清单、跳到插件页面，不会换成新版。
+
+**以后自动更新**：打 `/plugin` → 切到「Marketplaces」→ 选 `longge` → 打开 auto-update。之后有新版会自动装好。
 
 ## 怎么开通
 1. 先在龙哥的付款页订阅（每月）：https://longge-license.ewenlong020403.workers.dev ，付款时填你的 Gmail 和名字。
@@ -45,6 +59,12 @@ claude plugin install longge-template --marketplace ewenlong020403-cpu/longge-te
 
 - 工作台要有效订阅才能打开；订阅取消或扣款失败后就打不开。
 - 工作台只能用来剪你开通的模板的影片（目前是「问答系列口播」和「日常口播短视频」）。先让 Claude 用龙哥模板开始剪，工作台才会显示这个项目；别的影片工作台不显示。
+
+### v0.4.6 抠像换背景、字在人后变快、工作台新外观
+- **✂ 抠像换背景（不用绿幕）**：画面下方按「✂ 抠像」，AI 自动把人抠出来，背景可以换成模糊背景、纯色，或你素材里的图片 / 影片；可以整支片，也可以用「这里开始 / 这里结束」只换一段。在你的电脑上算，免费、不上网（目前只支援 Mac）。
+- **字在人后变快**：人像第一次算好就存起来，之后改字、移位置、开关「字在人后」只多等一两秒（第一次开、或剪过画面后还是要等十几秒算人像）。
+- **修好**：字在人后的人像那块有时没跟着调色、开了抠像时对不上；导出成片的人像边缘更细。
+- **新外观**：工作台换成龙哥的金色立体风格，图示统一成金属质感；打开时有开场欢迎画面（点一下可以跳过）。
 
 ### v0.4.5 预览不再黑屏、看得到 AI 在做什么
 - **修好：用 Safari 打开工作台时预览画面是黑的。** 现在 Safari 也看得到影片（建议还是装 Google Chrome，最顺）。

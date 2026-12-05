@@ -15,7 +15,7 @@ let events: Ev[] = []
 let dur = 0
 let step = -1
 // 素材、进度、版本、预览影片这几种「状态」事件一定要留着：剪很多次以后旧事件会被切掉，不留的话重开面板素材框变空、进度变 0、换素材找不到档、画面变黑
-const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur', 'capfont', 'capbehind', 'preview', 'srcpreview'])
+const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur', 'capfont', 'capbehind', 'preview', 'srcpreview', 'key'])
 const pinned = new Map<string, Ev>()
 const seen = new Map<string, string>()          // 每个剪辑决定的指纹，避免重复
 const mtimes = new Map<string, number>()        // 盯着的文件上次改动时间
@@ -178,6 +178,7 @@ async function readTable($: any, path: string) {
     }
     if (!Array.isArray(data)) emit($, { type: 'grade', g: (data && data.grade) || null }, pk + 'grade')
     if (!Array.isArray(data)) emit($, { type: 'blur', list: normBlur(data && data.blur) }, pk + 'blur')
+    if (!Array.isArray(data)) emit($, { type: 'key', list: normKey(data && data.key) }, pk + 'key')
     if (!Array.isArray(data)) emit($, { type: 'capbehind', on: !!(data && data.capBehind === true) }, pk + 'capbehind')
     if (!Array.isArray(data)) emit($, { type: 'capfont', f: (data && data.capFont && fontRef(proj, data.capFont)) || null }, pk + 'capfont')
     if (!Array.isArray(data)) emit($, { type: 'cappos', p: (data && data.capPos && normPos(data.capPos)) || null }, pk + 'cappos')
@@ -625,7 +626,7 @@ async function onGo($: any, clip: string) {
 
 const RULE = `【龙哥AI剪辑器 · 实时面板】这台电脑开着「龙哥AI剪辑器」面板，它读项目资料夹里的剪辑表来显示剪辑过程。剪片时请一直维护这些文件（秒为单位，时间是成片时间）：
 - timeline.json：[{"id":"S1","src":"素材名","src_in":0,"src_out":3.2,"t0":0,"t1":3.2}, …] 成片的每个片段
-- layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要出现 grade 这个字；没处理的话插件会在出片后对整支片补套，连字幕也会被调到。字幕位置也是用户在面板画面上拖的（由插件写，你不要改、不要删）：layout.capPos={"x":0.5,"y":0.75,"s":1} 是全部字幕的位置，某一句可以有自己的 caps[i].pos（同样格式，优先用它）；x、y 是字幕中心在画面宽、高的比例，s 是字大小的倍数（1 = 原本大小）。出片程序要照这个位置和大小出字幕（例如 ASS 用 \\an5\\pos(x*宽,y*高) 和字号×s），程序里要出现 capPos 这个字；没有 capPos 也没有 pos 时照模板原本的位置。字体也是用户在面板选的：layout.capFont={"name":"字体名","file":"字体/档名.ttf"} 是全部字幕的字体，某一句可以有 caps[i].font（同样格式，优先用它）；字体档在项目的「字体」资料夹，出片程序要用这个字体名出字幕（ASS 的 Fontname 或 \\fn字体名，ffmpeg 的 ass 滤镜加 fontsdir=字体），程序里要出现 capFont 这个字。layout.capBehind / caps[i].behind 是「字在人后」，由插件在出片后自己做（会暂时拿掉这几句再出一版、算人像盖回去），你不要改、不要删，出片程序也不用处理。layout.blur=[{"s":开始,"e":结束,"x":0.1,"y":0.2,"w":0.3,"h":0.1,"mode":"blur 或 mosaic"}] 是用户在面板画面上拉的打码框（x、y、w、h 是画面比例），由插件写、插件在出片后自己套上，你不要改、不要删，出片程序也不用处理
+- layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要出现 grade 这个字；没处理的话插件会在出片后对整支片补套，连字幕也会被调到。字幕位置也是用户在面板画面上拖的（由插件写，你不要改、不要删）：layout.capPos={"x":0.5,"y":0.75,"s":1} 是全部字幕的位置，某一句可以有自己的 caps[i].pos（同样格式，优先用它）；x、y 是字幕中心在画面宽、高的比例，s 是字大小的倍数（1 = 原本大小）。出片程序要照这个位置和大小出字幕（例如 ASS 用 \\an5\\pos(x*宽,y*高) 和字号×s），程序里要出现 capPos 这个字；没有 capPos 也没有 pos 时照模板原本的位置。字体也是用户在面板选的：layout.capFont={"name":"字体名","file":"字体/档名.ttf"} 是全部字幕的字体，某一句可以有 caps[i].font（同样格式，优先用它）；字体档在项目的「字体」资料夹，出片程序要用这个字体名出字幕（ASS 的 Fontname 或 \\fn字体名，ffmpeg 的 ass 滤镜加 fontsdir=字体），程序里要出现 capFont 这个字。layout.capBehind / caps[i].behind 是「字在人后」，由插件在出片后自己做（会暂时拿掉字幕再出一版纯画面、算人像盖回去，存在 .longge_behind），你不要改、不要删，出片程序也不用处理。layout.blur=[{"s":开始,"e":结束,"x":0.1,"y":0.2,"w":0.3,"h":0.1,"mode":"blur 或 mosaic"}] 是用户在面板画面上拉的打码框（x、y、w、h 是画面比例），由插件写、插件在出片后自己套上，你不要改、不要删，出片程序也不用处理。layout.key=[{"s":开始,"e":结束,"bg":"blur / color / media","color":"#色码","media":"素材路径"}] 是用户在面板按的「抠像换背景」（不用绿幕），由插件写、插件在出片前自己把那几段素材抠好换背景，你不要改、不要删，出片程序也不用处理；出片程序读素材时要照 timeline 的 src 找档（src 可能是绝对路径或 ../.longge_key/ 开头的相对路径，用 os.path.join 之类接上「素材」资料夹就好），不要只认得档名
 - events.json：[{"start":1.2,"name":"音效名","what":"用在哪里"}]
 - 用到的素材放在项目的「素材」子资料夹（可用捷径，不要动原档）
 - 每出一版预览，存成项目根目录的 .mp4（例如 preview_v1.mp4、preview_v2.mp4），一律用 H.264（libx264）加 -pix_fmt yuv420p：手机的 HDR / 10 位元素材不转的话，有的电脑的工作台会播不出来
@@ -1038,6 +1039,117 @@ function gradeFF(g: any): string {
   return [cb.length ? 'colorbalance=' + cb.join(':') : '', eq.length ? 'eq=' + eq.join(':') : ''].filter(Boolean).join(',')
 }
 /* ================= 字在人后：再出一版「不含这些字幕」的画面，用 Mac 人像分割把人那一块盖回去 ================= */
+/* ================= 抠像换背景（不用绿幕）=================
+   layout.key = [{s,e,bg:'blur'|'color'|'media',color,media}]，s、e 是成片时间。
+   做法：出片前把要抠的那几段原素材另存一份「已换背景」的版本到项目的 .longge_key（原档不动），
+   出片时暂时把剪辑表指过去，出完马上放回原样 → 字幕、动效都照常盖在上面，不会被背景吃掉 */
+function normKey(list: any): any[] {
+  if (!Array.isArray(list)) return []
+  const out: any[] = []
+  for (const k of list.slice(0, 20)) {
+    if (!k || typeof k !== 'object') continue
+    const s = Math.max(0, r3(Number(k.s) || 0)), e = r3(Number(k.e) || 0)
+    if (!(e > s + 0.1)) continue
+    const o: any = { s, e, bg: ['blur', 'color', 'media'].includes(k.bg) ? k.bg : 'blur' }
+    if (o.bg === 'color') o.color = /^#[0-9a-fA-F]{6}$/.test(String(k.color)) ? String(k.color).toLowerCase() : '#00b140'
+    if (o.bg === 'media') { const m = String(k.media || ''); if (/\.(mp4|mov|m4v|webm|jpe?g|png|webp)$/i.test(m)) o.media = m.slice(0, 600); else o.bg = 'blur' }
+    out.push(o)
+  }
+  return out.sort((a, b) => a.s - b.s)
+}
+async function keyPrepare($: any, proj: string, final: boolean, say: (m: string) => void): Promise<{ restore: () => Promise<void>; note: string } | null> {
+  let ly: any = null
+  try { ly = JSON.parse(String(await $.fs.read(proj + '/layout.json'))) } catch { return null }
+  const keys = normKey(ly && !Array.isArray(ly) ? ly.key : null)
+  if (!keys.length) return null
+  if (await isWin($)) return { restore: async () => {}, note: ' · 抠像目前只支援 Mac' }
+  const tp = proj + '/timeline.json'
+  let raw = '', tl: any = null
+  try { raw = String(await $.fs.read(tp)); tl = JSON.parse(raw) } catch { return { restore: async () => {}, note: ' · 抠像没做：读不到剪辑表' } }
+  const segs: any[] = Array.isArray(tl) ? tl : tl && (tl.segs || tl.segments)
+  if (!Array.isArray(segs) || !segs.some(x => x && x.src != null && x.src_in != null && x.src_out != null)) return { restore: async () => {}, note: ' · 抠像没做：这个项目的剪辑表格式不支援' }
+  let bin = ''
+  try { bin = await visionBin($) } catch (e) { return { restore: async () => {}, note: ' · 抠像没做：' + String((e as any)?.message || e).slice(0, 80) } }
+  const kd = proj + '/.longge_key'
+  await $.fs.write(kd + '/.keep', '')
+  const used = new Set<string>(), tag = final ? 'F' : 'D'
+  const run = (argv: string[], ms = 3600000) => $.process.run(argv, { cwd: proj, timeoutMs: ms }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  const absOf = (m: string) => /^([a-zA-Z]:|\/)/.test(m) ? m : proj + '/' + m
+  // 每一段：成片时间 t0–t1 跟抠像范围重叠的部分（换成这一段自己的时间）
+  let cum = 0, n = 0, bad = ''
+  const jobs: any[] = []
+  for (const sg of segs) {
+    if (!sg || sg.src == null || sg.src_in == null || sg.src_out == null) continue
+    const si = Number(sg.src_in), so = Number(sg.src_out), d = so - si
+    if (!(d > 0.05)) continue
+    const t0 = sg.t0 != null ? Number(sg.t0) : cum, t1 = t0 + d; cum = t1
+    const win = keys.map(k => ({ ...k, a: Math.max(0, r3(k.s - t0)), b: Math.min(d, r3(k.e - t0)) })).filter(w => w.b > w.a + 0.04)
+    if (win.length) jobs.push({ sg, si, so, d, win })
+  }
+  if (!jobs.length) return null
+  const swapped = new Map<any, any>()
+  for (const j of jobs) {
+    n++
+    const sp = String(j.sg.src)
+    const cands: [string, string][] = /^([a-zA-Z]:|\/)/.test(sp) ? [[sp, 'abs']] : [[proj + '/素材/' + sp, 'sub'], [proj + '/' + sp, 'root']]
+    let src = '', mode = ''
+    for (const [c, m] of cands) if (await $.fs.stat(c).then(() => true).catch(() => false)) { src = c; mode = m; break }
+    if (!src) { bad = '找不到素材 ' + sp; continue }
+    const st = await $.fs.stat(src)
+    const id = hashStr(['k2', src, st.mtimeMs, st.size, j.si, j.so, JSON.stringify(j.win), tag].join('|')) + '-' + tag   // k2：合成方法改了，旧的版本要重做
+    const out = kd + '/' + id + '.mp4'
+    used.add(id + '.mp4')
+    if (!(await $.fs.stat(out).then((x: any) => x.size > 4096).catch(() => false))) {
+      say(`抠像中（第 ${n} / ${jobs.length} 段）`)
+      const ext = kd + '/' + id + '.src.mp4', msk = kd + '/' + id + '.mask.mp4'
+      const maxH = final ? 1920 : 960
+      let r = await run(['ffmpeg', '-v', 'error', '-y', '-ss', String(j.si), '-to', String(j.so), '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-vf', `scale=-2:'min(${maxH},ih)',setsar=1`, '-c:v', 'libx264', '-preset', final ? 'fast' : 'ultrafast', '-crf', final ? '12' : '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', ext])
+      if (r.exitCode !== 0) { bad = '切不出素材片段'; continue }
+      r = await run([bin, 'mask', ext, msk, ...(final ? ['accurate'] : [])])
+      if (r.exitCode !== 0) { bad = '算不出人像'; try { await $.fs.remove(ext) } catch {} continue }
+      let W = 0, H = 0
+      try { const q = await run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', ext], 30000); const a = String(q.stdout || '').trim().split(','); W = Number(a[0]); H = Number(a[1]) } catch {}
+      if (!W || !H) { bad = '读不到影片大小'; continue }
+      const ins: string[] = ['-i', ext, '-i', msk], fc: string[] = []
+      const K = j.win.length
+      fc.push(`[0:v]format=yuv420p,setsar=1,split=${1 + 2 * K}[base]${j.win.map((_: any, i: number) => `[f${i}][g${i}]`).join('')}`)
+      fc.push(`[1:v]format=gray,lut=y='clip((val-28)*255/190,0,255)',scale=${W}:${H},gblur=sigma=1.4,format=gbrp,split=${K}${j.win.map((_: any, i: number) => `[m${i}]`).join('')}`)
+      let nIn = 2
+      j.win.forEach((w: any, i: number) => {
+        if (w.bg === 'color') fc.push(`color=c=0x${w.color.slice(1)}:s=${W}x${H}:r=30:d=${r3(j.d + 1)},format=yuv420p,setsar=1[b${i}];[g${i}]nullsink`)
+        else if (w.bg === 'media') {
+          const mp = absOf(w.media), img = /\.(jpe?g|png|webp)$/i.test(mp)
+          ins.push(...(img ? ['-loop', '1', '-t', String(r3(j.d + 1))] : ['-stream_loop', '-1', '-t', String(r3(j.d + 1))]), '-i', mp)
+          fc.push(`[${nIn}:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=30,format=yuv420p[b${i}];[g${i}]nullsink`); nIn++
+        } else fc.push(`[g${i}]scale=trunc(iw/8/2)*2:-2,gblur=sigma=10,scale=${W}:${H},setsar=1,format=yuv420p[b${i}]`)
+        fc.push(`[b${i}]format=gbrp[bb${i}];[f${i}]format=gbrp[ff${i}];[bb${i}][ff${i}][m${i}]maskedmerge,format=yuv420p[k${i}]`)
+      })
+      let last = 'base'
+      j.win.forEach((w: any, i: number) => { fc.push(`[${last}][k${i}]overlay=0:0:enable='between(t,${w.a},${w.b})'[o${i}]`); last = 'o' + i })
+      const tmp = kd + '/' + id + '.tmp.mp4'
+      r = await run(['ffmpeg', '-v', 'error', '-y', ...ins, '-filter_complex', fc.join(';'), '-map', `[${last}]`, '-map', '0:a?', '-t', String(r3(j.d)), '-c:v', 'libx264', '-preset', final ? 'medium' : 'veryfast', '-crf', final ? '15' : '20', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp])
+      for (const x of [ext, msk]) { try { await $.fs.remove(x) } catch {} }
+      if (r.exitCode !== 0) { bad = String(r.stderr || '').trim().split('\n').pop()?.slice(0, 80) || '合成出错'; try { await $.fs.remove(tmp) } catch {} continue }
+      await $.fs.rename(tmp, out)
+    }
+    // 剪辑表暂时指到抠好的版本（相对路径照原本的写法：素材资料夹里 → ../.longge_key/…）
+    const rel = mode === 'abs' ? out : mode === 'sub' ? '../.longge_key/' + id + '.mp4' : '.longge_key/' + id + '.mp4'
+    swapped.set(j.sg, { src: rel, src_in: 0, src_out: r3(j.d) })
+  }
+  // 清掉这次没用到的旧版本（同一种：草稿 / 成片）
+  for (const it of await $.fs.list(kd).catch(() => [])) { const nm = String(it.name); if (nm.endsWith('-' + tag + '.mp4') && !used.has(nm)) { try { await $.fs.remove(kd + '/' + nm) } catch {} } }
+  if (!swapped.size) return { restore: async () => {}, note: ' · 抠像没做：' + (bad || '出错') }
+  const nl = segs.map(x => swapped.has(x) ? { ...x, ...swapped.get(x) } : x)
+  await $.fs.write(tp, JSON.stringify(Array.isArray(tl) ? nl : { ...tl, [tl.segs ? 'segs' : 'segments']: nl }, null, 1))
+  return {
+    note: bad ? ' · 有的段落抠像没做：' + bad : '',
+    restore: async () => { await $.fs.write(tp, raw); const st = await $.fs.stat(tp).catch(() => null); if (st) mtimes.set(tp, st.mtimeMs) },
+  }
+}
+
+/* 字在人后：出一版「完全没有字幕」的画面 + 逐格人像遮罩，存在 .longge_behind（画面没变就一直沿用，
+   改字、移位置、开关「字在人后」都不用再算，只要几秒合成）。只在「人后」那几句的时间里，把人像那块换回没有字的画面。
+   要在抠像的剪辑表还没放回之前做（画面才对得上），也要在调色补套之前做（人像那块才会一起被调色） */
 async function behindApply($: any, proj: string, rend: string[], file: string, final: boolean): Promise<string> {
   const lp = proj + '/layout.json'
   let raw = '', ly: any = null
@@ -1046,30 +1158,46 @@ async function behindApply($: any, proj: string, rend: string[], file: string, f
   const key = ly.caps ? 'caps' : ly.captions ? 'captions' : 'caps'
   const caps: any[] = ly[key] || []
   const isB = (c: any) => c && !Array.isArray(c) && (c.behind === true || (ly.capBehind === true && c.behind !== false))
-  if (!caps.some(isB)) return ''
+  const rng: number[][] = []
+  for (const c of caps) if (isB(c)) { const s = Number(c.s), e = Number(c.e ?? c.s); if (e > s) rng.push([Math.max(0, s - 0.04), e + 0.04]) }
+  if (!rng.length) return ''
   if (await isWin($)) return ' · 字在人后目前只支援 Mac'
   let bin = ''
   try { bin = await visionBin($) } catch (e) { return ' · 字在人后没做：' + String((e as any)?.message || e).slice(0, 80) }
-  const nocap = '.longge_nocap.mp4', mask = '.longge_mask.mp4'
-  const env = { ...(final ? { LONGGE_FINAL: '1' } : { LONGGE_DRAFT: '1' }), LONGGE_OUT: nocap, PYTHONIOENCODING: 'utf-8' }
-  let r: any
-  try {
-    await $.fs.write(lp, JSON.stringify({ ...ly, [key]: caps.filter(c => !isB(c)) }, null, 1))   // 暂时拿掉「人后」那几句，出一版没有它们的画面
-    r = await $.process.run(rend, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
-    if (r.exitCode !== 0 && rend[0] === 'python') r = await $.process.run(['py', ...rend.slice(1)], { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
-  } finally {
-    await $.fs.write(lp, raw)   // 放回原样，面板不重读
-    const st = await $.fs.stat(lp).catch(() => null); if (st) mtimes.set(lp, st.mtimeMs)
+  // 画面的「指纹」：剪辑表、动效表、拿掉字幕的 layout、出片程序；这些没变，没字版和人像就能沿用
+  const pic: any = { ...ly }; for (const k of ['caps', 'captions', 'capPos', 'capFont', 'capBehind']) delete pic[k]
+  const rd = async (p: string) => String(await $.fs.read(p).catch(() => ''))
+  const script = rend.find(a => /\.(py|js|mjs|sh|ps1)$/i.test(a)) || ''
+  const tag = final ? 'F' : 'D'
+  const id = hashStr(['b2', await rd(proj + '/timeline.json'), await rd(proj + '/events.json'), JSON.stringify(pic), script ? await rd(/^([a-zA-Z]:|\/)/.test(script) ? script : proj + '/' + script) : rend.join(' '), tag].join('|')) + '-' + tag
+  const bd = proj + '/.longge_behind', nc = bd + '/' + id + '-nc.mp4', mk = bd + '/' + id + '-mk.mp4'
+  const okF = async (p: string) => { const st = await $.fs.stat(p).catch(() => null); return !!(st && st.size > 0) }
+  if (!(await okF(nc) && await okF(mk))) {
+    await $.process.run(['mkdir', '-p', bd], { timeoutMs: 10000 }).catch(() => {})
+    const env = { ...(final ? { LONGGE_FINAL: '1' } : { LONGGE_DRAFT: '1' }), LONGGE_OUT: '.longge_behind/' + id + '-nc.mp4', PYTHONIOENCODING: 'utf-8' }
+    let r: any
+    try {
+      await $.fs.write(lp, JSON.stringify({ ...ly, [key]: [] }, null, 1))   // 暂时拿掉全部字幕，出一版纯画面
+      r = await $.process.run(rend, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+      if (r.exitCode !== 0 && rend[0] === 'python') r = await $.process.run(['py', ...rend.slice(1)], { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+    } finally {
+      await $.fs.write(lp, raw)   // 放回原样，面板不重读
+      const st = await $.fs.stat(lp).catch(() => null); if (st) mtimes.set(lp, st.mtimeMs)
+    }
+    if (r.exitCode !== 0 || !(await okF(nc))) return ' · 字在人后没做：出片程序出错'
+    const m = await $.process.run([bin, 'mask', nc, mk + '.tmp.mp4', final ? 'accurate' : 'balanced'], { timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+    if (m.exitCode !== 0) return ' · 字在人后没做：算不出人像'
+    try { await $.fs.rename(mk + '.tmp.mp4', mk) } catch { return ' · 字在人后没做' }
+    // 同一种（草稿 / 成片）只留最新这份，旧的删掉
+    try { const ls = await $.process.run(['ls', bd], { timeoutMs: 10000 }); for (const f of String(ls.stdout || '').split('\n')) if (f && f.includes('-' + tag + '-') && !f.startsWith(id)) await $.fs.remove(bd + '/' + f).catch(() => {}) } catch {}
   }
-  if (r.exitCode !== 0) return ' · 字在人后没做：出片程序出错'
-  const m = await $.process.run([bin, 'mask', proj + '/' + nocap, proj + '/' + mask], { timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
-  if (m.exitCode !== 0) return ' · 字在人后没做：算不出人像'
   let W = 0, H = 0
   try { const q = await $.process.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { cwd: proj, timeoutMs: 30000 }); const a = String(q.stdout || '').trim().split(','); W = Number(a[0]); H = Number(a[1]) } catch {}
   if (!W || !H) return ' · 字在人后没做：读不到影片大小'
+  const en = rng.map(([s, e]) => `between(t,${s.toFixed(3)},${e.toFixed(3)})`).join('+')
   const tmp = '.behind_tmp.mp4'
-  const f = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', file, '-i', nocap, '-i', mask, '-filter_complex', `[2:v]format=gray,scale=${W}:${H}[m];[0:v]format=yuv420p[a];[1:v]format=yuv420p,scale=${W}:${H}[b];[a][b][m]maskedmerge[v]`, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', '-shortest', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
-  for (const x of [nocap, mask]) { try { await $.fs.remove(proj + '/' + x) } catch {} }
+  const fc = `[2:v]format=gray,lut=y='clip((val-28)*255/190,0,255)',scale=${W}:${H}${final ? ',gblur=sigma=1.2' : ''}[m];[1:v]scale=${W}:${H},format=yuv420p[b];[b][m]alphamerge[fg];[0:v]format=yuv420p[a];[a][fg]overlay=0:0:format=yuv420:enable='${en}'[v]`   // 人像那块（带透明度）只在「人后」那几句的时间盖上去，比整格 RGB 合成快约 5 倍
+  const f = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', file, '-i', nc, '-i', mk, '-filter_complex', fc, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', '-shortest', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
   if (f.exitCode !== 0) return ' · 字在人后没做：' + String(f.stderr || '').trim().split('\n').pop()?.slice(0, 80)
   try { await $.fs.rename(proj + '/' + tmp, proj + '/' + file) } catch { return ' · 字在人后没做' }
   return ''
@@ -1160,11 +1288,11 @@ async function blurApply($: any, proj: string, rend: string[], file: string, fin
   return ''
 }
 /* ================= Mac 视觉小工具：智能选物件、跟踪（苹果系统内建 Vision，免费、不上网；第一次用时在这台电脑编译） ================= */
-const LGVISION_VER = '2'
+const LGVISION_VER = '3'
 const LGVISION_SRC = String.raw`// 龙哥AI剪辑器 · Mac 视觉小工具（用苹果系统内建的 Vision，免费、不上网）
 // lgvision detect <影片> <秒> <x> <y> <w> <h>        找出框附近有哪些东西：文字（车牌、贴纸、招牌）、人脸、显眼物件
 // lgvision track  <影片> <开始秒> <结束秒> <x> <y> <w> <h>   从开始那一格框住的东西一路跟到结束
-// lgvision mask   <影片> <输出.mp4>                     每一格算出人像遮罩（字在人后用）
+// lgvision mask   <影片> <输出.mp4> [accurate]          每一格算出人像遮罩（字在人后、抠像用）
 // 座标一律是画面比例，左上角为 0,0（跟面板一样）
 import Foundation
 import AVFoundation
@@ -1271,7 +1399,7 @@ if A[1] == "mask" {
   writer.add(wi)
   writer.startWriting(); writer.startSession(atSourceTime: .zero)
   let req = VNGeneratePersonSegmentationRequest()
-  req.qualityLevel = .balanced
+  req.qualityLevel = (A.count >= 5 && A[4] == "accurate") ? .accurate : .balanced   // 导出成片用 accurate（边缘较细），草稿用 balanced（快）
   req.outputPixelFormat = kCVPixelFormatType_OneComponent8
   let seq = VNSequenceRequestHandler()
   let ctx = CIContext()
@@ -1572,9 +1700,15 @@ async function applyAuto($: any, raw: string) {
       }
       touched = true
     }
+    let keyOut: any[] | null = null
+    if (remap && !Array.isArray(LY) && Array.isArray(LY.key) && LY.key.length) {
+      keyOut = []
+      for (const k of normKey(LY.key)) { const sp = span(k.s, k.e); if (sp) keyOut.push({ ...k, s: sp[0], e: sp[1] }) }
+      touched = true
+    }
     if (touched) {
       if (Array.isArray(LY)) lyOut = out
-      else lyOut = { ...LY, [LY.caps ? 'caps' : LY.captions ? 'captions' : 'caps']: out, ...(LY.box ? { box: bOut } : {}), ...(blurOut ? { blur: blurOut } : {}), ...(remap ? { dur: r3(total) } : {}) }
+      else lyOut = { ...LY, [LY.caps ? 'caps' : LY.captions ? 'captions' : 'caps']: out, ...(LY.box ? { box: bOut } : {}), ...(blurOut ? { blur: blurOut } : {}), ...(keyOut ? { key: keyOut } : {}), ...(remap ? { dur: r3(total) } : {}) }
     }
   } else {
     for (const it of items) if (it.kind === 'cap' || it.kind === 'mo') left.push(Number(it.eid))
@@ -1597,6 +1731,15 @@ async function applyAuto($: any, raw: string) {
       const nxt = normBlur(P.blur)
       if (JSON.stringify(normBlur(baseLy.blur)) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt.length) lyOut.blur = nxt; else delete lyOut.blur }
     } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，打码没写进去' })
+  }
+
+  // ---- 2g. 抠像换背景：面板送来 key 就整份换掉（空的就拿掉） ----
+  if (P.key !== undefined) {
+    if (LY && !Array.isArray(LY)) {
+      const baseLy = lyOut || LY
+      const nxt = normKey(P.key)
+      if (JSON.stringify(normKey(baseLy.key)) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt.length) lyOut.key = nxt; else delete lyOut.key }
+    } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，抠像没写进去' })
   }
 
   // ---- 2e. 字幕字体：面板选的「全部字幕」字体 → layout.json 的 capFont（null = 回到模板原本的字体） ----
@@ -1702,8 +1845,13 @@ async function exportFinal($: any, raw: string) {
   const pre = await snap(), t0 = Date.now()
   const env = { LONGGE_FINAL: '1', LONGGE_OUT: file, PYTHONIOENCODING: 'utf-8' }
   const tryRun = async (argv: string[]) => $.process.run(argv, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
-  let r = await tryRun(rend)
-  if (r.exitCode !== 0 && rend[0] === 'python') r = await tryRun(['py', ...rend.slice(1)])
+  const kp = await keyPrepare($, proj, true, m => { emit($, { type: 'export', state: 'run', seq, msg: m, name: file }); void flush($) }).catch((e: any) => ({ restore: async () => {}, note: ' · 抠像没做：' + String(e).slice(0, 80) }))
+  let r: any, bNote = ''
+  try {
+    r = await tryRun(rend)
+    if (r.exitCode !== 0 && rend[0] === 'python') r = await tryRun(['py', ...rend.slice(1)])
+    if (r.exitCode === 0 && await $.fs.stat(proj + sep + file).then((x: any) => x.size > 0).catch(() => false)) bNote = await behindApply($, proj, rend, file, true)
+  } finally { if (kp) await kp.restore() }
   // 出片程序顺手整理过剪辑表（例如重排 t0）：面板跟着重读
   const post = await snap(), changed = FS.filter(f => post[f] !== pre[f])
   if (changed.length) {
@@ -1716,7 +1864,7 @@ async function exportFinal($: any, raw: string) {
     const why = String(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 200)
     return fail(r.exitCode !== 0 ? '导出失败：' + (why || '出片程序出错') : '出片程序没有照 LONGGE_OUT 出档（' + file + '）')
   }
-  const gNote = (await behindApply($, proj, rend, file, true)) + (await gradeFallback($, proj, rend, file, true)) + (await blurApply($, proj, rend, file, true))
+  const gNote = (kp ? kp.note : '') + bNote + (await gradeFallback($, proj, rend, file, true)) + (await blurApply($, proj, rend, file, true))
   if (gNote) emit($, { type: 'auto', state: 'fail', seq, msg: '导出' + gNote })
   const dest = proj + sep + '成片' + sep + file
   let final = dest
@@ -1769,11 +1917,18 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
   let ok = false, why = '', gradeNote = ''
   const tryRun = async (argv: string[]) => $.process.run(argv, { cwd: proj, env: { LONGGE_DRAFT: '1', LONGGE_OUT: 'preview_draft.mp4', PYTHONIOENCODING: 'utf-8' }, timeoutMs: 600000 })
   try {
-    let r = await tryRun(rend).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
-    if (r.exitCode !== 0 && rend[0] === 'python') r = await tryRun(['py', ...rend.slice(1)]).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
+    // 抠像：先把要抠的素材段落换好背景，剪辑表暂时指过去，出完马上放回
+    let bNote = ''
+    const kp = await keyPrepare($, proj, false, m => { emit($, { type: 'auto', state: 'render', seq, msg: m }); void flush($) }).catch((e: any) => ({ restore: async () => {}, note: ' · 抠像没做：' + String(e).slice(0, 80) }))
+    let r: any
+    try {
+      if (kp) { emit($, { type: 'auto', state: 'render', seq, msg: '出草稿中' }); await flush($) }
+      r = await tryRun(rend).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
+      if (r.exitCode !== 0 && rend[0] === 'python') r = await tryRun(['py', ...rend.slice(1)]).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
+      if (r.exitCode === 0) bNote = await behindApply($, proj, rend, 'preview_draft.mp4', false)
+    } finally { if (kp) await kp.restore() }
     ok = r.exitCode === 0
-    if (ok) gradeNote = await gradeFallback($, proj, rend, 'preview_draft.mp4', false)
-    if (ok) gradeNote += await behindApply($, proj, rend, 'preview_draft.mp4', false)
+    if (ok) gradeNote = (kp ? kp.note : '') + bNote + await gradeFallback($, proj, rend, 'preview_draft.mp4', false)
     if (ok) { try { await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', 'preview_draft.mp4', '-c', 'copy', '.longge_clean.mp4'], { cwd: proj, timeoutMs: 120000 }) } catch {} }   // 没打码的版本：跟踪、智能选用
     if (ok) gradeNote += await blurApply($, proj, rend, 'preview_draft.mp4', false)
     if (ok && (await layoutHasFont($, proj)) && !(await scriptKnows($, proj, rend, /capFont/))) { gradeNote += ' · 字体已存好，但这个项目的出片程序还不会换字体'; emit($, { type: 'cappos_nosupport', seq, what: 'font' }) }
