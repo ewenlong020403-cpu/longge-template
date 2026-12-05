@@ -15,7 +15,7 @@ let events: Ev[] = []
 let dur = 0
 let step = -1
 // 素材、进度、版本这几种「状态」事件一定要留着：剪很多次以后旧事件会被切掉，不留的话重开面板素材框变空、进度变 0、换素材找不到档
-const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib'])
+const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur'])
 const pinned = new Map<string, Ev>()
 const seen = new Map<string, string>()          // 每个剪辑决定的指纹，避免重复
 const mtimes = new Map<string, number>()        // 盯着的文件上次改动时间
@@ -162,7 +162,8 @@ async function readTable($: any, path: string) {
       const k = Array.isArray(c) ? (c[4] || '') : c.key ?? c.k ?? ''
       if (s == null) continue
       dur = Math.max(dur, Number(e ?? s))
-      emit($, { type: 'cap', s: r2(s), e: r2(e ?? s), t: String(t), k: String(k) }, pk + 'cap' + i++)
+      const pos = !Array.isArray(c) && c.pos && typeof c.pos === 'object' ? normPos(c.pos) : null
+      emit($, { type: 'cap', s: r2(s), e: r2(e ?? s), t: String(t), k: String(k), ...(pos ? { pos } : {}) }, pk + 'cap' + i++)
     }
     const box: any[] = (data && data.box) || []
     for (const b of box) {
@@ -172,6 +173,8 @@ async function readTable($: any, path: string) {
       emit($, { type: 'mo', s: r2(Math.max(Number(t) - 0.4, 0)), label: String(label) }, pk + 'mo' + label + t)
     }
     if (!Array.isArray(data)) emit($, { type: 'grade', g: (data && data.grade) || null }, pk + 'grade')
+    if (!Array.isArray(data)) emit($, { type: 'blur', list: normBlur(data && data.blur) }, pk + 'blur')
+    if (!Array.isArray(data)) emit($, { type: 'cappos', p: (data && data.capPos && normPos(data.capPos)) || null }, pk + 'cappos')
     if (data && data.grade) setStep($, 6)
     if (caps.length) setStep($, 3)
     if (box.length) setStep($, 4)
@@ -485,7 +488,7 @@ async function onGo($: any, clip: string) {
 
 const RULE = `【龙哥AI剪辑器 · 实时面板】这台电脑开着「龙哥AI剪辑器」面板，它读项目资料夹里的剪辑表来显示剪辑过程。剪片时请一直维护这些文件（秒为单位，时间是成片时间）：
 - timeline.json：[{"id":"S1","src":"素材名","src_in":0,"src_out":3.2,"t0":0,"t1":3.2}, …] 成片的每个片段
-- layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要出现 grade 这个字；没处理的话插件会在出片后对整支片补套，连字幕也会被调到
+- layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要出现 grade 这个字；没处理的话插件会在出片后对整支片补套，连字幕也会被调到。字幕位置也是用户在面板画面上拖的（由插件写，你不要改、不要删）：layout.capPos={"x":0.5,"y":0.75,"s":1} 是全部字幕的位置，某一句可以有自己的 caps[i].pos（同样格式，优先用它）；x、y 是字幕中心在画面宽、高的比例，s 是字大小的倍数（1 = 原本大小）。出片程序要照这个位置和大小出字幕（例如 ASS 用 \\an5\\pos(x*宽,y*高) 和字号×s），程序里要出现 capPos 这个字；没有 capPos 也没有 pos 时照模板原本的位置。layout.blur=[{"s":开始,"e":结束,"x":0.1,"y":0.2,"w":0.3,"h":0.1,"mode":"blur 或 mosaic"}] 是用户在面板画面上拉的打码框（x、y、w、h 是画面比例），由插件写、插件在出片后自己套上，你不要改、不要删，出片程序也不用处理
 - events.json：[{"start":1.2,"name":"音效名","what":"用在哪里"}]
 - 用到的素材放在项目的「素材」子资料夹（可用捷径，不要动原档）
 - 每出一版预览，存成项目根目录的 .mp4（例如 preview_v1.mp4、preview_v2.mp4）
@@ -874,6 +877,60 @@ function gradeFF(g: any): string {
   if (g.sat) eq.push('saturation=' + f2(1 + g.sat / 50))
   return [cb.length ? 'colorbalance=' + cb.join(':') : '', eq.length ? 'eq=' + eq.join(':') : ''].filter(Boolean).join(',')
 }
+/* 打码 / 模糊：x、y、w、h 是框在画面的比例（左上角 + 宽高），s、e 是成片时间，mode = blur（模糊）或 mosaic（马赛克） */
+function normBlur(list: any): any[] {
+  if (!Array.isArray(list)) return []
+  const c = (v: any, a: number, b: number) => Math.round(Math.max(a, Math.min(b, Number(v) || 0)) * 1000) / 1000
+  const out: any[] = []
+  for (const b of list.slice(0, 30)) {
+    if (!b || typeof b !== 'object') continue
+    const x = c(b.x, 0, 0.98), y = c(b.y, 0, 0.98), w = c(b.w, 0.02, 1 - x), h = c(b.h, 0.02, 1 - y)
+    const s = Math.max(0, r3(Number(b.s) || 0)), e = r3(Number(b.e) || 0)
+    if (!(e > s + 0.05)) continue
+    out.push({ s, e, x, y, w, h, mode: b.mode === 'mosaic' ? 'mosaic' : 'blur' })
+  }
+  return out.sort((a, b) => a.s - b.s)
+}
+/* 出完片后插件自己把打码套上（出片程序里有 blur 这个字就当它自己做了） */
+async function blurApply($: any, proj: string, rend: string[], file: string, final: boolean): Promise<string> {
+  let list: any[] = []
+  try { const ly = JSON.parse(String(await $.fs.read(proj + '/layout.json'))); list = normBlur(ly && ly.blur) } catch {}
+  if (!list.length) return ''
+  if (await scriptKnows($, proj, rend, /\bblur\b/)) return ''
+  let W = 0, H = 0
+  try { const q = await $.process.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { cwd: proj, timeoutMs: 30000 }); const m = String(q.stdout || '').trim().split(','); W = Number(m[0]); H = Number(m[1]) } catch {}
+  if (!W || !H) return '（打码没套上：读不到影片大小）'
+  const ev2 = (n: number) => Math.max(2, Math.round(n / 2) * 2)
+  const fc: string[] = [`[0:v]split=${list.length + 1}[base]` + list.map((_, i) => `[c${i}]`).join('')]
+  let last = 'base'
+  list.forEach((b, i) => {
+    const x = Math.min(W - 2, ev2(b.x * W)), y = Math.min(H - 2, ev2(b.y * H)), w = Math.min(W - x, ev2(b.w * W)), h = Math.min(H - y, ev2(b.h * H))
+    const fx = b.mode === 'mosaic'
+      ? `scale=${Math.max(1, Math.round(w / Math.max(8, W / 45)))}:${Math.max(1, Math.round(h / Math.max(8, W / 45)))},scale=${w}:${h}:flags=neighbor`
+      : `boxblur=${Math.max(1, Math.min(Math.floor(Math.min(w, h) / 2) - 1, Math.round(W / 40)))}:3`
+    fc.push(`[c${i}]crop=${w}:${h}:${x}:${y},${fx}[b${i}]`)
+    fc.push(`[${last}][b${i}]overlay=${x}:${y}:enable='between(t,${b.s},${b.e})'[o${i}]`); last = 'o' + i
+  })
+  const tmp = '.blur_tmp.mp4'
+  const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', file, '-filter_complex', fc.join(';'), '-map', `[${last}]`, '-map', '0:a?', '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  if (r.exitCode !== 0) return '（打码没套上：' + String(r.stderr || '').trim().split('\n').pop()?.slice(0, 80) + '）'
+  try { await $.fs.rename(proj + '/' + tmp, proj + '/' + file) } catch { return '（打码没套上）' }
+  return ''
+}
+/* 字幕位置：x、y 是字幕中心在画面的比例（0–1），s 是字的大小倍数（1 = 出片程序原本的大小） */
+function normPos(p: any): any {
+  if (!p || typeof p !== 'object') return null
+  const c = (v: any, a: number, b: number, d: number) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.max(a, Math.min(b, n)) * 1000) / 1000 : d }
+  return { x: c(p.x, 0.05, 0.95, 0.5), y: c(p.y, 0.04, 0.96, 0.75), s: c(p.s, 0.4, 2.5, 1) }
+}
+async function layoutHasPos($: any, proj: string): Promise<boolean> {
+  try { const ly = JSON.parse(String(await $.fs.read(proj + '/layout.json'))); return !!(ly && !Array.isArray(ly) && (ly.capPos || (ly.caps || ly.captions || []).some((c: any) => c && c.pos))) } catch { return false }
+}
+async function scriptKnows($: any, proj: string, rend: string[], re: RegExp): Promise<boolean> {
+  const script = rend.find(a => /\.(py|js|mjs|sh|ps1)$/i.test(a))
+  if (!script) return false
+  try { return re.test(String(await $.fs.read(/^([a-zA-Z]:|\/)/.test(script) ? script : proj + '/' + script))) } catch { return false }
+}
 /* 出片程序自己没处理调色（render.py 里没有 grade 这个字）→ 出完后插件对整支片补套一次 */
 async function gradeFallback($: any, proj: string, rend: string[], file: string, final: boolean): Promise<string> {
   let ff = ''
@@ -983,11 +1040,13 @@ async function applyAuto($: any, raw: string) {
     const caps: any[] = Array.isArray(LY) ? LY : LY.caps || LY.captions || []
     const arr = caps.length > 0 && Array.isArray(caps[0])
     const gS = (c: any) => Number(arr ? c[0] : c.s ?? c.start), gE = (c: any) => Number(arr ? c[1] : c.e ?? c.end)
-    const set = (c: any, s: number, e: number, t?: string, k?: string) => {
+    const set = (c: any, s: number, e: number, t?: string, k?: string, pos?: any) => {
+      if (arr && pos !== undefined) { const n: any = { s, e, t: t ?? c[2] ?? '', k: k ?? c[4] ?? '' }; if (pos) n.pos = pos; return n }
       if (arr) { const n = [...c]; n[0] = s; n[1] = e; if (t != null) n[2] = t; if (k != null) { while (n.length < 5) n.push(''); n[4] = k } return n }
       const n = { ...c }; if ('start' in c) n.start = s; else n.s = s; if ('end' in c) n.end = e; else n.e = e
       if (t != null) { if ('text' in c) n.text = t; else n.t = t }
       if (k != null) { if ('key' in c) n.key = k; else n.k = k }   // 重点字（面板上点字设的）
+      if (pos !== undefined) { if (pos) n.pos = pos; else delete n.pos }   // 这一句自己的位置（面板画面上拖的）
       return n
     }
     const capEd = new Map<number, any>()
@@ -1002,7 +1061,7 @@ async function applyAuto($: any, raw: string) {
         const moved = Math.abs(ed.n.s - ed.o.s) > 0.04 || Math.abs(ed.n.e - ed.o.e) > 0.04
         const sp: [number, number] | null = moved ? [r3(mapVis(ed.n.s)), r3(mapVis(ed.n.e))] : span(gS(c), gE(c))
         if (!sp) return
-        out.push(set(c, sp[0], sp[1], ed.n.t !== ed.o.t ? String(ed.n.t) : undefined, ed.n.k != null && String(ed.n.k) !== String(ed.o.k ?? '') ? String(ed.n.k) : undefined))
+        out.push(set(c, sp[0], sp[1], ed.n.t !== ed.o.t ? String(ed.n.t) : undefined, ed.n.k != null && String(ed.n.k) !== String(ed.o.k ?? '') ? String(ed.n.k) : undefined, ed.n.pos !== undefined ? (ed.n.pos ? normPos(ed.n.pos) : null) : undefined))
         return
       }
       const sp = span(gS(c), gE(c))
@@ -1011,7 +1070,8 @@ async function applyAuto($: any, raw: string) {
     for (const it of items) if (it.kind === 'cap' && it.add && String(it.n.t || '').trim()) {
       touched = true; applied.push(Number(it.eid))
       const s = r3(mapVis(it.n.s)), e = r3(mapVis(it.n.e))
-      out.push(arr ? [s, e, String(it.n.t), '', String(it.n.k || '')] : { s, e, t: String(it.n.t), k: String(it.n.k || '') })
+      const np = it.n.pos ? normPos(it.n.pos) : null
+      out.push(arr && !np ? [s, e, String(it.n.t), '', String(it.n.k || '')] : { s, e, t: String(it.n.t), k: String(it.n.k || ''), ...(np ? { pos: np } : {}) })
     }
     out.sort((x: any, y: any) => gS(x) - gS(y))
     // 动效（box）：时间改、删除照做；新增的动效要设计 → 留给 AI
@@ -1031,9 +1091,15 @@ async function applyAuto($: any, raw: string) {
       if (Array.isArray(b)) { const n = [...b]; n[1] = r3(t); bOut.push(n) } else bOut.push({ ...b, ...('start' in b ? { start: r3(t) } : { t: r3(t) }) })
     }
     for (const it of items) if (it.kind === 'mo' && it.add) left.push(Number(it.eid))
+    let blurOut: any[] | null = null
+    if (remap && !Array.isArray(LY) && Array.isArray(LY.blur) && LY.blur.length) {
+      blurOut = []
+      for (const b of normBlur(LY.blur)) { const sp = span(b.s, b.e); if (sp) blurOut.push({ ...b, s: sp[0], e: sp[1] }) }
+      touched = true
+    }
     if (touched) {
       if (Array.isArray(LY)) lyOut = out
-      else lyOut = { ...LY, [LY.caps ? 'caps' : LY.captions ? 'captions' : 'caps']: out, ...(LY.box ? { box: bOut } : {}), ...(remap ? { dur: r3(total) } : {}) }
+      else lyOut = { ...LY, [LY.caps ? 'caps' : LY.captions ? 'captions' : 'caps']: out, ...(LY.box ? { box: bOut } : {}), ...(blurOut ? { blur: blurOut } : {}), ...(remap ? { dur: r3(total) } : {}) }
     }
   } else {
     for (const it of items) if (it.kind === 'cap' || it.kind === 'mo') left.push(Number(it.eid))
@@ -1047,6 +1113,24 @@ async function applyAuto($: any, raw: string) {
       const nxt = G ? { ...G, ff: gradeFF(G) } : null
       if (JSON.stringify(baseLy.grade || null) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt) lyOut.grade = nxt; else delete lyOut.grade }
     } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，调色没写进去' })
+  }
+
+  // ---- 2d. 打码 / 模糊：面板画面上拉的框 → layout.json 的 blur（整份换掉；空的就拿掉） ----
+  if (P.blur !== undefined) {
+    if (LY && !Array.isArray(LY)) {
+      const baseLy = lyOut || LY
+      const nxt = normBlur(P.blur)
+      if (JSON.stringify(normBlur(baseLy.blur)) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt.length) lyOut.blur = nxt; else delete lyOut.blur }
+    } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，打码没写进去' })
+  }
+
+  // ---- 2c. 字幕位置：面板画面上拖的「全部字幕」位置 → layout.json 的 capPos（null = 回到出片程序预设） ----
+  if (P.capPos !== undefined) {
+    if (LY && !Array.isArray(LY)) {
+      const baseLy = lyOut || LY
+      const nxt = P.capPos ? normPos(P.capPos) : null
+      if (JSON.stringify(baseLy.capPos || null) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt) lyOut.capPos = nxt; else delete lyOut.capPos }
+    } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，字幕位置没写进去' })
   }
 
   // ---- 3. 音效：移动、删除照做；新增的照名字在音效资料夹里找，找不到留给 AI ----
@@ -1142,7 +1226,7 @@ async function exportFinal($: any, raw: string) {
     const why = String(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 200)
     return fail(r.exitCode !== 0 ? '导出失败：' + (why || '出片程序出错') : '出片程序没有照 LONGGE_OUT 出档（' + file + '）')
   }
-  const gNote = await gradeFallback($, proj, rend, file, true)
+  const gNote = (await gradeFallback($, proj, rend, file, true)) + (await blurApply($, proj, rend, file, true))
   if (gNote) emit($, { type: 'auto', state: 'fail', seq, msg: '导出' + gNote })
   const dest = proj + sep + '成片' + sep + file
   let final = dest
@@ -1199,6 +1283,8 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
     if (r.exitCode !== 0 && rend[0] === 'python') r = await tryRun(['py', ...rend.slice(1)]).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
     ok = r.exitCode === 0
     if (ok) gradeNote = await gradeFallback($, proj, rend, 'preview_draft.mp4', false)
+    if (ok) gradeNote += await blurApply($, proj, rend, 'preview_draft.mp4', false)
+    if (ok && (await layoutHasPos($, proj)) && !(await scriptKnows($, proj, rend, /capPos/))) { gradeNote += ' · 字幕位置已存好，但这个项目的出片程序还不会照位置出字幕'; emit($, { type: 'cappos_nosupport', seq }) }
     if (!ok) why = String(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 200)
   } catch (err) { why = String(err).slice(0, 200) }
   // 出片程序若顺手整理过剪辑表：记下来（撤销比对用），内容真的变了才再重读

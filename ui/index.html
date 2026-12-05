@@ -2100,5 +2100,284 @@ let AISTATE='idle';
   window.__LIBOPEN=open;
 })();
 </script>
+<style>
+/* 字幕在画面上直接拖 */
+.capov{position:absolute;inset:0;z-index:5;pointer-events:none}
+.cbx{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;cursor:move;padding:.12em .3em;border-radius:4px;white-space:pre;display:none;touch-action:none;
+  font-family:'PingFang SC','Microsoft YaHei',sans-serif;font-weight:700;line-height:1.25;color:transparent;outline:1.5px dashed rgba(255,255,255,0);transition:outline-color .15s}
+.frame:hover .cbx.has,.cbx.sel{display:block}
+.frame:hover .cbx.has{outline-color:rgba(255,255,255,.55)}
+.cbx.sel{outline:2px solid var(--gold)!important}
+.cbx.moved{color:#fff;-webkit-text-stroke:.06em #000;paint-order:stroke;text-shadow:0 .04em .08em rgba(0,0,0,.6)}
+.cbx.moved b{color:#F5C451}
+.cbx b{font-weight:700}
+.cbx.bad{outline-color:#ff5d5d!important}
+.cbx .h{transform:scale(var(--iz,1));position:absolute;width:11px;height:11px;background:#fff;border:2px solid var(--gold);border-radius:3px;display:none}
+.cbx.sel .h{display:block}
+.cbx .tl{left:-7px;top:-7px;cursor:nwse-resize}.cbx .tr{right:-7px;top:-7px;cursor:nesw-resize}
+.cbx .bl{left:-7px;bottom:-7px;cursor:nesw-resize}.cbx .br{right:-7px;bottom:-7px;cursor:nwse-resize}
+.cold{position:absolute;transform:translate(-50%,-50%);border:1.5px dashed rgba(255,255,255,.45);border-radius:4px;display:none;pointer-events:none}
+.cold::after{content:'原位置';position:absolute;left:0;top:-17px;font:700 10px/14px var(--mono);color:rgba(255,255,255,.75);white-space:nowrap}
+.cguide{position:absolute;display:none;background:#38e1ff;box-shadow:0 0 6px #38e1ff;pointer-events:none}
+.cguide.v{left:50%;top:0;bottom:0;width:1px}.cguide.hz{top:50%;left:0;right:0;height:1px}
+.cbar{position:absolute;transform:translate(-50%,-100%) scale(var(--iz,1));transform-origin:50% 100%;display:none;gap:2px;padding:3px;border-radius:9px;background:rgba(12,15,20,.92);border:1px solid var(--line2);pointer-events:auto;white-space:nowrap;z-index:2}
+.cbar.on{display:flex}
+.cbar span,.cbar b{font:600 11px/22px var(--mono);padding:0 9px;border-radius:7px;color:#cfd8e3;cursor:pointer}
+.cbar span.on{background:var(--gold);color:#1a1204}
+.cbar b{color:#9fb0c3}.cbar b:hover,.cbar span:hover{background:rgba(255,255,255,.1)}
+.cbar em{font:600 10.5px/22px var(--mono);color:#ff8f8f;font-style:normal;padding:0 6px;display:none}.cbar.bad em{display:inline}
+.cpct{position:absolute;transform:translate(-50%,0) scale(var(--iz,1));transform-origin:50% 0;font:700 10px/16px var(--mono);padding:0 6px;border-radius:8px;background:rgba(0,0,0,.7);color:#fff;display:none;pointer-events:none;white-space:nowrap}
+</style>
+<script>
+/* ================= 字幕在画面上直接拖：换位置、拉四个角放大缩小，放手后跟其他改动一样一停手就自动出草稿 =================
+   位置存在 layout.json：全部字幕 capPos {x,y,s}；某一句自己的 caps[i].pos。x、y = 字幕中心在画面的比例，s = 字大小倍数 */
+(function(){
+  const fr=$('frame');if(!fr)return;
+  const DEF={x:.5,y:.748,s:1};   // 出片程序原本的位置（示范模板：底边往上 300/1280、字高 46/1280）
+  const cp=p=>p?{x:+(+p.x).toFixed(3),y:+(+p.y).toFixed(3),s:+(+(p.s||1)).toFixed(3)}:null;
+  const same=(a,b)=>JSON.stringify(cp(a))===JSON.stringify(cp(b));
+  let CP=null,CPV=null,CPDIRTY=false,CPSEQ=0,SCOPE=localStorage.getItem('lg_capscope')||'all',SELC=false,DR=null,TOLD=false;
+  const ov=document.createElement('div');ov.className='capov';
+  ov.innerHTML='<div class="cold"></div><div class="cguide v"></div><div class="cguide hz"></div><div class="cbx"><span class="ct"></span><i class="h tl"></i><i class="h tr"></i><i class="h bl"></i><i class="h br"></i></div><div class="cpct"></div>'
+    +'<div class="cbar"><span data-sc="all" title="全部字幕一起移到这里">全部字幕</span><span data-sc="one" title="只有这一句移到这里，其他不动">只这一句</span><em>⚠ 会被平台挡住</em><b data-x="reset" title="回到原本的位置和大小">↺ 还原</b></div>';
+  fr.appendChild(ov);
+  const bx=ov.querySelector('.cbx'),ct=bx.querySelector('.ct'),old=ov.querySelector('.cold'),bar=ov.querySelector('.cbar'),gv=ov.querySelector('.cguide.v'),gh=ov.querySelector('.cguide.hz'),pct=ov.querySelector('.cpct');
+  let CUR=null;   // 现在画面上那一句
+  const pend=it=>EDITS.find(y=>y.it===it&&!y.sent);
+  function ownPos(it){const x=pend(it);if(x&&x.n.pos!==undefined)return x.n.pos;return it.o&&it.o.pos||null}
+  function burned(it){return (it&&it.o&&it.o.pos)||CP||DEF}                 // 现在草稿里字幕实际在的位置
+  function posOf(it){if(DR&&DR.it===it)return DR.p;return ownPos(it)||(CPDIRTY?CPV:CP)||DEF}
+  function curCap(){if(typeof capLive!='function')return null;const t=nowT();return capLive().find(a=>t>=a.s-.01&&t<a.e)||null}
+  const clean=t=>String(t||'').replace(/[，。！？、,.!?；;：:]/g,'').replace(/(?<![A-Za-z0-9])\s+|\s+(?![A-Za-z0-9])/g,'');
+  const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  const unsafe=p=>p.y<260/1920||p.y>1600/1920||p.x>0.86&&p.y>1080/1920;
+  let lastHTML='';
+  function draw(){
+    const it=DR?DR.it:curCap();CUR=it;
+    if(!it){bx.classList.remove('has','sel');bar.classList.remove('on');old.style.display='none';if(SELC&&!DR)SELC=false;return}
+    ov.style.setProperty('--iz',1/(window.__PZ||1));
+    const H=fr.offsetHeight,p=posOf(it),fs=46/1280*H*p.s,b=burned(it);
+    const t=clean(typeof capText=='function'?capText(it):it.o.t),k=typeof capK=='function'?capK(it):'',i=k?t.indexOf(k):-1;
+    const html=i>=0?esc(t.slice(0,i))+'<b>'+esc(k)+'</b>'+esc(t.slice(i+k.length)):esc(t);
+    if(html!==lastHTML){ct.innerHTML=html;lastHTML=html}
+    bx.style.left=p.x*100+'%';bx.style.top=p.y*100+'%';bx.style.fontSize=fs+'px';
+    const moved=!same(p,b);bx.classList.add('has');bx.classList.toggle('moved',moved);bx.classList.toggle('sel',SELC);bx.classList.toggle('bad',unsafe(p));
+    if(moved&&(SELC||DR)){const bf=46/1280*H*b.s;old.style.display='block';old.style.left=b.x*100+'%';old.style.top=b.y*100+'%';old.style.width=bx.offsetWidth*(b.s/p.s)+'px';old.style.height=bf*1.25+'px'}else old.style.display='none';
+    if(SELC){bar.classList.add('on');bar.classList.toggle('bad',unsafe(p));const by=Math.max(30,p.y*H-bx.offsetHeight/2-10);bar.style.left=(window.__PZ>1?p.x*fr.offsetWidth:Math.min(Math.max(p.x*fr.offsetWidth,bar.offsetWidth/2+4),fr.offsetWidth-bar.offsetWidth/2-4))+'px';bar.style.top=by+'px';
+      bar.querySelectorAll('[data-sc]').forEach(s=>s.classList.toggle('on',s.dataset.sc==SCOPE))}else bar.classList.remove('on')}
+  (function loop(){requestAnimationFrame(loop);try{draw()}catch(e){}})();
+  /* 拖：移动 / 拉角放大缩小；中间会吸住对齐 */
+  function rect(){return ov.getBoundingClientRect()}   // 画面放大时也对得准
+  bx.addEventListener('pointerdown',e=>{if(e.button!==0||!CUR)return;e.preventDefault();e.stopPropagation();
+    if(!v.paused)v.pause();SELC=true;try{select(CUR)}catch(_){}
+    const R=rect(),p={...posOf(CUR)},h=e.target.classList.contains('h');
+    const cx=R.left+p.x*R.width,cy=R.top+p.y*R.height;
+    DR={it:CUR,p,h,x0:e.clientX,y0:e.clientY,p0:{...p},d0:Math.hypot(e.clientX-cx,e.clientY-cy)||1,cx,cy,R,moved:false};
+    bx.setPointerCapture&&(()=>{try{bx.setPointerCapture(e.pointerId)}catch(_){}})();
+    if(!TOLD){TOLD=true;toast('拖字幕换位置 · 拉四个角放大缩小 · 上面可选「全部字幕」或「只这一句」')}});
+  bx.addEventListener('pointermove',e=>{if(!DR)return;const R=DR.R;
+    if(Math.abs(e.clientX-DR.x0)+Math.abs(e.clientY-DR.y0)>2)DR.moved=true;
+    if(DR.h){const d=Math.hypot(e.clientX-DR.cx,e.clientY-DR.cy);DR.p.s=Math.max(.4,Math.min(2.5,DR.p0.s*d/DR.d0));pct.style.display='block';pct.textContent=Math.round(DR.p.s*100)+'%';pct.style.left=DR.p.x*100+'%';pct.style.top=(DR.p.y*100+3)+'%'}
+    else{let x=DR.p0.x+(e.clientX-DR.x0)/R.width,y=DR.p0.y+(e.clientY-DR.y0)/R.height;
+      const sx=Math.abs(x-.5)<.018&&!e.altKey,sy=Math.abs(y-.5)<.012&&!e.altKey;if(sx)x=.5;if(sy)y=.5;gv.style.display=sx?'block':'none';gh.style.display=sy?'block':'none';
+      DR.p.x=Math.max(.05,Math.min(.95,x));DR.p.y=Math.max(.04,Math.min(.96,y))}});
+  function endDrag(){if(!DR)return;const d=DR;DR=null;gv.style.display=gh.style.display=pct.style.display='none';if(d.moved)commit(d.it,cp(d.p))}
+  bx.addEventListener('pointerup',endDrag);bx.addEventListener('pointercancel',endDrag);
+  bx.addEventListener('dblclick',e=>{e.stopPropagation();if(CUR&&typeof capEdit=='function'){select(CUR);capEdit(CUR)}});
+  /* 存起来：全部字幕 → capPos；只这一句 → 这一句的轨道改动（pos） */
+  function commit(it,p){
+    if(SCOPE=='one'){const x=getEdit(it);x.n.pos=same(p,CPDIRTY?CPV||DEF:CP||DEF)&&!(it.o&&it.o.pos)?undefined:p;if(x.n.pos===undefined)delete x.n.pos;dropIfSame(x);refreshEdit(it);updCount();return}
+    // 全部字幕：这一句原本自己有位置的不动，只改全体
+    CPV=same(p,DEF)?null:p;CPDIRTY=!same(CPV,CP);
+    if(!CPDIRTY)return;
+    if(autoOn2())autoKick();else{const note=`字幕位置（我在画面上拖好的）：全部字幕${CPV?`移到画面横 ${Math.round(CPV.x*100)}%、高 ${Math.round(CPV.y*100)}% 的位置，字大小 ×${CPV.s}`:'回到原本的位置和大小'}。请把 layout.json 加上 "capPos":${JSON.stringify(CPV)}（null 就是拿掉），出片程序照这个位置出字幕。`;
+      MARKS=MARKS.filter(m=>!(m.cappos&&!m.sent));const id=MARKS.reduce((a,m)=>Math.max(a,m.id),0)+1;MARKS.push({id,t:0,note,ctx:ctxAt(0),pv:pvName(),sent:false,cappos:true});MARKS.sort((a,b)=>a.t-b.t);saveMarks();updCount();toast('自动改没开：已写成一条修改，按「⚡ 交给 AI 改」')}}
+  function autoOn2(){return AUTO_ON&&BRIDGE&&AUTO_OK}
+  bar.addEventListener('pointerdown',e=>e.stopPropagation());
+  bar.addEventListener('click',e=>{e.stopPropagation();const s=e.target.closest('[data-sc]'),r=e.target.closest('[data-x="reset"]');
+    if(s){SCOPE=s.dataset.sc;localStorage.setItem('lg_capscope',SCOPE);return}
+    if(r&&CUR){if(SCOPE=='one'){const x=getEdit(CUR);if(CUR.o&&CUR.o.pos)x.n.pos=null;else delete x.n.pos;dropIfSame(x);refreshEdit(CUR);updCount()}else commit(CUR,cp(DEF));toast('字幕回到原本的位置')}});
+  /* 点画面别的地方 / Esc：取消选取；选中时方向键微调（Shift 一次多移一点） */
+  fr.addEventListener('pointerdown',e=>{if(!bx.contains(e.target)&&!bar.contains(e.target))SELC=false});
+  let nudgeT=0,NP=null;
+  window.addEventListener('keydown',e=>{if(!SELC||!CUR)return;if(/INPUT|TEXTAREA/.test((document.activeElement||{}).tagName||''))return;
+    if(e.key=='Escape'){SELC=false;return}
+    const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!d)return;
+    e.preventDefault();e.stopImmediatePropagation();const st=e.shiftKey?.02:.004;
+    const p={...(NP||posOf(CUR))};p.x=Math.max(.05,Math.min(.95,p.x+d[0]*st));p.y=Math.max(.04,Math.min(.96,p.y+d[1]*st));NP=p;
+    DR={it:CUR,p,h:false,moved:true,keys:true};clearTimeout(nudgeT);nudgeT=setTimeout(()=>{const p=NP;NP=null;DR=null;commit(CUR,cp(p))},700)},true);
+  /* 轨道改动带上位置 */
+  const _se=sameEdit;sameEdit=function(x){if(x.kind=='cap'&&x.n&&x.n.pos!==undefined&&!same(x.n.pos,x.o.pos||null))return false;return _se(x)};
+  const _ed=edDesc;edDesc=function(x){let r=_ed(x);if(x.kind=='cap'&&!x.del&&x.n&&x.n.pos!==undefined&&!same(x.n.pos,x.o.pos||null)){const p=x.n.pos;const d=p?`只有这一句移到画面横 ${Math.round(p.x*100)}%、高 ${Math.round(p.y*100)}%，字大小 ×${p.s}（写进 layout.json 这一句的 "pos":${JSON.stringify(p)}）`:'这一句回到跟其他字幕一样的位置（拿掉这一句的 pos）';r=/：$/.test(r)?r+d:r+'；'+d}return r};
+  const _ap=autoPayload;autoPayload=function(){const P=_ap();(P.items||[]).forEach(i=>{const x=EDITS.find(y=>y.id===i.eid);if(x&&x.kind=='cap'&&x.n.pos!==undefined)i.n.pos=x.n.pos});
+    if(CPDIRTY){P.capPos=CPV;CPSEQ=P.seq;CPDIRTY=false}return P};
+  const _aw=autoWanted;autoWanted=function(){return _aw()||CPDIRTY};
+  const _as=autoSend;autoSend=function(){if(DR){autoKick();return}return _as()};
+  let NOSUP=false;
+  const _h=handle;handle=function(ev){
+    if(ev.type=='cappos'){CP=ev.p?cp(ev.p):null;if(!CPDIRTY)CPV=CP;return}
+    if(ev.type=='auto'&&CPSEQ&&ev.seq==CPSEQ){if(ev.state=='fail'){CPDIRTY=true;CPSEQ=0}else if(ev.state=='done')CPSEQ=0}
+    if(ev.type=='cappos_nosupport'&&!NOSUP){NOSUP=true;
+      const id=MARKS.reduce((a,m)=>Math.max(a,m.id),0)+1;MARKS.push({id,t:0,note:'我在画面上拖了字幕位置（已存在 layout.json 的 capPos / caps[i].pos），但出片程序还没照位置出字幕：请照面板规则改出片程序支援 capPos 和 pos，再出一版草稿给我看。',ctx:ctxAt(0),pv:pvName(),sent:false});saveMarks();updCount();
+      toast('这个项目的出片程序还不会照位置出字幕：已写成一条修改，按「⚡ 交给 AI 改」让 AI 补上')}
+    const r=_h(ev);
+    if(ev.type=='cap'){const it=ALL.filter(a=>a.lane=='lc').pop();if(it&&it.kind=='cap'&&it.o)it.o.pos=ev.pos?cp(ev.pos):null}
+    return r};
+})();
+</script>
+
+<style>
+/* 预览画面放大缩小 */
+.fzin{position:absolute;inset:0;transform-origin:0 0}
+.fzin.pz-anim{transition:transform .18s ease}
+.pzbar{position:absolute;right:10px;bottom:6px;z-index:9;display:flex;align-items:center;gap:2px;padding:3px;border-radius:9px;background:rgba(12,15,20,.82);border:1px solid var(--line2)}
+.pzbar b{font:700 12px/20px var(--mono);min-width:22px;text-align:center;padding:0 5px;border-radius:6px;color:#cfd8e3;cursor:pointer;user-select:none}
+.pzbar b:hover{background:rgba(255,255,255,.1);color:#fff}
+.pzbar i{font:600 11px/20px var(--mono);font-style:normal;color:var(--gold);min-width:40px;text-align:center}
+.stage.pzon .frame{cursor:grab}.stage.pzpan .frame{cursor:grabbing}
+.frame.pzon::before{content:'';position:absolute;inset:0;z-index:8;pointer-events:none;box-shadow:inset 0 0 0 2px rgba(56,225,255,.55);border-radius:10px}
+</style>
+<script>
+/* ================= 预览画面放大缩小：Cmd/Ctrl+滚轮（或触控板捏合）对着滑鼠放大，放大后拖画面移动，「适合」回原样 ================= */
+(function(){
+  const st=document.querySelector('.stage'),fr=$('frame');if(!st||!fr)return;
+  const fw=document.createElement('div');fw.className='fzin';fr.insertBefore(fw,fr.firstChild);
+  [...fr.children].forEach(c=>{if(c!==fw&&(c.tagName=='VIDEO'||c.id=='fx'||c.classList.contains('safez')||c.classList.contains('capov')))fw.appendChild(c)});
+  let Z=1,TX=0,TY=0,PAN=null;window.__PZ=1;
+  const bar=document.createElement('div');bar.className='pzbar';
+  bar.innerHTML='<b data-z="-" title="缩小画面">−</b><i>100%</i><b data-z="+" title="放大画面（也可以 Cmd/Ctrl+滚轮）">＋</b><b data-z="fit" title="回到整个画面">适合</b>';
+  st.appendChild(bar);const pct=bar.querySelector('i');
+  function clamp(){const W=fw.offsetWidth,H=fw.offsetHeight;   // 放大后画面一直铺满框，不会露出黑边
+    TX=Math.max(W-W*Z,Math.min(0,TX));TY=Math.max(H-H*Z,Math.min(0,TY))}
+  function apply(anim){window.__PZ=Z;fr.classList.toggle('pzon',Z>1);fw.classList.toggle('pz-anim',!!anim);if(Z<=1.001){Z=1;TX=0;TY=0}else clamp();
+    fw.style.transform=Z==1?'':`translate(${TX}px,${TY}px) scale(${Z})`;pct.textContent=Math.round(Z*100)+'%';st.classList.toggle('pzon',Z>1)}
+  // 以 (cx,cy) 这个点为中心放大缩小（cx、cy 是视窗座标）
+  function zoomAt(nz,cx,cy,anim){nz=Math.max(1,Math.min(6,nz));const r=fw.getBoundingClientRect();
+    const lx=(cx-r.left)/(r.width||1)*fw.offsetWidth,ly=(cy-r.top)/(r.height||1)*fw.offsetHeight;   // 点在画面里的位置（未缩放）
+    TX+=lx*(Z-nz);TY+=ly*(Z-nz);Z=nz;apply(anim)}
+  function center(){const r=fr.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]}
+  st.addEventListener('wheel',e=>{if(!(e.ctrlKey||e.metaKey))return;e.preventDefault();zoomAt(Z*Math.exp(-e.deltaY*(e.ctrlKey&&!e.metaKey&&Math.abs(e.deltaY)<20?.02:.0025)),e.clientX,e.clientY,false)},{passive:false});
+  bar.addEventListener('pointerdown',e=>e.stopPropagation());
+  bar.addEventListener('click',e=>{const b=e.target.closest('[data-z]');if(!b)return;const [cx,cy]=center();
+    if(b.dataset.z=='+')zoomAt(Z*1.5,cx,cy,true);else if(b.dataset.z=='-')zoomAt(Z/1.5,cx,cy,true);else{Z=1;apply(true)}});
+  // 放大后：按住画面空白处拖，移动看的位置（字幕框、按钮照常可以点）
+  fr.addEventListener('pointerdown',e=>{if(Z<=1||e.button!==0||e.target.closest('.cbx,.cbar,.sfbtn,.vptag,.blr,.blbar,.blov.draw,button,a'))return;
+    PAN={x:e.clientX,y:e.clientY,tx:TX,ty:TY};st.classList.add('pzpan');fr.setPointerCapture&&(()=>{try{fr.setPointerCapture(e.pointerId)}catch(_){}})();e.preventDefault()});
+  fr.addEventListener('pointermove',e=>{if(!PAN)return;const S=window.S||1;TX=PAN.tx+(e.clientX-PAN.x)/S;TY=PAN.ty+(e.clientY-PAN.y)/S;apply(false)});
+  const endPan=()=>{if(!PAN)return;PAN=null;st.classList.remove('pzpan')};fr.addEventListener('pointerup',endPan);fr.addEventListener('pointercancel',endPan);
+  // 快捷键：Cmd/Ctrl + = 放大、- 缩小、0 适合（只在滑鼠在画面上时，避免跟时间线抢）
+  let over=false;st.addEventListener('pointerenter',()=>over=true);st.addEventListener('pointerleave',()=>over=false);
+  addEventListener('keydown',e=>{if(!over||!(e.metaKey||e.ctrlKey)||/TEXTAREA|INPUT/.test(e.target.tagName))return;const [cx,cy]=center();
+    if(e.key=='='||e.key=='+'){e.preventDefault();e.stopImmediatePropagation();zoomAt(Z*1.5,cx,cy,true)}
+    else if(e.key=='-'){e.preventDefault();e.stopImmediatePropagation();zoomAt(Z/1.5,cx,cy,true)}
+    else if(e.key=='0'){e.preventDefault();e.stopImmediatePropagation();Z=1;apply(true)}},true);
+  addEventListener('resize',()=>apply(false));
+})();
+</script>
+
+<style>
+/* 打码 / 模糊 */
+.blov{position:absolute;inset:0;z-index:4;pointer-events:none}
+.blov.draw{pointer-events:auto;cursor:crosshair;background:rgba(56,225,255,.06)}
+.blr{position:absolute;pointer-events:auto;cursor:move;touch-action:none;-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px);outline:1.5px dashed rgba(255,255,255,.55);display:none}
+.blr.on,.blr.sel{display:block}
+.blr.mosaic{-webkit-backdrop-filter:blur(4px) contrast(1.1);backdrop-filter:blur(4px) contrast(1.1);background-image:linear-gradient(rgba(0,0,0,.12) 1px,transparent 1px),linear-gradient(90deg,rgba(0,0,0,.12) 1px,transparent 1px);background-size:9px 9px}
+.blr.sel{outline:2px solid #38e1ff}
+.blr.sel:not(.on){opacity:.45}
+.blr .h{position:absolute;width:11px;height:11px;background:#fff;border:2px solid #38e1ff;border-radius:3px;display:none;transform:scale(var(--iz,1))}
+.blr.sel .h{display:block}
+.blr .tl{left:-7px;top:-7px;cursor:nwse-resize}.blr .tr{right:-7px;top:-7px;cursor:nesw-resize}.blr .bl{left:-7px;bottom:-7px;cursor:nesw-resize}.blr .br{right:-7px;bottom:-7px;cursor:nwse-resize}
+.blnew{position:absolute;border:2px dashed #38e1ff;background:rgba(56,225,255,.12);pointer-events:none}
+.blbar{position:absolute;left:50%!important;transform:translate(-50%,8px) scale(var(--iz,1));transform-origin:50% 0;display:none;flex-wrap:wrap;justify-content:center;max-width:calc(96% * var(--pz,1));gap:2px;padding:3px;border-radius:9px;background:rgba(12,15,20,.94);border:1px solid var(--line2);pointer-events:auto;white-space:nowrap;z-index:3}
+.blbar.on{display:flex;align-items:center}
+.blbar .tm{flex-basis:100%;text-align:center}
+.blbar span,.blbar b{font:600 11px/22px var(--mono);padding:0 8px;border-radius:7px;color:#cfd8e3;cursor:pointer;user-select:none}
+.blbar span.on{background:#38e1ff;color:#03202a}
+.blbar b:hover,.blbar span:hover{background:rgba(255,255,255,.1)}
+.blbar i{font:600 10.5px/22px var(--mono);font-style:normal;color:#9fb0c3;padding:0 6px}
+.blbar b.del{color:#ff8f8f}
+.pzbar b.blbtn{padding:0 8px;margin-right:4px;border-right:1px solid var(--line2);border-radius:6px 0 0 6px}
+.pzbar b.blbtn.on{background:#38e1ff;color:#03202a}
+</style>
+<script>
+/* ================= 打码 / 模糊：在画面上拉一个框遮住车牌、脸、私人资料；放手就自动出草稿 =================
+   存在 layout.json 的 blur：[{s,e,x,y,w,h,mode}]，出片后插件自己套上（导出也一样） */
+(function(){
+  const fr=$('frame'),host=document.querySelector('.fzin')||fr,pzb=document.querySelector('.pzbar');if(!fr)return;
+  let BL=[],BDIRTY=false,BSEQ=0,SELB=-1,DRAW=false,DR=null;
+  const ov=document.createElement('div');ov.className='blov';host.appendChild(ov);
+  const bar=document.createElement('div');bar.className='blbar';
+  bar.innerHTML='<span data-m="blur">模糊</span><span data-m="mosaic">马赛克</span><i class="tm"></i><b data-x="s" title="把开始时间设成播放头这里">⇤ 这里开始</b><b data-x="e" title="把结束时间设成播放头这里">这里结束 ⇥</b><b data-x="all" title="整支片都遮">整片</b><b class="del" data-x="del" title="删掉这个打码（Delete）">🗑</b>';
+  ov.appendChild(bar);
+  const btn=document.createElement('b');btn.className='blbtn';btn.textContent='▦ 打码';btn.title='在画面上拉一个框，遮住车牌、脸、私人资料（模糊或马赛克）';
+  if(pzb)pzb.insertBefore(btn,pzb.firstChild);else{btn.style.cssText='position:absolute;left:8px;bottom:8px;z-index:9;background:rgba(0,0,0,.6);padding:2px 8px;border-radius:8px;cursor:pointer;font:700 11px var(--mono);color:#fff';fr.appendChild(btn)}
+  const D=()=>v.duration&&isFinite(v.duration)?v.duration:typeof DUR!='undefined'&&DUR>0?DUR/1.04:9999;
+  const f1=t=>{t=Math.max(0,t);return Math.floor(t/60)+':'+(t%60).toFixed(1).padStart(4,'0')};
+  const els=[];
+  function setDraw(on){DRAW=on;ov.classList.toggle('draw',on);btn.classList.toggle('on',on);if(on){SELB=-1;if(!v.paused)v.pause();toast('在画面上拉一个框，盖住要遮的地方（Esc 取消）')}}
+  btn.addEventListener('pointerdown',e=>e.stopPropagation());
+  btn.addEventListener('click',e=>{e.stopPropagation();setDraw(!DRAW)});
+  function changed(){BDIRTY=true;
+    if(AUTO_ON&&BRIDGE&&AUTO_OK)autoKick();else if(!changed.told){changed.told=1;toast('打码要打开「一停手自动改」才会套到影片上（在右边 ⋯ 里）')}}
+  function render(){
+    ov.style.setProperty('--iz',1/(window.__PZ||1));ov.style.setProperty('--pz',window.__PZ||1);
+    const t=nowT();
+    while(els.length<BL.length){const el=document.createElement('div');el.className='blr';el.innerHTML='<i class="h tl"></i><i class="h tr"></i><i class="h bl"></i><i class="h br"></i>';ov.insertBefore(el,bar);els.push(el);hook(el)}
+    els.forEach((el,i)=>{const b=BL[i];if(!b){el.style.display='none';return}el.style.display='';
+      el.classList.toggle('on',t>=b.s&&t<b.e);el.classList.toggle('sel',i==SELB);el.classList.toggle('mosaic',b.mode=='mosaic');
+      el.style.left=b.x*100+'%';el.style.top=b.y*100+'%';el.style.width=b.w*100+'%';el.style.height=b.h*100+'%';el.dataset.i=i});
+    const b=BL[SELB];
+    if(b){bar.classList.add('on');bar.style.top=((b.y+b.h)*100>72?Math.max(0,b.y*100-24):(b.y+b.h)*100)+'%';
+      bar.querySelectorAll('[data-m]').forEach(s=>s.classList.toggle('on',s.dataset.m==b.mode));bar.querySelector('.tm').textContent=f1(b.s)+' – '+f1(b.e)}
+    else bar.classList.remove('on')}
+  (function loop(){requestAnimationFrame(loop);try{render()}catch(e){}})();
+  const R=()=>ov.getBoundingClientRect();
+  const cl=(x,a,b)=>Math.max(a,Math.min(b,x));
+  /* 拉新框 */
+  let nb=null;
+  ov.addEventListener('pointerdown',e=>{if(!DRAW||e.button!==0)return;e.preventDefault();e.stopPropagation();const r=R();
+    nb={x0:(e.clientX-r.left)/r.width,y0:(e.clientY-r.top)/r.height,el:document.createElement('div')};nb.el.className='blnew';ov.appendChild(nb.el);ov.setPointerCapture&&(()=>{try{ov.setPointerCapture(e.pointerId)}catch(_){}})()});
+  ov.addEventListener('pointermove',e=>{if(!nb)return;const r=R(),x=cl((e.clientX-r.left)/r.width,0,1),y=cl((e.clientY-r.top)/r.height,0,1);
+    nb.x1=x;nb.y1=y;Object.assign(nb.el.style,{left:Math.min(nb.x0,x)*100+'%',top:Math.min(nb.y0,y)*100+'%',width:Math.abs(x-nb.x0)*100+'%',height:Math.abs(y-nb.y0)*100+'%'})});
+  ov.addEventListener('pointerup',()=>{if(!nb)return;const n=nb;nb=null;n.el.remove();setDraw(false);
+    if(n.x1==null||Math.abs(n.x1-n.x0)<.03||Math.abs(n.y1-n.y0)<.02){toast('框太小了，再拉大一点');return}
+    const t=nowT();BL.push({s:+t.toFixed(2),e:+Math.min(D(),t+3).toFixed(2),x:Math.min(n.x0,n.x1),y:Math.min(n.y0,n.y1),w:Math.abs(n.x1-n.x0),h:Math.abs(n.y1-n.y0),mode:'blur'});
+    SELB=BL.length-1;changed();toast('先遮 3 秒：用下面「从这里开始 / 到这里结束」改时间，或按「整支片」')});
+  /* 移动、拉角 */
+  function hook(el){
+    el.addEventListener('pointerdown',e=>{if(e.button!==0||DRAW)return;e.preventDefault();e.stopPropagation();const i=+el.dataset.i,b=BL[i];if(!b)return;
+      SELB=i;if(!v.paused)v.pause();const h=e.target.classList.contains('h')?[...e.target.classList].find(c=>c.length==2):'';
+      DR={i,h,x0:e.clientX,y0:e.clientY,b0:{...b},r:R(),moved:false};el.setPointerCapture&&(()=>{try{el.setPointerCapture(e.pointerId)}catch(_){}})()});
+    el.addEventListener('pointermove',e=>{if(!DR)return;const b=BL[DR.i],o=DR.b0,dx=(e.clientX-DR.x0)/DR.r.width,dy=(e.clientY-DR.y0)/DR.r.height;if(Math.abs(dx)+Math.abs(dy)>.003)DR.moved=true;
+      if(!DR.h){b.x=cl(o.x+dx,0,1-o.w);b.y=cl(o.y+dy,0,1-o.h);return}
+      let L=o.x,T=o.y,Rr=o.x+o.w,B=o.y+o.h;if(DR.h[1]=='l')L=cl(L+dx,0,Rr-.03);else Rr=cl(Rr+dx,L+.03,1);if(DR.h[0]=='t')T=cl(T+dy,0,B-.02);else B=cl(B+dy,T+.02,1);
+      b.x=L;b.y=T;b.w=Rr-L;b.h=B-T});
+    const end=()=>{if(!DR)return;const m=DR.moved;DR=null;if(m)changed()};el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end)}
+  /* 工具列 */
+  bar.addEventListener('pointerdown',e=>e.stopPropagation());
+  bar.addEventListener('click',e=>{e.stopPropagation();const b=BL[SELB];if(!b)return;const m=e.target.closest('[data-m]'),x=e.target.closest('[data-x]');
+    if(m){if(b.mode!=m.dataset.m){b.mode=m.dataset.m;changed()}return}
+    if(!x)return;const t=+nowT().toFixed(2);
+    if(x.dataset.x=='s'){if(t>=b.e-.1){toast('开始要在结束之前：先把播放头拉到前面');return}b.s=t;changed()}
+    else if(x.dataset.x=='e'){if(t<=b.s+.1){toast('结束要在开始之后：先把播放头拉到后面');return}b.e=t;changed()}
+    else if(x.dataset.x=='all'){b.s=0;b.e=+D().toFixed(2);changed();toast('整支片都会遮')}
+    else if(x.dataset.x=='del'){BL.splice(SELB,1);SELB=-1;changed();toast('打码删掉了')}});
+  /* 点别的地方取消选取；Esc；Delete 删除 */
+  fr.addEventListener('pointerdown',e=>{if(!e.target.closest('.blr,.blbar'))SELB=-1});
+  addEventListener('keydown',e=>{if(/INPUT|TEXTAREA/.test((document.activeElement||{}).tagName||''))return;
+    if(e.key=='Escape'&&(DRAW||SELB>=0)){setDraw(false);SELB=-1;return}
+    if((e.key=='Delete'||e.key=='Backspace')&&SELB>=0){e.preventDefault();e.stopImmediatePropagation();BL.splice(SELB,1);SELB=-1;changed();toast('打码删掉了')}},true);
+  /* 跟「一停手自动改」同一条路 */
+  const out=()=>BL.map(b=>({s:+b.s.toFixed(2),e:+b.e.toFixed(2),x:+b.x.toFixed(3),y:+b.y.toFixed(3),w:+b.w.toFixed(3),h:+b.h.toFixed(3),mode:b.mode}));
+  const _ap=autoPayload;autoPayload=function(){const P=_ap();if(BDIRTY){P.blur=out();BSEQ=P.seq;BDIRTY=false}return P};
+  const _aw=autoWanted;autoWanted=function(){return _aw()||BDIRTY};
+  const _as=autoSend;autoSend=function(){if(DR||nb){autoKick();return}return _as()};
+  const _h=handle;handle=function(ev){
+    if(ev.type=='blur'){if(!BDIRTY&&!DR){BL=(ev.list||[]).map(b=>({...b}));if(SELB>=BL.length)SELB=-1}return}
+    if(ev.type=='auto'&&BSEQ&&ev.seq==BSEQ){if(ev.state=='fail')BDIRTY=true;BSEQ=0}
+    return _h(ev)};
+})();
+</script>
+
 </body>
 </html>
