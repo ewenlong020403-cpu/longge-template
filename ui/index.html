@@ -345,6 +345,75 @@ canvas.wv{position:absolute;left:0;top:0;width:100%;height:100%}
 .cmt,.cmt2{font:12px var(--mono);color:#e8eef5;flex:none}.cmt2{color:#8a97a6}.cmr{flex:1;accent-color:#f5c451}
 .cmsw,.cmx{font-size:11.5px;color:#cfd8e3;border:1px solid #2c3744;border-radius:6px;padding:3px 8px;cursor:pointer;flex:none}.cmsw:hover,.cmx:hover{border-color:var(--gold);color:#fff}
 .cmempty{display:none;position:absolute;inset:0;align-items:center;justify-content:center;text-align:center;color:#cfd8e3;font-size:15px;line-height:1.8;background:#0b0f14}.cmempty small{color:#8a97a6;font-size:12px}.cmp.few .cmempty{display:flex}
+.newjob{padding:8px 16px;border-radius:8px;border:1px solid rgba(245,196,81,.55);color:var(--gold);font-weight:700;font-size:14px;cursor:pointer;background:rgba(245,196,81,.08)}
+.newjob:hover{background:rgba(245,196,81,.18)}
+.njp{position:fixed;inset:0;z-index:9997;background:rgba(5,8,12,.7);display:none;align-items:center;justify-content:center}.njp.on{display:flex}
+.njp>div{width:680px;max-height:92vh;overflow:auto;background:#11161d;border:1px solid #2a3441;border-radius:16px;padding:22px 26px;color:#dfe7f0;font-size:14px;box-shadow:0 24px 70px rgba(0,0,0,.65)}
+.njp h3{margin:0 0 4px;font-size:18px;color:var(--gold)}.njp .sub{color:#8a97a6;font-size:13px;margin-bottom:14px}
+.njp h4{margin:16px 0 8px;font-size:14px;color:#fff}.njp h4 i{font-style:normal;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--gold);color:#1a1204;font-size:12px;margin-right:8px}
+.njdrop{border:2px dashed #3a4656;border-radius:12px;padding:20px;text-align:center;color:#9fb1c3;transition:.15s}
+.njdrop.hot{border-color:var(--gold);background:rgba(245,196,81,.08);color:#fff}
+.njdrop b{display:block;font-size:15px;color:#fff;margin-bottom:6px}
+.njbtn{display:inline-block;margin-top:10px;padding:7px 16px;border-radius:8px;background:#1d2733;border:1px solid #33414f;color:#fff;cursor:pointer}.njbtn:hover{background:#26323f}
+.njfiles{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.njfiles div{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;background:#161d26;font-size:13px}
+.njfiles div span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.njfiles div em{font-style:normal;color:#6b7988;font-size:11px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl}
+.njfiles div u{text-decoration:none;cursor:pointer;color:#8a97a6;padding:0 4px}.njfiles div u:hover{color:#ff8a8a}
+.njtpl{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.njtpl>div{border:2px solid #26313d;border-radius:12px;padding:12px 14px;cursor:pointer;background:#141a22}.njtpl>div:hover{border-color:#3d4b5a}
+.njtpl>div.on{border-color:var(--gold);background:rgba(245,196,81,.07)}
+.njtpl b{display:block;color:#fff;font-size:14px;margin-bottom:4px}.njtpl small{color:#8a97a6;font-size:12px;line-height:1.5;display:block}
+.njopt{display:flex;flex-wrap:wrap;gap:8px}
+.njopt span{padding:6px 12px;border-radius:99px;border:2px solid #2c3845;cursor:pointer;font-size:13px;display:flex;align-items:center;gap:6px}
+.njopt span.on{border-color:#fff;background:#1d2733}.njopt span i{width:14px;height:14px;border-radius:50%;display:inline-block}
+.njp textarea{width:100%;height:58px;border-radius:10px;border:1px solid #2c3845;background:#0d1218;color:#fff;padding:8px 10px;font:inherit;font-size:13px;resize:vertical}
+.njgo{margin-top:18px;display:flex;align-items:center;gap:12px}
+.njgo b{padding:10px 26px;border-radius:10px;background:var(--gold);color:#1a1204;font-size:15px;cursor:pointer}.njgo b.off{background:#3a3f45;color:#7d858e;cursor:not-allowed}
+.njgo span{color:#8a97a6;font-size:13px}.njbin{cursor:pointer;position:relative}.njbin.hot{outline:2px dashed var(--gold);outline-offset:-4px;background:rgba(245,196,81,.07)}
+.njbin .h #binN::after{content:' · 拖进来或点一下';color:var(--gold);opacity:.8}.njbin .h{white-space:nowrap}.njbin .h b{flex-shrink:0}
+.njgo u{text-decoration:none;margin-left:auto;color:#8a97a6;cursor:pointer}
+/* ---- 按钮回馈感：滑过亮一下、按下缩一下、放开弹回来 ---- */
+.transport .pl,.transport .btn,.mkbtn,.gobtn,.export,.newjob,.again,.njbtn,.njgo b,.njopt span,.njtpl>div,.mkcount{transition:transform .14s cubic-bezier(.3,1.6,.5,1),filter .14s,background .14s,color .14s,box-shadow .2s;user-select:none;-webkit-user-select:none}
+.transport .btn{cursor:pointer;padding:6px 8px;border-radius:8px;color:var(--tx2)}
+.transport .btn:hover{color:#fff;background:rgba(255,255,255,.07)}
+.transport .pl{display:grid;place-items:center;position:relative;font-size:15px;box-shadow:0 0 0 0 rgba(245,196,81,.5)}
+.transport .pl:hover{transform:scale(1.1);box-shadow:0 0 18px rgba(245,196,81,.55)}
+.mkbtn:hover,.gobtn:hover,.export:hover,.newjob:hover,.again:hover,.njbtn:hover,.njgo b:not(.off):hover,.njopt span:hover{filter:brightness(1.15);transform:translateY(-1px)}
+.transport .pl:active,.transport .btn:active,.mkbtn:active,.gobtn:active,.export:active,.newjob:active,.again:active,.njbtn:active,.njgo b:not(.off):active,.njopt span:active,.njtpl>div:active{transform:scale(.88)!important;filter:brightness(.92)}
+.transport .pl.bump{animation:plBump .38s cubic-bezier(.3,1.6,.5,1)}
+@keyframes plBump{0%{transform:scale(.78)}55%{transform:scale(1.18)}100%{transform:scale(1)}}
+.transport .pl.bump::after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid var(--gold);animation:plRing .5s ease-out forwards;pointer-events:none}
+@keyframes plRing{from{transform:scale(1);opacity:.9}to{transform:scale(1.9);opacity:0}}
+.transport .btn.bump{animation:btnBump .3s ease-out}@keyframes btnBump{0%{transform:scale(.8);color:var(--gold)}100%{transform:scale(1)}}
+.plflash{position:absolute;left:50%;top:50%;width:92px;height:92px;margin:-46px 0 0 -46px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;display:grid;place-items:center;font-size:36px;z-index:40;pointer-events:none;opacity:0;backdrop-filter:blur(4px)}
+.plflash.go{animation:plFlash .6s ease-out}
+@keyframes plFlash{0%{opacity:0;transform:scale(.6)}20%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1.35)}}
+.skipflash{position:absolute;top:50%;margin-top:-28px;padding:8px 14px;border-radius:99px;background:rgba(0,0,0,.6);color:#fff;font:700 15px var(--mono);z-index:40;pointer-events:none;opacity:0}
+.skipflash.go{animation:plFlash .55s ease-out}
+/* ---- 简单模式 + 进度条 + 空白时的大按钮 ---- */
+.flow{display:flex;align-items:center;gap:4px;margin-left:14px}
+.flow span{display:flex;align-items:center;gap:6px;padding:5px 11px;border-radius:99px;font-size:12.5px;color:var(--tx3);border:1px solid transparent;white-space:nowrap}
+.flow span i{font-style:normal;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;background:#1b232d;color:var(--tx3);font-size:11px;font-weight:800}
+.flow span.done{color:#7ee2a8}.flow span.done i{background:#1f4d36;color:#7ee2a8}
+.flow span.now{color:#fff;border-color:rgba(245,196,81,.6);background:rgba(245,196,81,.1)}.flow span.now i{background:var(--gold);color:#1a1204}
+.flow span.click{cursor:pointer}.flow span.click:hover{color:#fff}
+.flow b{color:#2c3744;font-weight:400}
+.modesw{display:flex;border:1px solid var(--line2);border-radius:99px;overflow:hidden;font-size:12px;flex-shrink:0}
+.modesw span{padding:5px 11px;cursor:pointer;color:var(--tx3)}.modesw span.on{background:#26313d;color:#fff}
+.ready .go .bigstart{pointer-events:auto;display:inline-block;margin:14px 0 10px;padding:14px 30px;border-radius:14px;background:var(--gold);color:#1a1204;font-size:19px;font-weight:800;cursor:pointer;box-shadow:0 8px 30px rgba(245,196,81,.35);transition:transform .14s cubic-bezier(.3,1.6,.5,1)}
+.ready .go .bigstart:hover{transform:translateY(-2px) scale(1.03)}.ready .go .bigstart:active{transform:scale(.9)}
+.ready .go .how{display:flex;gap:8px;justify-content:center;margin-top:4px}.ready .go .how em{font-style:normal;padding:4px 10px;border-radius:8px;background:#141b23;font-size:13px;color:#cfd8e2}
+.guide{display:none;padding:16px 16px 18px;font-size:13.5px;line-height:1.75;color:#cfd8e2}
+.guide h4{color:var(--gold);font-size:15px;margin-bottom:8px}.guide ol{padding-left:20px}.guide li{margin-bottom:8px}.guide b{color:#fff}
+.guide .tip{margin-top:10px;padding:10px 12px;border-radius:10px;background:#141b23;color:#9fb1c3;font-size:12.5px}
+body.simple .guide{display:block}
+body.simple header .tools,body.simple header .dots,body.simple .ptabs .spd,body.simple .col.r>.sec,body.simple .col.r>.rule,body.simple .col>.log,body.simple .sfbtn,body.simple #autochip,body.simple .pzc{display:none!important}
+.genbtn{margin-left:auto;margin-right:8px;padding:3px 9px;border-radius:99px;font-size:11.5px;color:#e9d5ff;background:rgba(167,139,250,.16);border:1px solid rgba(167,139,250,.45);cursor:pointer;transition:transform .14s cubic-bezier(.3,1.6,.5,1),filter .14s}
+.genbtn:hover{filter:brightness(1.25);transform:translateY(-1px)}.genbtn:active{transform:scale(.88)}
+.gnp .prompt{white-space:pre-wrap;word-break:break-all;background:#0b1016;border:1px solid #26313d;border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.6;color:#cfd8e2;max-height:220px;overflow:auto}
+.gnp .cost{margin-top:8px;font-size:12px;color:#c4b5fd}
+.gnp .spin{display:flex;align-items:center;gap:12px;padding:26px 0;font-size:15px;color:#fff}.gnp .spin i{width:26px;height:26px;border-radius:50%;border:3px solid #3b2f63;border-top-color:#a78bfa;animation:gsp .8s linear infinite}@keyframes gsp{to{transform:rotate(360deg)}}
+.gnp .res{display:flex;gap:16px;align-items:flex-start}.gnp .res img{width:180px;border-radius:10px;border:1px solid #2a3441;background:#000}
 </style>
 </head>
 <body>
@@ -353,16 +422,18 @@ canvas.wv{position:absolute;left:0;top:0;width:100%;height:100%}
     <div class="logo">龍</div>
     <div class="brand">龙哥剪辑器 <em>AI</em></div>
     <div class="crumb">实时剪辑 · <span id="conn" style="color:#8a97a6">○ 连线中</span></div>
-    <div class="tools"><i></i><i></i><i></i><i></i></div>
+    <div class="flow" id="flow"></div><div class="tools"><i></i><i></i><i></i><i></i></div>
     <div class="dots"><span style="background:#f5c451"></span><span style="background:#5ee6ff"></span><span style="background:#4ade80"></span><span style="background:#f472b6"></span></div>
     <div class="status"><span class="pulse"></span><span id="stxt">龙哥AI剪辑器 · 等待连线</span></div>
-    <div class="again" id="again">↻ 回放过程</div>
-    <div class="export"><i class="fill" id="exf"></i><span id="ext">导出</span></div>
+    <div class="modesw" id="modesw" title="简单模式只留最常用的东西"><span data-m="simple">简单</span><span data-m="pro">专业</span></div>
+    <div class="again" id="again">↻ 重看剪辑过程</div>
+    <div class="newjob" id="newjob" title="加素材、选模板，交给 AI 开始剪">＋ 新剪一支</div>
+    <div class="export"><i class="fill" id="exf"></i><span id="ext">⬇ 导出成片</span></div>
   </header>
   <main>
     <div class="col">
       <div class="sec">
-        <div class="h"><b>素材</b><span id="binN">0 个</span></div>
+        <div class="h"><b>素材</b><span class="genbtn" id="genbtn" title="用 ChatGPT 画封面、背景、补画面">🎨 生成图</span><span id="binN">0 个</span></div>
         <div class="bin" id="bin"></div>
       </div>
       <div class="sec">
@@ -403,6 +474,12 @@ canvas.wv{position:absolute;left:0;top:0;width:100%;height:100%}
         <div class="sl">对比<div class="t"><i id="s2" style="left:50%"></i></div><em id="e2">+0</em></div>
         <div class="sl">饱和<div class="t"><i id="s3" style="left:50%"></i></div><em id="e3">+0</em></div>
       </div>
+      <div class="guide"><h4>怎么用</h4><ol>
+        <li>按 <b>「＋ 新剪一支」</b>：放素材、选模板，按开始</li>
+        <li>等 AI 剪好，中间会自动播放。按 <b>▶</b> 或直接点画面播放 / 暂停</li>
+        <li>哪里不满意：停在那里按 <b>「✏️ 我要改这里」</b>，写下要怎么改，再按 <b>「⚡ 交给 AI 改」</b></li>
+        <li>满意了按右上角 <b>「⬇ 导出成片」</b></li></ol>
+        <div class="tip">小技巧：下面轨道上的字幕和片段可以直接拖、拉长短、双击改字，放手后会自动改好，不用等 AI。</div></div>
       <div class="rule"><div class="h"><b>规则库</b><span>龙哥模板库 · 28 套</span></div>
         <div class="rcard" id="rcard"><small>载入中</small>—</div></div>
     </div>
@@ -410,12 +487,12 @@ canvas.wv{position:absolute;left:0;top:0;width:100%;height:100%}
   <div class="tl">
     <div class="tracks-h">
       <div>时间</div>
-      <div><i style="background:#8aa"></i>V1 画面</div>
-      <div><i style="background:var(--pink)"></i>V2 动效</div>
-      <div><i style="background:var(--green)"></i>T1 字幕</div>
-      <div><i style="background:var(--cyan)"></i>A1 人声</div>
-      <div><i style="background:var(--blue)"></i>A2 音效</div>
-      <div><i style="background:var(--violet)"></i>A3 音乐</div>
+      <div><i style="background:#8aa"></i>画面</div>
+      <div><i style="background:var(--pink)"></i>特效</div>
+      <div><i style="background:var(--green)"></i>字幕</div>
+      <div><i style="background:var(--cyan)"></i>人声</div>
+      <div><i style="background:var(--blue)"></i>音效</div>
+      <div><i style="background:var(--violet)"></i>音乐</div>
     </div>
     <div class="lanes" id="lanes">
       <div class="lane ruler" id="ruler"></div>
@@ -1098,7 +1175,7 @@ window.addEventListener('pointerdown',e=>{const d=e.target.closest&&e.target.clo
 function cutAllPauses(){let n=0,sec=0;batch(()=>{for(let g=0;g<300;g++){const p=pausesNow().find(p=>p.b-p.a-2*PAD>=.1);if(!p)break;if(!cutPause(p))break;n++;sec+=p.b-p.a-2*PAD}});
   if(n){snd.kick(1.2,.6);toast(`✂ 剪掉 ${n} 处停顿，一共 ${sec.toFixed(1)} 秒 · ⌘Z 一次全部还原`)}else toast(`没有超过 ${PZ_MIN} 秒的停顿`)}
 /* A1 人声那一格：停顿开关、门槛、全部剪掉 */
-const a1=[...document.querySelectorAll('.tracks-h div')].find(d=>d.textContent.includes('A1'));const pzc=document.createElement('span');pzc.className='pzc';
+const a1=[...document.querySelectorAll('.tracks-h div')].find(d=>d.textContent.includes('人声'));const pzc=document.createElement('span');pzc.className='pzc';
 a1.style.cssText+=';position:relative;align-items:flex-start;padding-top:4px';pzc.innerHTML=`<b class="pzn" title="停顿标示：点一下开 / 关"></b><b class="pzm" title="多长算停顿：点一下换"></b><b class="pza" title="全部剪掉（每处前后各留 ${PAD} 秒）">全剪</b>`;a1.appendChild(pzc);
 const [pzN,pzMin,pzAll]=pzc.querySelectorAll('b');pzMin.textContent='≥'+PZ_MIN+'s';
 pzN.onclick=e=>{e.stopPropagation();SHOWPZ=!SHOWPZ;localStorage.setItem('longge_pz',SHOWPZ?'1':'0');drawPauses()};
@@ -1145,7 +1222,7 @@ function askAICap(g){const t=Math.round(g[0]*10)/10;if(hasAIMark(g))return;
   const id=MARKS.reduce((a,m)=>Math.max(a,m.id),0)+1;MARKS.push({id,t,note:`${fmtT(g[0])}–${fmtT(g[1])} 有讲话但没有字幕，请听原声补上字幕（字要跟讲的完全一样）`,ctx:ctxAt(t),pv:pvName(),sent:false});
   MARKS.sort((a,b)=>a.t-b.t);saveMarks();drawPins()}
 /* T1 字幕那一格：检查结果 */
-const t1=[...document.querySelectorAll('.tracks-h div')].find(d=>d.textContent.includes('T1'));const ckc=document.createElement('span');ckc.className='ckc';
+const t1=[...document.querySelectorAll('.tracks-h div')].find(d=>d.textContent.includes('字幕'));const ckc=document.createElement('span');ckc.className='ckc';
 t1.style.cssText+=';position:relative;align-items:flex-start;padding-top:4px';ckc.innerHTML='<b class="ckn" title="字幕规则检查：点一下看清单"></b>';t1.appendChild(ckc);const ckn=ckc.querySelector('b');
 const ckp=document.createElement('div');ckp.className='ckpop';document.body.appendChild(ckp);
 let CK=[],ckT=0;
@@ -1153,7 +1230,7 @@ function runCheck(){CK=capIssues();const hard=CK.filter(i=>i.lv>0);
   ALL.forEach(a=>{if(a.lane=='lc'){a.el.classList.remove('ckbad','ckwarn');a.el.removeAttribute('data-ck')}});
   CK.forEach(i=>{if(!i.it)return;i.it.el.classList.add(i.lv>=2?'ckbad':'ckwarn');const w=i.it.el.getAttribute('data-ck');i.it.el.setAttribute('data-ck',(w?w+'\n':'')+'⚠ '+i.why)});
   ALL.forEach(a=>{if(a.lane=='lc'&&a.el.hasAttribute('data-ck'))a.el.title=a.el.getAttribute('data-ck')});
-  ckn.className='ckn'+(hard.length?' bad':CK.length?' warn':' ok');ckn.textContent=hard.length?'⚠ '+hard.length+' 处':CK.length?'提醒 '+CK.length:'✓ 合规';
+  ckn.className='ckn'+(hard.length?' bad':CK.length?' warn':' ok');ckn.textContent=hard.length?'⚠ '+hard.length+' 句要改':CK.length?'提醒 '+CK.length+' 句':'✓ 合规';ckn.title=hard.length||CK.length?'有字幕太长、太快或不合规，点这里看是哪几句':'字幕都合规';
   if(ckp.classList.contains('on'))drawCk()}
 function checkSoon(){clearTimeout(ckT);ckT=setTimeout(()=>{if(document.querySelector('.capin')){checkSoon();return}runCheck()},250)}
 function drawCk(){const fx=CK.filter(i=>i.fix&&!i.ai);
@@ -1196,23 +1273,23 @@ async function exportStart(){if(exb.classList.contains('run')){toast('正在导�
   /* 一停手的改动还在套用：等它套用好再导出，成片才会是最新的 */
   if(AUTO_INFLIGHT||EDITS.some(x=>!x.sent&&!x.left)){exText('先套用改动…','run');if(AUTO_ON)autoKick();
     for(let i=0;i<300&&(AUTO_INFLIGHT||EDITS.some(x=>!x.sent&&!x.left));i++)await new Promise(r=>setTimeout(r,400));
-    exText('导出');if(EDITS.some(x=>!x.sent&&!x.left)){toast('改动还没套用（自动改关着？）· 先按一键改或打开自动改');return}}
+    exText('⬇ 导出成片');if(EDITS.some(x=>!x.sent&&!x.left)){toast('改动还没套用（自动改关着？）· 先按一键改或打开自动改');return}}
   const W=exWorries();
   if(W.length){exModal(`<h3>导出前提醒</h3><ul>${W.map(w=>'<li>'+esc(w)+'</li>').join('')}</ul><div class="exb"><em data-x="go">照样导出</em><span data-x="close">先不要</span></div>`);return}
   exportSend()}
 async function exportSend(){EXSEQ=Date.now()%1e9;EXT0=performance.now();exText('导出中','run');clearInterval(EXTIMER);
   EXTIMER=setInterval(()=>{if(exb.classList.contains('run'))$('ext').textContent='导出中 '+Math.round((performance.now()-EXT0)/1000)+' 秒'},500);
   try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({export:true,seq:EXSEQ})});if(!r.ok)throw 0;snd.tick&&snd.tick(1.5,.4)}
-  catch(e){clearInterval(EXTIMER);exText('导出');toast('连不上插件')}}
+  catch(e){clearInterval(EXTIMER);exText('⬇ 导出成片');toast('连不上插件')}}
 exb.addEventListener('click',e=>{e.stopPropagation();exportStart()});
 const _hX=handle;handle=function(ev){if(ev.type!='export')return _hX(ev);
   const mine=EXSEQ&&ev.seq===EXSEQ;
   if(ev.state=='run'){if(mine)exText('导出中','run');return}
   clearInterval(EXTIMER);
-  if(ev.state=='done'){EXLAST=ev;exText('✓ 已导出','ok');setTimeout(()=>{if(exb.classList.contains('ok'))exText('导出')},8000);
+  if(ev.state=='done'){EXLAST=ev;exText('✓ 已导出','ok');setTimeout(()=>{if(exb.classList.contains('ok'))exText('⬇ 导出成片')},8000);
     if(mine){snd.done&&snd.done();const m=Math.floor(ev.dur/60),s=(ev.dur%60).toFixed(1);
       exModal(`<h3>✓ 成片好了</h3><p class="exn">${esc(ev.name)}</p><table><tr><td>长度</td><td>${m?m+' 分 ':''}${s} 秒</td></tr>${ev.wh?`<tr><td>画面</td><td>${ev.wh}</td></tr>`:''}<tr><td>大小</td><td>${fmtSize(ev.size)}</td></tr><tr><td>用时</td><td>${ev.secs} 秒</td></tr><tr><td>位置</td><td class="exp2">${esc(ev.path)}</td></tr></table><div class="exb"><em data-x="open">打开影片</em><em data-x="reveal" class="ghost">在资料夹里显示</em><span data-x="close">关掉</span></div>`)}return}
-  if(ev.state=='fail'){exText('导出失败','bad');setTimeout(()=>{if(exb.classList.contains('bad'))exText('导出')},8000);if(mine)exModal(`<h3>导出没成功</h3><p>${esc(ev.msg||'')}</p><div class="exb"><span data-x="close">关掉</span></div>`);return}};
+  if(ev.state=='fail'){exText('导出失败','bad');setTimeout(()=>{if(exb.classList.contains('bad'))exText('⬇ 导出成片')},8000);if(mine)exModal(`<h3>导出没成功</h3><p>${esc(ev.msg||'')}</p><div class="exb"><span data-x="close">关掉</span></div>`);return}};
 
 /* ================= 第十二批：点字设重点字（选中字幕 → 上方逐字排开，点一下或拖过几个字 → 金色重点字） ================= */
 function capK(it){const x=EDITS.find(y=>y.it===it&&!y.sent);return x&&x.n.k!=null?x.n.k:((it.o&&it.o.k)||'')}
@@ -1338,6 +1415,192 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
   if(!EDITS.some(x=>!x.sent)){UNDO=UNDO.filter(u=>u.kind=='auto');REDO=[];rebase()}     // 载入过程不算步骤（已经动手改了就不动撤销记录）
   let n=0;try{n=pendRestore()}catch(e){console.warn('pend restore',e)}drawUndo();
   PEND_READY=true;PEND_LAST='';if(n){toast(`↺ 接回上次还没改好的 ${n} 个改动`);snd.pop&&snd.pop(1.2)}},500);
+
+/* ---------- 播放控制按钮：用鼠标点也能播（跟空格键一样），图示跟着变 ---------- */
+(()=>{const T=document.querySelectorAll('.transport .btn'),bFirst=T[0],bBack=T[1],bFwd=T[2],pl=$('pl');
+  const need=()=>{if(hasVideo)return true;toast('还没有预览影片：等 AI 出第一版预览后就能播放');return false};
+  const go=t=>{t=Math.max(0,Math.min(t,DUR-.03));seekTo(t);followPh(t)};
+  pl.title='播放 / 暂停（空格键）';bFirst.title='回到开头';bBack.title='倒退 2 秒（← 一格一格退）';bFwd.title='快进 2 秒（→ 一格一格进）';
+  [bFirst,bBack,bFwd].forEach(b=>b&&(b.style.cursor='pointer'));
+  pl.addEventListener('click',()=>{if(CMPON||!need())return;
+    if(!v.paused&&v.muted){v.muted=false;toast('🔊 已打开声音');return}   // 正在静音播放：先把声音打开
+    if(v.paused){v.muted=false;v.play().catch(()=>{})}else v.pause()});
+  bFirst&&bFirst.addEventListener('click',()=>{if(CMPON||!need())return;go(0)});
+  bBack&&bBack.addEventListener('click',()=>{if(CMPON||!need())return;go(nowT()-2)});
+  bFwd&&bFwd.addEventListener('click',()=>{if(CMPON||!need())return;go(nowT()+2)});
+  const sync=()=>{if(!CMPON)pl.textContent=v.paused?'▶':'❚❚'};
+  v.addEventListener('play',sync);v.addEventListener('pause',sync);sync();
+})();
+
+/* ================= 新剪一支：加素材 → 选模板（再选主色/语言）→ 开始剪，交给后面的 AI ================= */
+(function(){
+  let TPLS=[],BKEY='',FILES=[],TPL='',COLOR='',LANG='',WAITSEQ=0,FX=new Set();
+  const DESC={'daily-talk':'一个人对镜头讲话 · 主色 3D 大字 + 中英双语字幕 + 证明动画（截图、评论、数字）','malay-qa':'一问一答的系列口播 · 中文 / 马来文 / 英文都能剪，系列感固定、每支换一个主打手法'};
+  const COL=[['深绿','#1FD65F'],['金','#FFC23A'],['冰蓝','#3FC8FF'],['红','#FF3B3B'],['橙','#FF8A1F'],['粉','#FF5FA8'],['紫','#A66BFF']];
+  const LANGS=['中文','马来文','英文','混着讲'];
+  const EFX={'daily-talk':['翻牌数字','截图扇形排开','报表+订单滚动','手机录屏','留言卡','人物墙亮起','名额倒数','金句砸入','霓虹 $ 符号','打勾清单','步骤拱门','左右对比','留言框打字','账号资料卡','作品大卡片'],
+    'malay-qa':['章节卡+失焦转场','密码框打点点','标签+小图标','现金+盖章字','局部变色+短推','放大跳切到脸']};
+  const _L=window.__LIVE;window.__LIVE=d=>{TPLS=Array.isArray(d.tpls)?d.tpls:[];BKEY=d.bkey||'';return _L(d)};
+  const box=document.createElement('div');box.className='njp';document.body.appendChild(box);
+  const E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const send=async P=>{if(!BRIDGE||!BKEY){toast('还没连上插件，等一下再按');return false}
+    try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({...P,key:BKEY})});return r.ok}catch(e){toast('连不上插件');return false}};
+  function ready(){const t=TPLS.find(x=>x.id==TPL);if(!FILES.length)return'先加素材';if(!t)return'选一个模板';
+    if(TPL=='daily-talk'&&!COLOR)return'选一个主色';if(TPL=='malay-qa'&&!LANG)return'选讲话的语言';return''}
+  function draw(){
+    if(TPLS.length==1&&!TPL)TPL=TPLS[0].id;
+    const t=TPLS.find(x=>x.id==TPL),why=ready(),note=box.querySelector('#njnote')?.value||'',fxn=box.querySelector('#njfx')?.value||'';let N=TPL=='daily-talk'||TPL=='malay-qa'?4:3;
+    box.innerHTML=`<div><h3>＋ 新剪一支</h3><div class="sub">加素材、选模板，按「开始剪」就交给后面的 AI 剪，过程会出现在这个工作台。原档不会被改动。</div>
+    <h4><i>1</i>加素材</h4>
+    <div class="njdrop" id="njdrop"><b>把影片拖进这里</b>或<br><span class="njbtn" data-x="pick">从电脑选档案…</span></div>
+    <div class="njfiles">${FILES.map((f,i)=>`<div>🎬 <span>${E(f.name)}</span><em title="${E(f.path)}">${E(f.path)}</em><u data-x="rm" data-i="${i}" title="拿掉">✕</u></div>`).join('')}</div>
+    <h4><i>2</i>选模板</h4>
+    ${TPLS.length?`<div class="njtpl">${TPLS.map(x=>`<div data-x="tpl" data-id="${E(x.id)}" class="${x.id==TPL?'on':''}"><b>${E(x.name)}</b><small>${E(DESC[x.id]||'')}</small></div>`).join('')}</div>`:'<div class="sub">还没读到你开通的模板（等插件连上）</div>'}
+    ${TPL=='daily-talk'?`<h4><i>3</i>选主色 <small style="color:#8a97a6;font-weight:400">大字和重点字用这个颜色</small></h4><div class="njopt">${COL.map(([n,c])=>`<span data-x="col" data-v="${n}" class="${COLOR==n?'on':''}"><i style="background:${c}"></i>${n}</span>`).join('')}</div>`:''}
+    ${TPL=='malay-qa'?`<h4><i>3</i>讲话的语言 <small style="color:#8a97a6;font-weight:400">字幕跟讲的语言走</small></h4><div class="njopt">${LANGS.map(n=>`<span data-x="lang" data-v="${n}" class="${LANG==n?'on':''}">${n}</span>`).join('')}</div>`:''}
+    ${t?`<h4><i>${N++}</i>特效 <small style="color:#8a97a6;font-weight:400">AI 会照模板自动帮你配；想指定的点选，没有的就写下来</small></h4>
+    <div class="njopt">${(EFX[TPL]||[]).map(n=>`<span data-x="fx" data-v="${E(n)}" class="${FX.has(n)?'on':''}">${FX.has(n)?'✓ ':''}${E(n)}</span>`).join('')}</div>
+    <textarea id="njfx" style="margin-top:8px;height:46px" placeholder="想要的特效写在这里，例如：讲到「三个步骤」时数字 1 2 3 依序弹出；结尾放我的 logo 慢慢放大…">${E(fxn)}</textarea>`:''}
+    <h4><i>${N}</i>补充要求 <small style="color:#8a97a6;font-weight:400">（可以不填）</small></h4>
+    <textarea id="njnote" placeholder="例如：剪成 60 秒内、开头放最有冲击力那句、名字叫 Ali…">${E(note)}</textarea>
+    <div class="njgo"><b class="${why?'off':''}" data-x="go">▶ 开始剪</b><span>${why?E(why):`${FILES.length} 个素材 · ${E(t.name)}${COLOR?' · '+COLOR:''}${LANG?' · '+LANG:''}${FX.size?' · 指定 '+FX.size+' 个特效':''}`}</span><u data-x="close">取消</u></div></div>`;
+    const dz=box.querySelector('#njdrop');
+    ['dragenter','dragover'].forEach(k=>dz.addEventListener(k,e=>{e.preventDefault();dz.classList.add('hot')}));
+    dz.addEventListener('dragleave',()=>dz.classList.remove('hot'));
+    dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('hot');dropFiles(e.dataTransfer.files)});
+  }
+  async function dropFiles(list){{
+      const fs=[...list].filter(f=>/\.(mp4|mov|m4v|mkv|avi|webm|mts|mxf|mp3|wav|m4a|aac)$/i.test(f.name));
+      if(!fs.length){toast('拖进来的不是影片或录音');return}
+      WAITSEQ=Date.now()%1e9;toast('找档案位置中…');
+      if(!await send({locate:true,seq:WAITSEQ,files:fs.map(f=>({name:f.name,size:f.size}))}))WAITSEQ=0}
+  }
+  function add(list){for(const f of list)if(!FILES.some(x=>x.path==f.path))FILES.push(f);draw()}
+  function open(){if(!BRIDGE||!BKEY){toast('还没连上：先打开跟 AI 剪片的对话窗口，等工作台显示「已连线」');return}draw();box.classList.add('on')}
+  $('newjob').addEventListener('click',e=>{e.stopPropagation();open()});
+  /* 左边「素材」框：拖影片进来，或点一下选档案，都直接进「新剪一支」 */
+  const bs=$('bin').closest('.sec');bs.classList.add('njbin');bs.title='把影片拖进来，或点一下从电脑选素材';
+  ['dragenter','dragover'].forEach(k=>bs.addEventListener(k,e=>{if(![...e.dataTransfer.types].includes('Files'))return;e.preventDefault();bs.classList.add('hot')}));
+  bs.addEventListener('dragleave',e=>{if(!bs.contains(e.relatedTarget))bs.classList.remove('hot')});
+  bs.addEventListener('drop',e=>{if(!e.dataTransfer.files.length)return;e.preventDefault();bs.classList.remove('hot');if(!BRIDGE||!BKEY){toast('还没连上插件');return}open();dropFiles(e.dataTransfer.files)});
+  bs.addEventListener('click',async e=>{if(e.target.closest('.m,.genbtn'))return;if(!BRIDGE||!BKEY){toast('还没连上插件');return}open();WAITSEQ=Date.now()%1e9;toast('选档案的视窗打开了（可能在别的视窗后面）');if(!await send({pick:true,seq:WAITSEQ}))WAITSEQ=0});
+  box.addEventListener('click',async e=>{if(e.target===box){box.classList.remove('on');return}
+    const b=e.target.closest('[data-x]');if(!b)return;const x=b.dataset.x;
+    if(x=='close'){box.classList.remove('on');return}
+    if(x=='pick'){WAITSEQ=Date.now()%1e9;toast('选档案的视窗打开了（可能在别的视窗后面）');if(!await send({pick:true,seq:WAITSEQ}))WAITSEQ=0;return}
+    if(x=='rm'){FILES.splice(+b.dataset.i,1);draw();return}
+    if(x=='tpl'){if(TPL!=b.dataset.id)FX.clear();TPL=b.dataset.id;draw();return}
+    if(x=='fx'){const v=b.dataset.v;FX.has(v)?FX.delete(v):FX.add(v);draw();return}
+    if(x=='col'){COLOR=b.dataset.v;draw();return}
+    if(x=='lang'){LANG=b.dataset.v;draw();return}
+    if(x=='go'){const why=ready();if(why){toast(why);return}
+      WAITSEQ=Date.now()%1e9;b.classList.add('off');b.textContent='交给 AI 中…';
+      const ok=await send({start:true,seq:WAITSEQ,files:FILES.map(f=>f.path),template:TPL,color:COLOR,lang:LANG,fx:[...FX],fxNote:box.querySelector('#njfx').value,note:box.querySelector('#njnote').value});
+      if(!ok){WAITSEQ=0;draw()}}
+  });
+  addEventListener('keydown',e=>{if(e.key=='Escape')box.classList.remove('on')});
+  const _h=handle;handle=function(ev){
+    if(ev.type!='picked'&&ev.type!='started')return _h(ev);
+    if(!WAITSEQ||ev.seq!==WAITSEQ)return;WAITSEQ=0;
+    if(ev.type=='picked'){const fs=ev.files||[];if(fs.length)add(fs);
+      if(ev.miss)toast(`有 ${ev.miss} 个档案找不到位置，请用「从电脑选档案…」`);else if(!fs.length)toast('没有选到档案');return}
+    if(ev.ok){box.classList.remove('on');FILES=[];FX.clear();box.innerHTML='';toast('✓ 已交给 AI，开始剪（剪的过程会显示在这里，AI 对话窗口也看得到）');snd.done&&snd.done()}
+    else{toast('没开始：'+(ev.msg||''));draw()}};
+})();
+
+/* ================= 按钮回馈感：播放/暂停图标弹一下 + 画面中间闪一个大图标 + 小声音；快进快退也有 ================= */
+(function(){
+  let lastUser=0;const mark=()=>lastUser=performance.now();
+  addEventListener('pointerdown',mark,true);addEventListener('keydown',mark,true);
+  const fr=$('frame'),pl=$('pl');
+  const fl=document.createElement('div');fl.className='plflash';fr.appendChild(fl);
+  const sk=document.createElement('div');sk.className='skipflash';fr.appendChild(sk);
+  const re=(el,c)=>{el.classList.remove(c);void el.offsetWidth;el.classList.add(c)};
+  const byUser=()=>performance.now()-lastUser<700;
+  const feel=playing=>{if(!byUser()||CMPON)return;re(pl,'bump');fl.textContent=playing?'▶':'❚❚';re(fl,'go');
+    try{snd.tick&&snd.tick(playing?1.7:1.2,.35)}catch(e){}};
+  v.addEventListener('play',()=>feel(true));v.addEventListener('pause',()=>feel(false));
+  const btns=document.querySelectorAll('.transport .btn');
+  const lab=['⏮ 开头','◀ 2 秒','2 秒 ▶'];
+  btns.forEach((b,i)=>b.addEventListener('click',()=>{if(!hasVideo||CMPON)return;re(b,'bump');
+    sk.textContent=lab[i]||'';sk.style.left=i==2?'auto':'18px';sk.style.right=i==2?'18px':'auto';re(sk,'go');
+    try{snd.tick&&snd.tick(i==2?1.5:1.3,.25)}catch(e){}}));
+  /* 点画面本身也能播放 / 暂停（跟手机看片一样） */
+  fr.addEventListener('click',e=>{if(e.target!==v&&e.target!==fr&&e.target.id!=='fx')return;if(!hasVideo||CMPON)return;
+    if(v.paused){if(v.muted)v.muted=false;v.play().catch(()=>{})}else v.pause()});
+  fr.style.cursor='pointer';
+})();
+
+/* ================= 简单好懂：简单 / 专业模式、四步进度、空白时的大按钮、按钮白话 ================= */
+(function(){
+  const sw=$('modesw');const setMode=m=>{document.body.classList.toggle('simple',m=='simple');sw.querySelectorAll('span').forEach(x=>x.classList.toggle('on',x.dataset.m==m));try{localStorage.setItem('lg_mode',m)}catch(e){}};
+  let m0='simple';try{m0=localStorage.getItem('lg_mode')||'simple'}catch(e){}setMode(m0);
+  sw.addEventListener('click',e=>{const x=e.target.closest('[data-m]');if(x){setMode(x.dataset.m);toast(x.dataset.m=='simple'?'简单模式：只留最常用的':'专业模式：全部工具都显示')}});
+  $('mkbtn').innerHTML='✏️ 我要改这里 <kbd>B</kbd>';$('mkbtn').title='停在要改的地方按这里，写下要怎么改';
+  $('mkgo').textContent='⚡ 交给 AI 改';$('mkgo').title='把写好的修改一次交给 AI 去改';
+  const mc=$('mkcount');for(const n of mc.childNodes)if(n.nodeType==3&&/待改/.test(n.textContent))n.textContent=n.textContent.replace('待改','要改');
+  const FL=['加素材','AI 剪片','看片、提修改','导出'],flow=$('flow');let started=false;
+  const _h=handle;handle=function(ev){if(ev.type=='started'&&ev.ok)started=true;return _h(ev)};
+  const wait=$('wait');let lastStage=-1;
+  function stage(){if(typeof EXLAST!=='undefined'&&EXLAST)return 3;if(hasVideo)return 2;if(started||ALL.length)return 1;return 0}
+  function draw(){const k=stage();if(k===lastStage)return;lastStage=k;
+    flow.innerHTML=FL.map((t,i)=>`<span class="${i<k?'done':i==k?'now':''}${i==0||i==3?' click':''}" data-i="${i}"><i>${i<k?'✓':i+1}</i>${t}</span>`).join('<b>›</b>');
+    if(!hasVideo){wait.style.display='';wait.innerHTML=k==0
+      ?`<div class="go"><b style="font-size:20px">还没有影片</b><div class="bigstart" id="bigstart">＋ 新剪一支</div><div class="how"><em>① 放素材</em><em>② 选模板</em><em>③ 按开始</em></div><small style="display:block;margin-top:10px">AI 剪的过程会出现在下面的时间线，剪好会在这里播放</small></div>`
+      :`<div class="go"><b style="font-size:18px">AI 正在剪…</b><small>第一版剪好会在这里自动播放<br>剪的过程看下面的时间线和左边的进度</small></div>`;
+      const bs=$('bigstart');bs&&bs.addEventListener('click',e=>{e.stopPropagation();$('newjob').click()})}}
+  flow.addEventListener('click',e=>{const x=e.target.closest('[data-i]');if(!x)return;if(x.dataset.i=='0')$('newjob').click();if(x.dataset.i=='3')document.querySelector('.export').click()});
+  draw();setInterval(draw,500);
+})();
+
+/* ================= 🎨 生成图：用 ChatGPT（这台电脑的 Codex）画封面 / 背景 / 补画面 / 小图标 ================= */
+(function(){
+  const KINDS=[['cover','封面','竖版 9:16（1080×1920）短视频封面。上方三分之一留干净的位置给标题，画面里不要出现任何文字、字母或水印。'],
+    ['card','证明卡背景','竖版 9:16（1080×1920）背景图，暗色、干净、有一点质感，中间留大片空位放截图或数字。不要出现文字。'],
+    ['broll','补画面','竖版 9:16（1080×1920）写实照片风格的画面，像真的拍出来的，不要出现文字。'],
+    ['icon','小图标','1:1 正方形的简单图示，纯色背景、线条清楚、一眼看得懂，不要出现文字。']];
+  const EX={cover:'例如：一个年轻人坐在咖啡店用笔电剪片，暖色灯光，看起来很专注',card:'例如：深蓝色科技感背景，有一点光斑',broll:'例如：马来西亚夜市的街景，人很多，霓虹灯',icon:'例如：一个打勾的盾牌'};
+  let KIND='cover',DESC='',STAGE='write',SEQ=0,T0=0,TM=null,RES=null,MSG='';
+  const box=document.createElement('div');box.className='njp gnp';document.body.appendChild(box);
+  const E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const prompt=()=>{const k=KINDS.find(x=>x[0]==KIND);return `请用你的图片生成功能画一张图。不要写程序、不要改任何档案，画好一张就结束，最后只回答「好了」。 用途：短视频的${k[1]}。 规格：${k[2]} 内容：${DESC}`};
+  function draw(){
+    const k=KINDS.find(x=>x[0]==KIND);let body='';
+    if(STAGE=='write')body=`<h4><i>1</i>要画什么</h4><div class="njopt">${KINDS.map(x=>`<span data-x="kind" data-v="${x[0]}" class="${x[0]==KIND?'on':''}">${x[1]}</span>`).join('')}</div>
+      <textarea id="gndesc" style="margin-top:10px;height:80px" placeholder="${E(EX[KIND])}">${E(DESC)}</textarea>
+      <div class="njgo"><b class="${DESC.trim()?'':'off'}" data-x="next">下一步：看要送给 ChatGPT 的话</b><u data-x="close">取消</u></div>`;
+    else if(STAGE=='confirm')body=`<h4><i>2</i>确认要送给 ChatGPT 的话</h4><div class="prompt">${E(prompt())}</div>
+      <div class="cost">会用你这台电脑 ChatGPT App 里登录的账号画 1 张，算在你自己的 ChatGPT 订阅额度里。</div>
+      <div class="njgo"><b data-x="go">✓ 确认，开始画</b><span class="njbtn" data-x="back" style="margin:0">← 回去改</span><u data-x="close">取消</u></div>`;
+    else if(STAGE=='run')body=`<div class="spin"><i></i><div>ChatGPT 画图中… <span id="gnsec">0</span> 秒<br><small style="color:#8a97a6">大约 30 秒到 2 分钟，可以先关掉这个视窗，画好会放进素材</small></div></div><div class="njgo"><u data-x="close">先关掉</u></div>`;
+    else if(STAGE=='done')body=`<div class="res"><img src="${E(RES.url)}"><div><b style="color:#7ee2a8;font-size:15px">✓ 画好了</b><p style="margin:8px 0;color:#cfd8e2">${E(RES.name)}<br><small style="color:#8a97a6">已经放进素材，可以叫 AI 把它用进影片</small></p>
+      <span class="njbtn" data-x="again">再画一张</span></div></div><div class="njgo"><u data-x="close">关掉</u></div>`;
+    else body=`<p style="color:#ff9b9b;margin:10px 0">${E(MSG)}</p><div class="njgo"><b data-x="back">← 回去再试</b><u data-x="close">关掉</u></div>`;
+    box.innerHTML=`<div><h3>🎨 用 ChatGPT 生成图</h3><div class="sub">封面、证明卡背景、补画面、小图标。画好的图会放进素材。</div>${body}</div>`;
+    const ta=box.querySelector('#gndesc');if(ta){ta.addEventListener('input',()=>{DESC=ta.value;box.querySelector('[data-x=next]').classList.toggle('off',!DESC.trim())});ta.focus()}
+  }
+  const open=()=>{if(!BRIDGE||typeof BKEY==='undefined'){}draw();box.classList.add('on')};
+  $('genbtn').addEventListener('click',e=>{e.stopPropagation();if(STAGE=='done'||STAGE=='fail')STAGE='write';open()});
+  box.addEventListener('click',async e=>{if(e.target===box){box.classList.remove('on');return}
+    const b=e.target.closest('[data-x]');if(!b)return;const x=b.dataset.x;
+    if(x=='close'){box.classList.remove('on');return}
+    if(x=='kind'){KIND=b.dataset.v;draw();return}
+    if(x=='next'){if(!DESC.trim()){toast('先写要画什么');return}STAGE='confirm';draw();return}
+    if(x=='back'){STAGE='write';draw();return}
+    if(x=='again'){DESC='';STAGE='write';draw();return}
+    if(x=='go'){const key=window.__LGKEY||'';if(!BRIDGE||!key){toast('还没连上插件');return}
+      SEQ=Date.now()%1e9;STAGE='run';T0=performance.now();draw();clearInterval(TM);TM=setInterval(()=>{const s=$('gnsec');s&&(s.textContent=Math.round((performance.now()-T0)/1000))},500);
+      try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({gen:true,seq:SEQ,kind:KIND,desc:DESC,key})});if(!r.ok)throw 0}
+      catch(err){clearInterval(TM);STAGE='fail';MSG='连不上插件';draw()}}
+  });
+  addEventListener('keydown',e=>{if(e.key=='Escape')box.classList.remove('on')});
+  const _L=window.__LIVE;window.__LIVE=d=>{window.__LGKEY=d.bkey||'';return _L(d)};
+  const _h=handle;handle=function(ev){if(ev.type!='gen')return _h(ev);if(!SEQ||ev.seq!==SEQ)return;
+    if(ev.state=='run')return;clearInterval(TM);
+    if(ev.state=='done'){RES={name:ev.name+(ev.size?'（'+ev.size+'）':''),url:'file://'+encodeURI(ev.path)};STAGE='done';toast('🎨 ChatGPT 画好了：'+ev.name);snd.done&&snd.done()}
+    else{STAGE='fail';MSG=ev.msg||'没画成功'}
+    SEQ=0;draw();box.classList.add('on')};
+})();
 </script>
 </body>
 </html>

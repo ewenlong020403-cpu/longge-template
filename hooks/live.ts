@@ -69,7 +69,7 @@ async function flush($: any) {
   try {
     do {
       dirty = false
-      const body = JSON.stringify({ sid, seq, dur, step, bridge: bridgePort, auto: !!autoRender, proj: [...projects][0] || '', events: events.slice(-MAX) })
+      const body = JSON.stringify({ sid, seq, dur, step, bridge: bridgePort, bkey: BKEY, tpls: gate().ok ? gate().templates : [], auto: !!autoRender, proj: [...projects][0] || '', events: events.slice(-MAX) })
       // 先写到暂存档再一步换过去：面板不会读到写一半的档（Windows 档案被占用时就直接写）
       const hd = await home($), txt = `window.__LIVE&&window.__LIVE(${body});`
       // Windows：面板正在读 live.js 时换不过去 → 等一下再换（最多 8 次），真的不行才直接写
@@ -250,7 +250,7 @@ function classifyBash(cmd: string): Ev | null {
 // ---------- 标记（界面存标记时复制到剪贴板，用户在 Claude 讲话时自动带上） ----------
 const MARK = '【龙哥剪辑器标记】'
 let WIN: boolean | null = null
-async function isWin($: any) {
+export async function isWin($: any) {
   if (WIN === null) {
     const m = await $.session.machine().catch(() => ({ sysname: '' }))
     WIN = /windows/i.test(m.sysname || '')
@@ -407,7 +407,7 @@ async function thumbOf($: any, p: string): Promise<string> {
 // ---------- 一键改：界面按「⚡ 一键改」→ 标记放进剪贴板 → 这里看到 → 直接送进 Claude 开始改 ----------
 const GO = '【龙哥剪辑器·一键改】'
 let watching = false
-function b64utf16(str: string) {
+export function b64utf16(str: string) {
   const bytes: number[] = []
   for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); bytes.push(c & 255, c >> 8) }
   const T = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -545,6 +545,199 @@ while($true){
   Start-Sleep -Milliseconds 15
 }`
 
+// ================= 新剪一支：工作台里加素材 → 选模板（日常口播再选主色）→ 按开始，交给 AI 去剪 =================
+// 本机钥匙：只写进 live.js（只有这台电脑打开的工作台读得到），网页乱打本机小通道也送不进指令
+const BKEY = Array.from({ length: 24 }, () => 'abcdefghijkmnpqrstuvwxyz23456789'[Math.floor(Math.random() * 32)]).join('')
+const MEDIA_RE = /\.(mp4|mov|m4v|mkv|avi|webm|mts|mxf|mp3|wav|m4a|aac)$/i
+const COLORS: Record<string, string> = { '深绿': '#1FD65F', '金': '#FFC23A', '冰蓝': '#3FC8FF', '红': '#FF3B3B', '橙': '#FF8A1F', '粉': '#FF5FA8', '紫': '#A66BFF' }
+async function pickFiles($: any): Promise<string[]> {
+  const win = await isWin($)
+  const argv = win
+    ? ['powershell', '-NoProfile', '-STA', '-EncodedCommand', b64utf16(String.raw`[Console]::OutputEncoding=[Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$f=New-Object System.Windows.Forms.Form; $f.TopMost=$true
+$d=New-Object System.Windows.Forms.OpenFileDialog; $d.Multiselect=$true; $d.Title='选要剪的素材（可以一次选多个）'
+$d.Filter='影片或录音|*.mp4;*.mov;*.m4v;*.mkv;*.avi;*.webm;*.mts;*.mxf;*.mp3;*.wav;*.m4a;*.aac|全部档案|*.*'
+if($d.ShowDialog($f) -eq 'OK'){ $d.FileNames -join [char]10 }`)]
+    : ['osascript', '-e', 'activate', '-e', 'set fs to choose file with prompt "选要剪的素材（可以一次选多个）" of type {"public.movie", "public.audio"} with multiple selections allowed', '-e', 'set o to ""', '-e', 'repeat with f in fs', '-e', 'set o to o & POSIX path of f & linefeed', '-e', 'end repeat', '-e', 'o']
+  const r = await $.process.run(argv, { timeoutMs: 600000, env: { LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } }).catch(() => ({ stdout: '' }))
+  return String(r.stdout || '').split(/\r?\n/).map(x => x.trim()).filter(x => x && MEDIA_RE.test(x))
+}
+// 拖进工作台的档案：浏览器不给路径，照「档名 + 大小」在常用资料夹里找出原档（不复制、不搬动）
+async function locateFiles($: any, want: { name: string; size: number }[]): Promise<{ name: string; path: string }[]> {
+  const h = (await home($)).replace(/[\\/]\.longge-live$/, '')
+  const left = new Map(want.filter(w => w && MEDIA_RE.test(String(w.name)) && !/[\\/]/.test(String(w.name))).map(w => [String(w.name) + '|' + Number(w.size), String(w.name)]))
+  const found: { name: string; path: string }[] = []
+  const hit = async (p: string) => {
+    const nm = base(p); const st = await $.fs.stat(p).catch(() => null); const k = nm + '|' + (st ? st.size : -1)
+    if (st && left.has(k)) { found.push({ name: nm, path: p }); left.delete(k) }
+  }
+  // Mac：先用 Spotlight 按档名找（快，整台电脑含外接硬碟）
+  if (!(await isWin($))) {
+    for (const nm of [...new Set(left.values())]) {
+      const r = await $.process.run(['mdfind', '-name', nm], { timeoutMs: 15000 }).catch(() => ({ stdout: '' }))
+      for (const p of String(r.stdout || '').split('\n').map(x => x.trim()).filter(x => base(x) === nm)) { if (!left.size) break; await hit(p) }
+    }
+  }
+  // 再一层一层找常用资料夹（先浅后深，Windows 也适用）
+  const SKIP = /^(\.|node_modules$|Library$|AppData$|\$)/
+  let q = ['Desktop', 'Downloads', 'Movies', 'Videos', 'Documents', 'Pictures', '剪辑', 'OneDrive'].map(x => h + '/' + x)
+  let budget = 30000
+  for (let depth = 0; depth <= 5 && q.length && left.size && budget > 0; depth++) {
+    const nextQ: string[] = []
+    for (const d of q) {
+      if (!left.size || budget <= 0) break
+      let ls: any[] = []
+      try { ls = await $.fs.list(d) } catch { continue }
+      for (const f of ls) {
+        if (--budget <= 0 || !left.size) break
+        const nm = String(f.name); if (SKIP.test(nm)) continue
+        const p = d + '/' + nm
+        if (MEDIA_RE.test(nm)) { if ([...left.values()].includes(nm)) await hit(p) }
+        else if (!/\.[a-z0-9]{1,5}$/i.test(nm)) nextQ.push(p)
+      }
+    }
+    q = nextQ
+  }
+  return found
+}
+async function newJob($: any, raw: string) {
+  let P: any = {}
+  try { P = JSON.parse(raw) } catch { return }
+  if (P.key !== BKEY || !gate().ok) return
+  const seq = Number(P.seq) || 0
+  try {
+    if (P.pick) { emit($, { type: 'picked', seq, files: (await pickFiles($)).map(p => ({ name: base(p), path: p })) }); return }
+    if (P.locate) {
+      const want = Array.isArray(P.files) ? P.files.slice(0, 30) : []
+      const got = await locateFiles($, want)
+      emit($, { type: 'picked', seq, files: got, miss: want.length - got.length }); return
+    }
+    // start：再检查一次档案真的在、模板真的有开通，才交给 AI
+    const files: string[] = []
+    for (const f of (Array.isArray(P.files) ? P.files : []).slice(0, 30)) {
+      const p = String(f || '')
+      if (MEDIA_RE.test(p) && await $.fs.stat(p).then(() => true).catch(() => false)) files.push(p)
+    }
+    const tpl = gate().templates.find(t => t.id === String(P.template || ''))
+    if (!files.length) { emit($, { type: 'started', seq, ok: false, msg: '找不到素材档案（被移走了？）' }); return }
+    if (!tpl) { emit($, { type: 'started', seq, ok: false, msg: '这个模板没有开通' }); return }
+    const color = tpl.id === 'daily-talk' && COLORS[String(P.color || '')] ? String(P.color) : ''
+    const LANGS = ['中文', '马来文', '英文', '混着讲']
+    const lang = tpl.id === 'malay-qa' && LANGS.includes(String(P.lang || '')) ? String(P.lang) : ''
+    const clean = (x: any, n: number) => String(x || '').replace(/[\u0000-\u001f]+/g, ' ').slice(0, n).trim()
+    const fx = (Array.isArray(P.fx) ? P.fx : []).slice(0, 15).map((x: any) => clean(x, 20)).filter(Boolean)
+    const fxNote = clean(P.fxNote, 300)
+    const note = String(P.note || '').replace(/[\u0000-\u001f]+/g, ' ').slice(0, 300).trim()
+    const text = `【龙哥AI剪辑器 · 新剪一支】请用「${tpl.name}」模板（代号 ${tpl.id}）剪这支片。\n素材（原档只读，不要改动）：\n${files.map(p => '- ' + p).join('\n')}\n` +
+      (color ? `主色：${color}（${COLORS[color]}）——用户已经在工作台选好，不用再问。\n` : '') +
+      (lang ? `讲话语言：${lang}——用户已经在工作台选好。\n` : '') +
+      (fx.length ? `用户指定要用的特效：${fx.join('、')}（其他地方照模板帮他配）。\n` : '') +
+      (fxNote ? `用户想自己加的特效：${fxNote}（照他的描述做；做不到或会违反模板的硬规则时，先跟他讲清楚再改做法）。\n` : '') +
+      (note ? `用户补充：${note}\n` : '') +
+      `先用 mcp__longge-template__rules 取这个模板的规则，在素材旁边建一个项目资料夹开始剪，工作台会跟着显示。`
+    emit($, { type: 'started', seq, ok: true, msg: '已交给 AI，开始剪', tpl: tpl.name, n: files.length })
+    status($, `新剪一支：${tpl.name} · ${files.length} 个素材`)
+    await flush($)
+    await $.prompt.submit({ text, asUser: true })
+  } finally { await flush($) }
+}
+
+// ================= 用 ChatGPT（桌面版 Codex）生成图：封面、证明卡背景、补画面、小图标 =================
+// 用的是这台电脑 ChatGPT App 里已登录的 Codex（算在用户自己的 ChatGPT 订阅额度里）。
+// 界面先给用户看「会送给 ChatGPT 的话」，用户按确认才会送到这里。
+const GEN_KINDS: Record<string, { name: string; spec: string }> = {
+  cover: { name: '封面', spec: '竖版 9:16（1080×1920）短视频封面。上方三分之一留干净的位置给标题，画面里不要出现任何文字、字母或水印。' },
+  card: { name: '证明卡背景', spec: '竖版 9:16（1080×1920）背景图，暗色、干净、有一点质感，中间留大片空位放截图或数字。不要出现文字。' },
+  broll: { name: '补画面', spec: '竖版 9:16（1080×1920）写实照片风格的画面，像真的拍出来的，不要出现文字。' },
+  icon: { name: '小图标', spec: '1:1 正方形的简单图示，纯色背景、线条清楚、一眼看得懂，不要出现文字。' },
+}
+let genBusy = false
+async function findCodex($: any): Promise<string[] | null> {
+  const win = await isWin($)
+  const h = (await home($)).replace(/[\\/]\.longge-live$/, '')
+  const cands = win
+    ? [h + '/AppData/Local/Programs/ChatGPT/resources/codex-cli/bin/codex.exe', h + '/AppData/Local/OpenAI/Codex/bin/codex.exe']
+    : ['/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', h + '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', '/opt/homebrew/bin/codex', '/usr/local/bin/codex']
+  for (const c of cands) if (await $.fs.stat(c).then(() => true).catch(() => false)) return [c]
+  const r = await $.process.run(win ? ['where', 'codex'] : ['/bin/sh', '-lc', 'command -v codex'], { timeoutMs: 8000 }).catch(() => ({ exitCode: 1, stdout: '' }))
+  const p = (String(r.stdout || '').split(/\r?\n/)[0] || '').trim()
+  if (!(r.exitCode === 0 && p)) return null
+  return /\.(cmd|bat)$/i.test(p) ? ['cmd', '/c', p] : [p]   // npm 装的 codex 是 .cmd，要经过 cmd 才能跑
+}
+function genPrompt(kind: string, desc: string) {
+  const k = (GEN_KINDS[kind] || GEN_KINDS.broll)!
+  return `请用你的图片生成功能画一张图。不要写程序、不要改任何档案，画好一张就结束，最后只回答「好了」。 用途：短视频的${k.name}。 规格：${k.spec} 内容：${desc}`   // 一行，Windows 经过 cmd 也不会断
+}
+async function genImage($: any, raw: string) {
+  let P: any = {}
+  try { P = JSON.parse(raw) } catch { return }
+  if (P.key !== BKEY || !gate().ok) return
+  const seq = Number(P.seq) || 0
+  const fail = async (msg: string) => { emit($, { type: 'gen', state: 'fail', seq, msg }); await flush($) }
+  const desc = String(P.desc || '').replace(/[\u0000-\u001f]+/g, ' ').slice(0, 500).trim()
+  const kind = GEN_KINDS[String(P.kind)] ? String(P.kind) : 'broll'
+  if (!desc) return fail('先写要画什么')
+  if (genBusy) return fail('上一张还在画，等它好了再按')
+  const codex = await findCodex($)
+  if (!codex) return fail('这台电脑找不到 ChatGPT 的 Codex：先装 ChatGPT 桌面 App 并登录，再按一次')
+  genBusy = true
+  try {
+    emit($, { type: 'gen', state: 'run', seq, msg: 'ChatGPT 画图中（大约 30 秒到 2 分钟）' }); await flush($)
+    const h = (await home($)).replace(/[\\/]\.longge-live$/, '')
+    const imgRoot = h + '/.codex/generated_images'
+    const t0 = Date.now()
+    const work = (await home($)) + '/gen'
+    await $.fs.write(work + '/.keep', '')
+    const r = await $.process.run([...codex, 'exec', '--json', '--skip-git-repo-check', '-s', 'read-only', '-C', work, genPrompt(kind, desc)], { timeoutMs: 300000 })
+      .catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
+    // 找这次新画出来的图（Codex 存在 ~/.codex/generated_images/<对话>/exec-*.png）
+    let best = '', bestT = 0
+    // 先照 Codex 自己的输出找这次那张图的位置（同时在用 Codex 做别的事也不会拿错）
+    const said = [...String(r.stdout || '').replace(/\\\\/g, '/').matchAll(/[^"\s]*generated_images\/[^"\s\\]+\.(?:png|jpe?g|webp)/gi)].map(m => m[0])
+    for (const p of said.reverse()) { const st = await $.fs.stat(p).catch(() => null); if (st && st.mtimeMs > t0) { best = p; bestT = Infinity; break } }
+    let dirs: any[] = []
+    try { dirs = await $.fs.list(imgRoot) } catch {}
+    for (const d of (best || r.exitCode !== 0 ? [] : dirs)) {
+      let fs: any[] = []
+      try { fs = await $.fs.list(imgRoot + '/' + d.name) } catch { continue }
+      for (const f of fs) {
+        if (!/\.(png|jpe?g|webp)$/i.test(String(f.name))) continue
+        const p = imgRoot + '/' + d.name + '/' + f.name
+        const st = await $.fs.stat(p).catch(() => null)
+        if (st && st.mtimeMs > t0 && st.mtimeMs > bestT) { best = p; bestT = st.mtimeMs }
+      }
+    }
+    if (!best) {
+      const why = String(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 160)
+      return fail(r.exitCode !== 0 ? 'ChatGPT 没画成功：' + (why || '可能还没登录 ChatGPT 或额度用完') : 'ChatGPT 这次没有画出图，换个说法再试一次')
+    }
+    // 放进项目的「素材」资料夹（没有项目就放工作台资料夹），档名带日期，不盖旧的
+    const proj = [...projects][0]
+    const dest0 = proj ? proj + '/素材' : (await home($)) + '/AI图'
+    const d = new Date(), pad = (n: number) => String(n).padStart(2, '0')
+    const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    const ext = '.png'
+    let name = '', k = 1
+    for (; k < 200; k++) { name = `AI${GEN_KINDS[kind]!.name}_${day}_${k}${ext}`; if (!(await $.fs.stat(dest0 + '/' + name).then(() => true).catch(() => false))) break }
+    const cp = await isWin($)
+      ? await $.process.run(['powershell', '-NoProfile', '-Command', `New-Item -ItemType Directory -Force -Path $env:D | Out-Null; Copy-Item -LiteralPath $env:S -Destination (Join-Path $env:D $env:N)`], { env: { S: best, D: dest0, N: name }, timeoutMs: 20000 }).catch(() => ({ exitCode: 1 }))
+      : await $.process.run(['/bin/sh', '-c', 'mkdir -p "$D" && cp "$S" "$D/$N"'], { env: { S: best, D: dest0, N: name }, timeoutMs: 20000 }).catch(() => ({ exitCode: 1 }))
+    if (cp.exitCode !== 0) return fail('图画好了，但放不进素材资料夹：' + best)
+    const path = dest0 + '/' + name
+    // 放大成影片用的尺寸：竖版 1080×1920、小图标 1024×1024（比例不对就从中间裁），放大失败就留原图
+    const [W, H] = kind === 'icon' ? [1024, 1024] : [1080, 1920]
+    let size = ''
+    const up = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', best, '-vf', `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}`, '-frames:v', '1', path], { timeoutMs: 60000 }).catch(() => ({ exitCode: 1 }))
+    if (up.exitCode === 0) size = `${W}×${H}`
+    emit($, { type: 'gen', state: 'done', seq, path, name, size, kind: GEN_KINDS[kind]!.name, msg: '图画好了，放进素材' })
+    status($, `ChatGPT 画好一张${GEN_KINDS[kind]!.name}：${name}`)
+    await rescan($).catch(() => {})
+  } catch (err) {
+    await fail('画图出错：' + String(err).slice(0, 160))
+  } finally { genBusy = false; await flush($) }
+}
+
 function startBridge($: any) {
   if (bridging) return
   bridging = true
@@ -584,6 +777,8 @@ async function findRenderer($: any, proj: string): Promise<string[] | null> {
 
 let autoBusy = false, autoNext: string | null = null
 async function onEdits($: any, raw: string) {
+  if (/^\s*\{\s*"(pick|locate|start)"/.test(raw)) return newJob($, raw)
+  if (/^\s*\{\s*"gen"/.test(raw)) return genImage($, raw)
   if (/^\s*\{\s*"open"/.test(raw)) return openExported($, raw)
   if (/^\s*\{\s*"export"/.test(raw)) {
     // 导出跟自动改用同一个出片程序：排在正在出的草稿后面，导出时新的改动先排队
