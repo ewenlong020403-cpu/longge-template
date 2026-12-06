@@ -15,7 +15,7 @@ let events: Ev[] = []
 let dur = 0
 let step = -1
 // 素材、进度、版本、预览影片这几种「状态」事件一定要留着：剪很多次以后旧事件会被切掉，不留的话重开面板素材框变空、进度变 0、换素材找不到档、画面变黑
-const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur', 'capfont', 'capbehind', 'preview', 'srcpreview', 'key', 'bmask'])
+const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur', 'capfont', 'capbehind', 'preview', 'srcpreview', 'key', 'bmask', 'strip', 'wave', 'loud', 'keyppl'])   // 缩图、波形、响度、背景有人：每个档只送一次，要钉住，不然事件一多就被挤掉，晚开的面板会看不到
 const pinned = new Map<string, Ev>()
 const seen = new Map<string, string>()          // 每个剪辑决定的指纹，避免重复
 const mtimes = new Map<string, number>()        // 盯着的文件上次改动时间
@@ -130,6 +130,33 @@ function status($: any, text?: string) {
 
 // 出片时暂时改写的剪辑表（拿掉字幕出纯画面、换成抠像档）：改写期间不要读，不然面板会显示暂时版本、放回原样后又不重读
 const HOLD = new Set<string>()
+// 出抠像 / 字在人后草稿时会「暂时改写」剪辑表或字幕表。改之前先把原档存到项目的 .longge_restore/；
+// 万一中途 Claude 被关掉、没来得及放回，下次打开这个项目会自动放回原档（字幕、剪辑不会不见）
+let swapping = 0
+async function swapBegin($: any, p: string, raw: string) {
+  const d = p.replace(/[\\/][^\\/]+$/, '')
+  await $.fs.write(d + '/.longge_restore/' + base(p), raw)   // 存不了就不改写（会丢错，出片照常走没抠像的路）
+  swapping++
+}
+async function swapEnd($: any, p: string) {
+  swapping = Math.max(0, swapping - 1)
+  try { await $.fs.remove(p.replace(/[\\/][^\\/]+$/, '') + '/.longge_restore/' + base(p)) } catch {}
+}
+async function recoverSwaps($: any, proj: string) {
+  if (swapping) return
+  for (const f of ['timeline.json', 'layout.json']) {
+    const b = proj + '/.longge_restore/' + f
+    let raw = ''
+    try { raw = String(await $.fs.read(b)) } catch { continue }
+    let cur = ''
+    try { cur = String(await $.fs.read(proj + '/' + f)) } catch {}
+    // 只有现在的档还是「暂时版」才放回：剪辑表还指着 .longge_key（抠像版）、或字幕表的字幕被清空了；之后有人改过就不动
+    let temp = !cur.trim()
+    try { if (f === 'timeline.json') temp = temp || cur.includes('.longge_key/'); else { const c = JSON.parse(cur), o = JSON.parse(raw); const n = (x: any) => Object.values(x || {}).filter(Array.isArray).reduce((m: number, a: any) => m + a.length, 0); temp = temp || (n(c) < n(o) && JSON.stringify({ ...c, caps: 0, captions: 0 }) === JSON.stringify({ ...o, caps: 0, captions: 0 })) } } catch {}
+    if (temp) try { JSON.parse(raw); await $.fs.write(proj + '/' + f, raw); $.ui.log('longge-live：上次出草稿中途被关掉，已把 ' + f + ' 放回原样', { to: 'debug' }) } catch {}
+    try { await $.fs.remove(b) } catch {}
+  }
+}
 // ---------- 读剪辑表，把里面每个决定变成事件 ----------
 async function readTable($: any, path: string) {
   let data: any
@@ -277,6 +304,7 @@ async function makeProxy($: any, raw: string) {
 // Bash 跑完以后：看看盯着的剪辑表和输出的影片有没有变
 async function rescan($: any) {
   for (const proj of projects) {
+    await recoverSwaps($, proj).catch(() => {})
     { const r = await findRenderer($, proj); if (JSON.stringify(r) !== JSON.stringify(autoRender)) { autoRender = r; await flush($) } }
     for (const f of ['timeline.json', 'layout.json', 'events.json', 'captions.json', 'sfx.json']) {
       const p = proj + '/' + f
@@ -339,6 +367,7 @@ async function rescan($: any) {
         lastVideo = key
         {
           emit($, { type: 'preview', path: best, url: fileUrl(best) + '?v=' + bt, name: base(best) })
+          void ensureWave($, best).catch(() => {}); void ensureLoud($, best).catch(() => {})   // 音量表：成片的声音曲线 + 整体响度
           setStep($, 7)
         }
       }
@@ -553,6 +582,24 @@ async function ensureWave($: any, p: string) {
   } catch {} finally { waveBusy.delete(id) }
 }
 
+// 音量表：用 ffmpeg 的 ebur128（广播 / 平台用的响度标准）量整支预览的「整体响度 LUFS」和「最高峰」，面板告诉新手声音大小合不合适
+const loudDone = new Map<string, number>()
+async function ensureLoud($: any, p: string) {
+  const st = await $.fs.stat(p).catch(() => null)
+  if (!st) return
+  const k = p + '|' + st.mtimeMs + '|' + st.size
+  if (loudDone.has(k)) { const x = loudDone.get(k)!; if (x > -900) emit($, { type: 'loud', name: base(p), path: p, lufs: x, tp: loudPk.get(k) ?? -99 }, 'loud|' + p); return }
+  loudDone.set(k, -999)   // 算的中间不重复算
+  const r = await $.process.run(['ffmpeg', '-hide_banner', '-nostats', '-i', p, '-map', '0:a:0', '-af', 'ebur128=peak=true', '-f', 'null', '-'], { timeoutMs: 300000 })
+  const t = String(r.stderr || '') + String(r.stdout || '')
+  const I = [...t.matchAll(/\bI:\s*(-?[\d.]+|-inf)\s*LUFS/g)].pop(), P = [...t.matchAll(/Peak:\s*(-?[\d.]+|-inf)\s*dBFS/g)].pop()
+  if (r.exitCode !== 0 || !I) { loudDone.delete(k); return }
+  const lufs = I[1] === '-inf' ? -70 : Number(I[1]), tp = !P || P[1] === '-inf' ? -99 : Number(P[1])
+  loudDone.set(k, lufs); loudPk.set(k, tp)
+  emit($, { type: 'loud', name: base(p), path: p, lufs, tp }, 'loud|' + p); await flush($)
+}
+const loudPk = new Map<string, number>()
+
 // 时间轴缩图条：像剪映一样，视频轨上看得到每一段的画面。每个素材抽一条横向长图（约每秒一格，最多 300 格），
 // 存成 ~/.longge-live/strips/<编号>.jpg + .json，面板照每一段的「源时间」挑格子贴上；同一个档只算一次
 const stripBusy = new Set<string>()
@@ -745,7 +792,36 @@ while($true){
       $arr=$x.b.ToArray(); $i=-1; for($k=3; $k -lt $arr.Length; $k++){ if($arr[$k-3] -eq 13 -and $arr[$k-2] -eq 10 -and $arr[$k-1] -eq 13 -and $arr[$k] -eq 10){ $i=$k-3; break } }; if($arr.Length -gt 0 -and -not $x.seen){ $x.seen=$true; T ('got '+$arr.Length+' hdrEnd '+$i+' first '+(($arr[0..([Math]::Min(11,$arr.Length-1))]) -join ',')) }
       if($i -ge 0){
         $hdr=$lat.GetString($arr,0,$i); $len=0; if($hdr -match '(?i)content-length:\s*(\d+)'){ $len=[int]$matches[1] }
-        if($arr.Length -ge $i+4+$len){
+        if($arr.Length -ge $i+4+$len -and $hdr -match '^(GET|HEAD) /f\?(\S*)'){
+          # GET /f?k=钥匙&p=档案路径：把影片 / 图传给面板（人像预览、示波器要读像素，直接读本机档会被浏览器锁住）；支援 Range。
+          # 一次最多回 4MB（影片会自己接着要下一段），小通道才不会被一个大档卡住
+          $fHead=($matches[1] -eq 'HEAD'); $fq=@{}
+          foreach($kv in $matches[2].Split('&')){ $kp=$kv.Split('=',2); $kval=''; if($kp.Length -gt 1){ $kval=$kp[1].Replace('+',' ') }; try{ $fq[$kp[0]]=[Uri]::UnescapeDataString($kval) }catch{} }
+          $fty=@{mp4='video/mp4';m4v='video/mp4';mov='video/quicktime';webm='video/webm';mkv='video/x-matroska';mp3='audio/mpeg';wav='audio/wav';m4a='audio/mp4';aac='audio/aac';jpg='image/jpeg';jpeg='image/jpeg';png='image/png';ttf='font/ttf';otf='font/otf'}
+          $fp=[string]$fq['p']; $fext=''; if($fp -match '\.([A-Za-z0-9]+)$'){ $fext=$matches[1].ToLower() }
+          $fkey=[string]$env:LONGGE_BKEY
+          $fok=($fkey -ne '' -and $fq['k'] -ceq $fkey -and $fty.ContainsKey($fext) -and $fp -match '^[A-Za-z]:[\\/]' -and $fp -notmatch '(^|[\\/])\.\.([\\/]|$)' -and [IO.File]::Exists($fp))
+          if(-not $fok){
+            $rb=[Text.Encoding]::ASCII.GetBytes("HTTP/1.1 404 Not Found"+$CRLF+"Access-Control-Allow-Origin: *"+$CRLF+"Content-Length: 0"+$CRLF+"Connection: close"+$CRLF+$CRLF); $s.Write($rb,0,$rb.Length)
+          } else {
+            $fs2=[IO.File]::Open($fp,'Open','Read','ReadWrite')
+            try{
+              [long]$fsz=$fs2.Length; [long]$fa=0; [long]$fb=$fsz-1; $fpart=$false
+              if($hdr -match '(?i)\nrange:\s*bytes=(\d*)-(\d*)'){ $fpart=$true; if($matches[1] -ne ''){ $fa=[long]$matches[1]; if($matches[2] -ne ''){ $fb=[long]$matches[2] } } else { $fa=$fsz-[long]('0'+$matches[2]) }; if($fb -gt $fsz-1){ $fb=$fsz-1 }; if($fa -lt 0){ $fa=0 }; if($fb -gt $fa+4194303){ $fb=$fa+4194303 } }
+              if($fa -gt $fb){
+                $rb=[Text.Encoding]::ASCII.GetBytes("HTTP/1.1 416 Range Not Satisfiable"+$CRLF+"Access-Control-Allow-Origin: *"+$CRLF+"Content-Range: bytes */"+$fsz+$CRLF+"Content-Length: 0"+$CRLF+"Connection: close"+$CRLF+$CRLF); $s.Write($rb,0,$rb.Length)
+              } else {
+                [long]$fn=$fb-$fa+1
+                $fh=$(if($fpart){ "HTTP/1.1 206 Partial Content"+$CRLF+"Content-Range: bytes "+$fa+"-"+$fb+"/"+$fsz+$CRLF } else { "HTTP/1.1 200 OK"+$CRLF })
+                $fh+="Access-Control-Allow-Origin: *"+$CRLF+"Access-Control-Allow-Private-Network: true"+$CRLF+"Accept-Ranges: bytes"+$CRLF+"Cache-Control: no-store"+$CRLF+"Content-Type: "+$fty[$fext]+$CRLF+"Content-Length: "+$fn+$CRLF+"Connection: close"+$CRLF+$CRLF
+                $rb=[Text.Encoding]::ASCII.GetBytes($fh); $s.Write($rb,0,$rb.Length)
+                if(-not $fHead){ [void]$fs2.Seek($fa,'Begin'); $fbuf=New-Object byte[] 262144; while($fn -gt 0){ $fr=$fs2.Read($fbuf,0,[int][Math]::Min([long]$fbuf.Length,$fn)); if($fr -le 0){ break }; $s.Write($fbuf,0,$fr); $fn-=$fr } }
+              }
+            } finally { $fs2.Close() }
+          }
+          $s.Flush(); try{ $c.Client.Shutdown([Net.Sockets.SocketShutdown]::Send) }catch{}
+          $done=$true; T 'answered file'
+        } elseif($arr.Length -ge $i+4+$len){
           if($hdr -match '^POST /edits'){ $txt=[Text.Encoding]::UTF8.GetString($arr,$i+4,$len).Replace([string][char]3,''); W ("EDITS "+$txt+[char]3) }
           $ans='ok'; if($hdr -match '^GET /ping'){ $ans='longge' }
           $resp="HTTP/1.1 200 OK"+$CRLF+"Access-Control-Allow-Origin: *"+$CRLF+"Access-Control-Allow-Private-Network: true"+$CRLF+"Content-Type: text/plain"+$CRLF+"Content-Length: "+$ans.Length+$CRLF+"Connection: close"+$CRLF+$CRLF+$ans
@@ -1183,11 +1259,12 @@ async function keyPrepare($: any, proj: string, final: boolean, say: (m: string)
   for (const it of await $.fs.list(kd).catch(() => [])) { const nm = String(it.name); if (nm.endsWith('-' + tag + '.mp4') && !used.has(nm)) { try { await $.fs.remove(kd + '/' + nm) } catch {} } }
   if (!swapped.size) return { restore: async () => {}, note: ' · 抠像没做：' + (bad || '出错') }
   const nl = segs.map(x => swapped.has(x) ? { ...x, ...swapped.get(x) } : x)
+  await swapBegin($, tp, raw)
   HOLD.add(tp)
-  try { await $.fs.write(tp, JSON.stringify(Array.isArray(tl) ? nl : { ...tl, [tl.segs ? 'segs' : 'segments']: nl }, null, 1)) } catch (e) { HOLD.delete(tp); throw e }
+  try { await $.fs.write(tp, JSON.stringify(Array.isArray(tl) ? nl : { ...tl, [tl.segs ? 'segs' : 'segments']: nl }, null, 1)) } catch (e) { HOLD.delete(tp); await swapEnd($, tp); throw e }
   return {
     note: bad ? ' · 有的段落抠像没做：' + bad : '',
-    restore: async () => { try { await $.fs.write(tp, raw); const st = await $.fs.stat(tp).catch(() => null); if (st) mtimes.set(tp, st.mtimeMs) } finally { HOLD.delete(tp) } },
+    restore: async () => { try { await $.fs.write(tp, raw); const st = await $.fs.stat(tp).catch(() => null); if (st) mtimes.set(tp, st.mtimeMs); await swapEnd($, tp) } finally { HOLD.delete(tp) } },
   }
 }
 
@@ -1221,13 +1298,14 @@ async function behindApply($: any, proj: string, rend: string[], file: string, f
     const env = { ...(final ? { LONGGE_FINAL: '1' } : { LONGGE_DRAFT: '1' }), LONGGE_OUT: '.longge_behind/' + id + '-nc.mp4', PYTHONIOENCODING: 'utf-8' }
     let r: any
     try {
+      await swapBegin($, lp, raw)
       HOLD.add(lp)
       await $.fs.write(lp, JSON.stringify({ ...ly, [key]: [] }, null, 1))   // 暂时拿掉全部字幕，出一版纯画面
       r = await $.process.run(rend, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
       if (r.exitCode !== 0 && rend[0] === 'python') r = await $.process.run(['py', ...rend.slice(1)], { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
     } finally {
       try { await $.fs.write(lp, raw)   // 放回原样，面板不重读
-      const st = await $.fs.stat(lp).catch(() => null); if (st) mtimes.set(lp, st.mtimeMs) } finally { HOLD.delete(lp) }
+      const st = await $.fs.stat(lp).catch(() => null); if (st) mtimes.set(lp, st.mtimeMs); if (HOLD.has(lp)) await swapEnd($, lp) } finally { HOLD.delete(lp) }
     }
     if (r.exitCode !== 0 || !(await okF(nc))) return ' · 字在人后没做：出片程序出错'
     const m = await $.process.run([bin, 'mask', nc, mk + '.tmp.mp4', final ? 'accurate' : 'balanced'], { timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
