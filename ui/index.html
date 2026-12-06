@@ -751,13 +751,17 @@ const FXS={
 const lanes=$('lanes');let W=0,ZOOM=1;const X=t=>t/DUR*W;const ALL=[];
 /* 时间线放大后会左右卷动：换算时间一律用「时间」尺规这一条（它跟着卷） */
 function RR(){return $('ruler').getBoundingClientRect()}
-function place(it){it.el.style.left=X(it.s)+'px';it.el.style.width=Math.max(X(it.e)-X(it.s)-1,6)+'px';if(it.el.parentNode&&it.el.parentNode.id=='lc')capRowsSoon()}
+function place(it){it.el.style.left=X(it.s)+'px';it.el.style.width=Math.max(X(it.e)-X(it.s)-1,6)+'px';if(it.el.parentNode&&(it.el.parentNode.id=='lc'||it.el.parentNode.id=='ls'))capRowsSoon()}
 let capRowT=0;function capRowsSoon(){if(capRowT)return;capRowT=requestAnimationFrame(()=>{capRowT=0;capRows()})}
-function capRows(){const L=ALL.filter(a=>a.el.parentNode&&a.el.parentNode.id=='lc').sort((a,b)=>a.s-b.s||a.e-b.e);
-  L.forEach(a=>a.el.classList.remove('r0','r1','ovl'));
+/* 叠在一起的字幕 / 音效：自动分成上下两排（像剪映），字不会互相盖住 */
+function capRows(){['lc','ls'].forEach(id=>{const n=capRows1(id),ln=$(id),hd=document.querySelectorAll('.tracks-h>div')[[...ln.parentNode.children].indexOf(ln)];
+  /* 叠到三排：这条轨和它左边的轨道名一起加高，对齐不乱 */const h=n>=3?'56px':'';if(ln.style.height!==h){ln.style.height=h;if(hd)hd.style.height=h}})}
+function capRows1(id){let mx=1;const L=ALL.filter(a=>a.el.parentNode&&a.el.parentNode.id==id).sort((a,b)=>a.s-b.s||a.e-b.e);
+  L.forEach(a=>{a.el.classList.remove('r0','r1','ovl');a.el.style.removeProperty('--ri');a.el.style.removeProperty('--rn')});
   for(let i=0;i<L.length;){let j=i+1,end=L[i].e;while(j<L.length&&L[j].s<end-.02){end=Math.max(end,L[j].e);j++}
-    if(j-i>1){const rows=[-1e9,-1e9];for(let k=i;k<j;k++){const a=L[k];const r=a.s>=rows[0]-.02?0:a.s>=rows[1]-.02?1:(rows[0]<=rows[1]?0:1);rows[r]=a.e;a.el.classList.add('r'+r,'ovl')}}
-    i=j}}
+    if(j-i>1){const rows=[],pick=[];for(let k=i;k<j;k++){const a=L[k];let r=rows.findIndex(x=>a.s>=x-.02);if(r<0){if(rows.length<3){rows.push(-1e9);r=rows.length-1}else r=rows.indexOf(Math.min(...rows))}rows[r]=a.e;pick.push([a,r])}
+      pick.forEach(([a,r])=>{a.el.classList.add('ovl');a.el.style.setProperty('--ri',r);a.el.style.setProperty('--rn',rows.length)});mx=Math.max(mx,rows.length)}
+    i=j}return mx}
 function ruler(){W=Math.round(lanes.clientWidth*ZOOM);lanes.querySelectorAll(':scope>.lane').forEach(l=>l.style.width=ZOOM>1?W+'px':'');const st=DUR>90?10:DUR>40?4:2;let r='';for(let t=0;t<=DUR;t+=st/2){r+=`<b style="left:${X(t)}px"></b>`;if(Math.round(t/st*2)%2==0)r+=`<span style="left:${X(t)}px">${String(Math.floor(t/60)).padStart(2,'0')}:${String(Math.floor(t%60)).padStart(2,'0')}</span>`}$('ruler').innerHTML=r;const wv=$('wv');wv.width=W*2;wv.height=80}
 function setDur(d){d=Math.max(d,5)*1.04;if(d<=DUR)return;if(Math.abs(d-DUR)<.05)return;DUR=d;ruler();ALL.forEach(place);drawVoice();$('td').textContent='/ '+tc(DUR)}
 function mk(lane,cls,s,e,html){const d=document.createElement('div');d.className='it '+cls;d.innerHTML=html;$(lane).appendChild(d);const it={el:d,s,e};ALL.push(it);place(it);return d}
@@ -766,7 +770,7 @@ function drawVoice(){const c=$('wv'),g=c.getContext('2d'),w=c.width,h=c.height;g
 /* ---------- agents work queue ---------- */
 let REPLAY=false;
 function enqueue(it){const c=CUR[AGI[it.ag]];c.q.push(it);if(!c.run)pump(c)}
-async function pump(c){c.run=true;while(c.q.length){const it=c.q.shift();await perform(it,c,c.q.length>0)}c.run=false}
+async function pump(c){c.run=true;while(c.q.length){const it=c.q.shift();await perform(it,c,c.q.length>0)}c.run=false;clearTimeout(c.fade);c.fade=setTimeout(()=>{if(!c.run)c.el.style.opacity=0},1500)}   // 做完就收起来，不要停在画面和按钮上
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function perform(it,c,hurry){
   const i=AGI[it.ag];hot(i);job(it.ag,it.job);if(it.log)log(it.log);
@@ -969,7 +973,7 @@ function binMedia(ev){const name=ev.name;if(binSeen[name]!=null&&$('bf'+binSeen[
   const b=binFile(name),i=binSeen[name],fn=$('bf'+i),url=ev.url||('file://'+encodeURI(ev.path));
   if(/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(name)){if(ev.thumb){fn.innerHTML=`<img src="${ev.thumb}">`;b.onmouseenter=()=>{if(!fn.querySelector('video')){const vd=document.createElement('video');vd.muted=true;vd.loop=true;vd.playsInline=true;vd.src=url;vd.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:cover';vd.onerror=()=>vd.remove();fn.appendChild(vd)}fn.querySelector('video').play().catch(()=>{})};b.onmouseleave=()=>{const vd=fn.querySelector('video');vd&&vd.pause()}}else{fn.innerHTML=`<video muted playsinline loop preload="metadata" src="${url}#t=2"></video>`;const vd=fn.querySelector('video');b.onmouseenter=()=>vd.play().catch(()=>{});b.onmouseleave=()=>vd.pause()}}
   else if(/\.(jpe?g|png|webp)$/i.test(name))fn.innerHTML=`<img src="${url}">`;
-  else fn.textContent='♪ '+name;
+  else{fn.textContent='🎵';fn.classList.add('mus')}
   fn.classList.add('media');$('bl'+i).textContent=name.replace(/\.[^.]+$/,'');$('binN').textContent=Object.keys(binSeen).length+' 个';return b}
 const _handle2=handle;handle=function(ev){if(ev.type=='media'){const b=binMedia(ev);enqueue({ag:'转写-01',job:'导入 '+ev.name,log:tag('转写-01','导入素材 · '+ev.name),target:b});return}return _handle2(ev)};
 
@@ -1436,7 +1440,7 @@ function runCheck(){CK=capIssues();const hard=CK.filter(i=>i.lv>0);
   ALL.forEach(a=>{if(a.lane=='lc'){a.el.classList.remove('ckbad','ckwarn');a.el.removeAttribute('data-ck')}});
   CK.forEach(i=>{if(!i.it)return;i.it.el.classList.add(i.lv>=2?'ckbad':'ckwarn');const w=i.it.el.getAttribute('data-ck');i.it.el.setAttribute('data-ck',(w?w+'\n':'')+'⚠ '+i.why)});
   ALL.forEach(a=>{if(a.lane=='lc'&&a.el.hasAttribute('data-ck'))a.el.title=a.el.getAttribute('data-ck')});
-  ckn.className='ckn'+(hard.length?' bad':CK.length?' warn':' ok');ckn.textContent=hard.length?'⚠ '+hard.length+' 句要改':CK.length?'提醒 '+CK.length+' 句':'✓ 合规';ckn.title=hard.length||CK.length?'有字幕太长、太快或不合规，点这里看是哪几句':'字幕都合规';
+  ckn.className='ckn'+(hard.length?' bad':CK.length?' warn':' ok');ckn.title=hard.length?hard.length+' 句字幕要改（点一下看）':'';ckn.textContent=hard.length?'⚠ '+hard.length:CK.length?'提醒 '+CK.length+' 句':'✓ 合规';ckn.title=hard.length||CK.length?'有字幕太长、太快或不合规，点这里看是哪几句':'字幕都合规';
   if(ckp.classList.contains('on'))drawCk()}
 function checkSoon(){clearTimeout(ckT);ckT=setTimeout(()=>{if(document.querySelector('.capin')){checkSoon();return}runCheck()},250)}
 function drawCk(){const fx=CK.filter(i=>i.fix&&!i.ai);
@@ -1854,7 +1858,7 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
     $('frame').classList.toggle('gcmp',CMP);
     $('grade').classList.toggle('dirty',!zero(G));
     $('gsum').textContent=zero(G)?(GDIRTY?'归零 · 等一下出草稿':'原色 · 拖一下试试'):summary(G)+(GDIRTY?' · 待套用':same(G,LYG)?' · ✓ 已记进剪辑表':'');
-    const sb=$('gsend');sb.textContent=autoOn()?(GDIRTY?'⚡ 马上套用':'✓ 已套用'):'⚡ 交给 AI 调整片';
+    const sb=$('gsend'),sbt=autoOn()?(GDIRTY?'⚡ 马上套用':'✓ 已套用'):'⚡ 交给 AI 调整片';if(sb.dataset.t!==sbt){sb.dataset.t=sbt;sb.textContent=sbt}
     sb.title=autoOn()?'调色会写进剪辑表（layout.json），草稿和导出的成片都照这个颜色出':'自动改没开：把这组调色写成修改，交给 AI';
     sb.classList.toggle('off',autoOn()?!GDIRTY:zero(G))}
   function draw(){
@@ -1950,7 +1954,7 @@ const LGPOST=async P=>{const key=window.__LGKEY||'';if(!BRIDGE||!key){toast('还
 let AISTATE='idle';
 (function(){
   const side=document.querySelector('.side.l'),h=side.querySelector('.h');
-  const bar=document.createElement('div');bar.className='aibar';bar.innerHTML='<textarea id="aiin" rows="1" placeholder="跟 AI 说要怎么剪…（Enter 送出，Shift+Enter 换行）"></textarea><b id="aisend">送出</b>';
+  const bar=document.createElement('div');bar.className='aibar';bar.innerHTML='<textarea id="aiin" rows="1" placeholder="跟 AI 说要怎么剪…" title="Enter 送出，Shift+Enter 换行"></textarea><b id="aisend">送出</b>';
   const st=document.createElement('div');st.className='aist';st.id='aist';st.textContent='AI 待命中：在这里打字就能叫它剪';
   h.after(bar);bar.after(st);
   const stop=document.createElement('span');stop.className='aistop';stop.id='aistop';stop.title='叫 AI 马上停下来（停了以后跟它说要怎么改，或按继续）';
@@ -1980,8 +1984,12 @@ let AISTATE='idle';
   $('genbtn').after(btn);
   const box=document.createElement('div');box.className='libp';document.body.appendChild(box);
   const TABS=[['video','🎬 影片'],['music','🎵 音乐'],['sfx','🔊 音效'],['card','🅰 字卡'],['motion','🖼 图片变动态']];
-  const IDEA={video:['城市夜景','咖啡店','打字的手','手机特写','办公室','日落','人群','笔电'],music:['upbeat','happy','corporate','lofi','piano','cinematic','acoustic'],sfx:['whoosh','pop','click','ding','swoosh','camera shutter','typing','cash register']};
-  let TAB='video',SRC='pexels',Q={video:'',music:'',sfx:''},RES={},PAGE={},MORE={},SEQ=0,LOADING=false,MSG='',HAS={pexels:false,pixabay:false},GOT={},PEND={};
+  const IDEA={video:['城市夜景','咖啡店','打字的手','手机特写','办公室','日落','人群','笔电'],music:['轻快','开心','商务','放松 lofi','钢琴','大片感','木吉他'],sfx:['嗖一声','啵','点击','叮','刷过去','拍照快门','打字声','收银机']};
+  /* 音乐 / 音效的免费库多数只认英文：常用中文自动换成英文再搜，新手不用懂英文 */
+  const ZH={'轻快':'upbeat','开心':'happy','快乐':'happy','商务':'corporate','放松 lofi':'lofi','放松':'chill','钢琴':'piano','大片感':'cinematic','电影感':'cinematic','木吉他':'acoustic guitar','吉他':'guitar','悲伤':'sad','紧张':'tension','可爱':'cute','科技':'technology','节奏':'beat','鼓':'drums',
+    '嗖一声':'whoosh','嗖':'whoosh','啵':'pop','点击':'click','滑鼠':'mouse click','鼠标':'mouse click','叮':'ding','刷过去':'swoosh','转场':'transition whoosh','拍照快门':'camera shutter','快门':'camera shutter','拍照':'camera shutter','打字声':'typing','打字':'typing','键盘':'keyboard typing','收银机':'cash register','钱':'cash register','金币':'coin','掌声':'applause','笑声':'laugh','爆炸':'explosion','心跳':'heartbeat','通知':'notification','错误':'error buzzer','答对':'correct answer','答错':'wrong answer','鼓声':'drum roll','鸟叫':'birds','下雨':'rain','雷':'thunder','门铃':'doorbell','电话':'phone ring','脚步':'footsteps','玻璃':'glass','水':'water splash','风':'wind'};
+  const toEn=q=>{const t=String(q||'').trim();if(TAB=='video'||!/[\u4e00-\u9fff]/.test(t))return t;if(ZH[t])return ZH[t];let o=t;Object.keys(ZH).sort((a,b)=>b.length-a.length).forEach(k=>{o=o.split(k).join(' '+ZH[k]+' ')});return o.replace(/\s+/g,' ').trim()};
+  let TAB=(['video','music','sfx','card','motion'].includes(localStorage.getItem('lg_libtab'))?localStorage.getItem('lg_libtab'):'sfx'),SRC='pexels',Q={video:'',music:'',sfx:''},RES={},PAGE={},MORE={},SEQ=0,LOADING=false,MSG='',HAS={pexels:false,pixabay:false},GOT={},PEND={};
   let CARD={style:'title',text:'',sub:'',sec:3,color:'f5c451'},CLIP=null,CSEQ=0,CBUSY=false,MIMG='',MST='in',MSEC=4;
   const resKey=()=>TAB=='video'?'video:'+SRC:TAB;
   const at=()=>{const t=nowT();return Math.round(t*10)/10};
@@ -1991,13 +1999,13 @@ let AISTATE='idle';
   function head(){return `<div class="lh"><b>📚 素材库</b><span class="tabs">${TABS.map(t=>`<i data-x="tab" data-v="${t[0]}" class="${TAB==t[0]?'on':''}">${t[1]}</i>`).join('')}</span><em data-x="close" title="关掉（Esc）">✕</em></div>`}
   function foot(){return `<div class="lfoot">${TAB=='video'?'影片来自 <a href="https://www.pexels.com" target="_blank">Pexels</a> 和 <a href="https://pixabay.com" target="_blank">Pixabay</a>，都可以免费商用。':TAB=='card'||TAB=='motion'?'在你这台电脑上做，不用网路、不花钱，做好放进项目的「素材」资料夹。':'音乐、音效经 <a href="https://openverse.org" target="_blank">Openverse</a> 从 Freesound、Jamendo 等网站找，只列「CC0」和「CC BY」可以免费商用的；标「要标出处」的，发片时把出处写在影片说明。'}下载的每一个都会记在项目的「素材/素材出处与授权.txt」。</div>`}
   function search(){const k=resKey();if(!Q[TAB].trim()){toast('先打要找什么');return}SEQ=Date.now()%1e9;LOADING=true;MSG='';PAGE[k]=1;RES[k]=[];draw();
-    LGPOST({lib:'search',seq:SEQ,src:TAB=='video'?SRC:TAB,q:Q[TAB],page:1}).then(ok=>{if(!ok){LOADING=false;draw()}})}
-  function more(){const k=resKey();SEQ=Date.now()%1e9;LOADING=true;PAGE[k]=(PAGE[k]||1)+1;draw();LGPOST({lib:'search',seq:SEQ,src:TAB=='video'?SRC:TAB,q:Q[TAB],page:PAGE[k]}).then(ok=>{if(!ok){LOADING=false;draw()}})}
+    LGPOST({lib:'search',seq:SEQ,src:TAB=='video'?SRC:TAB,q:toEn(Q[TAB]),page:1}).then(ok=>{if(!ok){LOADING=false;draw()}})}
+  function more(){const k=resKey();SEQ=Date.now()%1e9;LOADING=true;PAGE[k]=(PAGE[k]||1)+1;draw();LGPOST({lib:'search',seq:SEQ,src:TAB=='video'?SRC:TAB,q:toEn(Q[TAB]),page:PAGE[k]}).then(ok=>{if(!ok){LOADING=false;draw()}})}
   function bodySearch(){
     const k=resKey(),list=RES[k]||[];
     if(TAB=='video'&&!HAS[SRC])return keyForm();
     let h=`<div class="srow">${TAB=='video'?`<span class="seg"><i data-x="src" data-v="pexels" class="${SRC=='pexels'?'on':''}">Pexels</i><i data-x="src" data-v="pixabay" class="${SRC=='pixabay'?'on':''}">Pixabay</i></span>`:''}
-      <input id="libq" placeholder="${TAB=='video'?'要什么画面？中文、英文都可以，例如：咖啡店、typing':'用英文搜比较多，例如：'+(TAB=='music'?'upbeat、piano、lofi':'whoosh、pop、click')}" value="${E(Q[TAB])}"><span class="bt" data-x="search">🔍 搜</span></div>
+      <input id="libq" placeholder="${TAB=='video'?'要什么画面？中文、英文都可以，例如：咖啡店、typing':'打中文就可以，例如：'+(TAB=='music'?'轻快、钢琴、放松':'嗖一声、叮、打字声')}" value="${E(Q[TAB])}"><span class="bt" data-x="search">🔍 搜</span></div>
       <div class="chips">${IDEA[TAB].map(w=>`<i data-x="idea" data-v="${E(w)}">${E(w)}</i>`).join('')}</div>`;
     if(MSG)h+=`<div class="empty">${E(MSG)}</div>`;
     else if(!list.length&&LOADING)h+=`<div class="empty">搜寻中…</div>`;
@@ -2063,7 +2071,7 @@ let AISTATE='idle';
   box.addEventListener('click',async e=>{if(e.target===box){close();return}
     const b=e.target.closest('[data-x]');if(!b)return;const x=b.dataset.x,v=b.dataset.v;
     if(x=='close')return close();
-    if(x=='tab'){TAB=v;MSG='';stopAudio();draw();return}
+    if(x=='tab'){TAB=v;try{localStorage.setItem('lg_libtab',v)}catch(_){}MSG='';stopAudio();draw();return}
     if(x=='src'){SRC=v;MSG='';draw();return}
     if(x=='idea'){Q[TAB]=v;search();return}
     if(x=='search')return search();
@@ -2110,6 +2118,7 @@ let AISTATE='idle';
 .cbx.sel{outline:2px solid var(--gold)!important}
 .cbx.moved{color:#fff;-webkit-text-stroke:.06em #000;paint-order:stroke;text-shadow:0 .04em .08em rgba(0,0,0,.6)}
 .cbx.moved b{color:#F5C451}
+.cbx.txpend{display:block!important;-webkit-backdrop-filter:blur(7px) brightness(.75);backdrop-filter:blur(7px) brightness(.75);background:rgba(0,0,0,.18);border-radius:6px;padding:.18em .45em}
 .cbx b{font-weight:700}
 .cbx.bad{outline-color:#ff5d5d!important}
 .cbx .h{transform:scale(var(--iz,1));position:absolute;width:11px;height:11px;background:#fff;border:2px solid var(--gold);border-radius:3px;display:none}
@@ -2176,9 +2185,15 @@ let AISTATE='idle';
   const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
   const unsafe=p=>p.y<260/1920||p.y>1600/1920||p.x>0.86&&p.y>1080/1920;
   let lastHTML='';
+  const BURN=new Map();let BURNED=false;
+  const bkey=it=>it.key||((it.o&&it.o.t)||'')+'@'+((it.o&&it.o.s)||0);
+  const ctxt=it=>clean(typeof capText=='function'?capText(it):it.o.t)+'|'+(typeof capK=='function'?capK(it):'');
+  const bstate=(it,p,f,on)=>JSON.stringify([p&&[+(+p.x).toFixed(3),+(+p.y).toFixed(3),+(+p.s).toFixed(3)],fname(f),!!on]);
+  function snapBurn(){BURN.clear();BURNED=true;(typeof capLive=='function'?capLive():ALL.filter(a=>a.kind=='cap')).forEach(it=>{const b=burned(it);
+    BURN.set(bkey(it),{st:bstate(it,b,burnedFont(it),(it.o&&typeof it.o.behind=='boolean')?it.o.behind:CB),pos:b,tx:ctxt(it)})})}
   function draw(){
     const it=DR?DR.it:curCap();CUR=it;
-    if(!it){bx.classList.remove('has','sel');bar.classList.remove('on');old.style.display='none';if(SELC&&!DR)SELC=false;return}
+    if(!it){window.__CBNOW=null;bx.classList.remove('has','sel');bar.classList.remove('on');old.style.display='none';if(SELC&&!DR)SELC=false;return}
     ov.style.setProperty('--iz',1/(window.__PZ||1));
     const H=fr.offsetHeight,p=posOf(it),fs=46/1280*H*p.s,b=burned(it);
     const t=clean(typeof capText=='function'?capText(it):it.o.t),k=typeof capK=='function'?capK(it):'',i=k?t.indexOf(k):-1;
@@ -2187,11 +2202,17 @@ let AISTATE='idle';
     bx.style.left=p.x*100+'%';bx.style.top=p.y*100+'%';bx.style.fontSize=fs+'px';
     const ef=fontOf(it);if(ef)loadFont(ef);bx.style.fontFamily=ef?`"${ef.name}",'PingFang SC',sans-serif`:'';
     ov.style.setProperty('--pzr',window.__PZ||1);
-    const moved=!same(p,b)||fname(ef)!==fname(burnedFont(it));bx.classList.add('has');bx.classList.toggle('moved',moved);bx.classList.toggle('sel',SELC);bx.classList.toggle('bad',unsafe(p));
-    if(moved&&(SELC||DR)){const bf=46/1280*H*b.s;old.style.display='block';old.style.left=b.x*100+'%';old.style.top=b.y*100+'%';old.style.width=bx.offsetWidth*(b.s/p.s)+'px';old.style.height=bf*1.25+'px'}else old.style.display='none';
+    const bon=behindOf(it),bburn=(it.o&&typeof it.o.behind=='boolean')?it.o.behind:CB,bpend=bon!==bburn;
+    const BS=BURNED?BURN.get(bkey(it)):null;
+    const txp=!!(BS&&BS.tx!==ctxt(it));
+    const moved=BS?(BS.st!==bstate(it,p,ef,bon)||txp):(!same(p,b)||fname(ef)!==fname(burnedFont(it))||bpend);
+    bx.classList.toggle('txpend',txp&&BS&&same(p,BS.pos||p));
+    const bb=BS&&BS.pos||b;
+    window.__CBNOW={on:bon,moved,sel:SELC||!!DR,el:bx,fr};bx.classList.add('has');bx.classList.toggle('moved',moved);bx.classList.toggle('sel',SELC);bx.classList.toggle('bad',unsafe(p));
+    if(moved&&(SELC||DR)&&!same(p,bb)){const bf=46/1280*H*bb.s;old.style.display='block';old.style.left=bb.x*100+'%';old.style.top=bb.y*100+'%';old.style.width=bx.offsetWidth*(bb.s/p.s)+'px';old.style.height=bf*1.25+'px'}else old.style.display='none';
     if(SELC){bar.classList.add('on');bar.classList.toggle('bad',unsafe(p));const by=Math.max(30,p.y*H-bx.offsetHeight/2-10);bar.style.left=(window.__PZ>1?p.x*fr.offsetWidth:Math.min(Math.max(p.x*fr.offsetWidth,bar.offsetWidth/2+4),fr.offsetWidth-bar.offsetWidth/2-4))+'px';bar.style.top=by+'px';
       bar.querySelectorAll('[data-sc]').forEach(s=>s.classList.toggle('on',s.dataset.sc==SCOPE));
-      const bh=bar.querySelector('[data-x="behind"]'),on=behindOf(it);bh.classList.toggle('on',on);bh.textContent=on?'👤 字在人后':'👤 字在人前'}else bar.classList.remove('on')}
+      const bh=bar.querySelector('[data-x="behind"]'),on=behindOf(it);bh.classList.toggle('on',on);const bt=on?'👤 字在人后':'👤 字在人前';if(bh.dataset.t!==bt){bh.dataset.t=bt;bh.textContent=bt}}else bar.classList.remove('on')}
   (function loop(){requestAnimationFrame(loop);try{draw()}catch(e){}})();
   /* 拖：移动 / 拉角放大缩小；中间会吸住对齐 */
   function rect(){return ov.getBoundingClientRect()}   // 画面放大时也对得准
@@ -2290,6 +2311,7 @@ let AISTATE='idle';
       const id=MARKS.reduce((a,m)=>Math.max(a,m.id),0)+1;MARKS.push({id,t:0,note:ev.what=='font'?'我在面板上换了字幕字体（已存在 layout.json 的 capFont / caps[i].font，字体档在「字体」资料夹），但出片程序还没照字体出字幕：请照面板规则改出片程序支援 capFont 和 font，再出一版草稿给我看。':'我在画面上拖了字幕位置（已存在 layout.json 的 capPos / caps[i].pos），但出片程序还没照位置出字幕：请照面板规则改出片程序支援 capPos 和 pos，再出一版草稿给我看。',ctx:ctxAt(0),pv:pvName(),sent:false});saveMarks();updCount();
       toast('这个项目的出片程序还不会'+(ev.what=='font'?'换字体':'照位置出字幕')+'：已写成一条修改，按「⚡ 交给 AI 改」让 AI 补上')}
     const r=_h(ev);
+    if(ev.type=='preview')setTimeout(snapBurn,0);   // 新草稿到了：现在影片里的字幕就是这样
     if(ev.type=='cap'){const it=ALL.filter(a=>a.lane=='lc').pop();if(it&&it.kind=='cap'&&it.o){it.o.pos=ev.pos?cp(ev.pos):null;it.o.font=ev.font||null;it.o.behind=typeof ev.behind=='boolean'?ev.behind:undefined}}
     return r};
 })();
@@ -2705,7 +2727,7 @@ let AISTATE='idle';
   bar.addEventListener('input',e=>{const k=KL[SEL];if(k&&e.target.type=='color'){k.color=e.target.value;clearTimeout(bar._t);bar._t=setTimeout(changed,400)}});
   // 画面右上角小提示：现在这里有抠像
   const BGN={blur:'模糊背景',color:'纯色背景',media:'素材背景'};
-  setInterval(()=>{const t=nowT(),k=KL.find(k=>t>=k.s&&t<k.e);chip.classList.toggle('on',!!k);if(k)chip.textContent='✂ 抠像 · '+BGN[k.bg]+(KDIRTY?' · 下一版草稿生效':'')},300);
+  setInterval(()=>{const t=nowT(),k=KL.find(k=>t>=k.s&&t<k.e);chip.classList.toggle('on',!!k);if(k){const ct='✂ 抠像 · '+BGN[k.bg]+(KDIRTY?' · 下一版草稿生效':'');if(chip.dataset.t!==ct){chip.dataset.t=ct;chip.textContent=ct}}},300);
   // 跟「一停手自动改」同一条路
   const out=()=>KL.map(k=>({s:+k.s.toFixed(2),e:+k.e.toFixed(2),bg:k.bg,...(k.bg=='color'?{color:k.color}:{}),...(k.bg=='media'?{media:k.media}:{})}));
   const _ap=autoPayload;autoPayload=function(){const P=_ap();if(KDIRTY){P.key=out();KSEQ=P.seq;KDIRTY=false;setTimeout(draw,0)}return P};
@@ -2781,9 +2803,10 @@ let AISTATE='idle';
     redo:'<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>',
     reset:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
     star:'<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" fill="currentColor"/>',
-    warn:'<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>'
+    warn:'<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
+    text:'<path d="M5 6V4h14v2M12 4v16M9 20h6"/>'
   };
-  const M={'📍':'pin','🎨':'palette','🔊':'speaker','🎯':'target','📚':'books','🎵':'music','👤':'person','✏':'pen','🎬':'clap','⏹':'stop','🖼':'image','🗑':'trash','🎙':'mic','📋':'clip','🔍':'search','⚡':'bolt','✂':'cut','▦':'grid','⬇':'down','↶':'undo','↷':'redo','↺':'reset','↻':'reset','★':'star','⚠':'warn'};
+  const M={'🅰':'text','📍':'pin','🎨':'palette','🔊':'speaker','🎯':'target','📚':'books','🎵':'music','👤':'person','✏':'pen','🎬':'clap','⏹':'stop','🖼':'image','🗑':'trash','🎙':'mic','📋':'clip','🔍':'search','⚡':'bolt','✂':'cut','▦':'grid','⬇':'down','↶':'undo','↷':'redo','↺':'reset','↻':'reset','★':'star','⚠':'warn'};
   const RE=new RegExp('('+Object.keys(M).map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')\\ufe0f?\\s?','g');
   const svg=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="#2a1a05" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" color="#2a1a05">${P[k]}</svg>`;
   const SKIP=/^(SCRIPT|STYLE|TEXTAREA|INPUT|SVG|OPTION|TITLE)$/;
@@ -2793,7 +2816,7 @@ let AISTATE='idle';
     const L=[];while(w.nextNode())L.push(w.currentNode);
     for(const n of L){const f=document.createDocumentFragment();let last=0;const t=n.nodeValue;RE.lastIndex=0;let m;
       while((m=RE.exec(t))){if(m.index>last)f.appendChild(document.createTextNode(t.slice(last,m.index)));
-        const sp=document.createElement('span');sp.className='i3';sp.setAttribute('aria-hidden','true');sp.innerHTML=svg(M[m[1]]);f.appendChild(sp);last=m.index+m[0].length}
+        const sp=document.createElement('span');sp.className='i3'+(t.slice(m.index+m[0].length).trim()?'':' i3e');sp.setAttribute('aria-hidden','true');sp.innerHTML=svg(M[m[1]]);f.appendChild(sp);last=m.index+m[0].length}
       if(last<t.length)f.appendChild(document.createTextNode(t.slice(last)));n.parentNode&&n.parentNode.replaceChild(f,n)}
   }
   let q=new Set(),raf=0;
@@ -2812,6 +2835,230 @@ let AISTATE='idle';
   document.body.appendChild(w);
   const go=()=>{if(w.classList.contains('out'))return;w.classList.add('out');setTimeout(()=>w.remove(),700)};
   w.addEventListener('click',go);addEventListener('keydown',go,{once:true});setTimeout(go,3000);
+})();
+</script>
+<style>
+/* ===== 细节对齐（2026-12-06）：图示和字留一致的空隙、垂直置中；小标签不压字；提示不被切 ===== */
+.i3{width:1.32em;height:1.32em;margin:0 .42em 0 0;vertical-align:-.3em;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.8),inset 0 -1.5px 0 rgba(0,0,0,.22),0 1px 0 #8a6327,0 2px 0 #5a3f18,0 3px 7px rgba(0,0,0,.4)}
+.i3:last-child{margin-right:.42em}
+.i3.i3e,.i3.i3e:last-child{margin-right:0}
+:is(.btn,b,em,span,div,a)[style*="flex"] > .i3,.mkbtn > .i3,.gobtn > .i3,.export > .i3,.newjob > .i3,.again > .i3,.genbtn > .i3,.gb > .i3{vertical-align:middle}
+.mkbtn,.gobtn,.export,.newjob,.again,.genbtn,.njbtn{display:inline-flex;align-items:center;justify-content:center}
+.mkbtn .i3,.gobtn .i3,.export .i3,.newjob .i3,.again .i3,.genbtn .i3,.njbtn .i3,.pzbar .i3,.kybar .i3,.blbar .i3,.gbar .i3,.cbar .i3{margin-top:-2px}
+.ckc{left:auto;right:4px;top:4px;bottom:auto}
+.bin .m .fn.mus{font-size:26px;background:radial-gradient(circle at 50% 40%,rgba(242,196,109,.12),transparent 70%),#0b0e13}
+.bin .m .fn.mus .i3{position:static;margin:0;width:36px;height:36px;font:inherit;text-shadow:none;background:linear-gradient(160deg,#FFF1CC 0%,#F2C46D 45%,#B8873A 100%)}
+.toast2{top:var(--t2top,70px)}
+</style>
+<style>
+.bhcv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none}
+.bhcv.on{display:block}
+.bhtip{grid-column:1/-1;order:4;pointer-events:none;display:none;padding:8px 10px;text-align:left!important;border-radius:9px;
+  background:rgba(14,18,24,.94);border:1px solid rgba(245,196,81,.55);color:#ffe7ad;font:600 12px/1.45 "PingFang SC","Microsoft YaHei",sans-serif;text-align:center;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+.bhtip.on{display:block}
+.bhtip.bad{border-color:#ff6b6b;color:#ffd0d0}
+</style>
+<script>
+/* 字在人后：拖字幕、开关「字在人后」时，马上在画面上看到字躲到人后面（用插件算好存起来的人像，跟剪映一样即时）。
+   字被人挡掉太多时直接提醒往哪里拖；人像还没算好时说清楚要等多久 */
+(function(){
+  const ov=document.querySelector('.capov');if(!ov)return;
+  const v=$('v'),bar=ov.querySelector('.cbar');
+  const SAFARI=/^((?!chrome|chromium|crios|edg|opr|android).)*safari/i.test(navigator.userAgent);
+  const cv=document.createElement('canvas');cv.className='bhcv';ov.insertBefore(cv,bar);
+  const tip=document.createElement('div');tip.className='bhtip';(bar||ov).appendChild(tip);
+  const mkV=()=>{const x=document.createElement('video');x.muted=true;x.playsInline=true;x.preload='auto';x.crossOrigin='anonymous';return x};
+  const nv=mkV(),mv=mkV();let MID='',ready=false;
+  const W=360,H=640;cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d'),oa=document.createElement('canvas'),ob=document.createElement('canvas');oa.width=ob.width=W;oa.height=ob.height=H;
+  const ca=oa.getContext('2d',{willReadFrequently:true}),cb=ob.getContext('2d',{willReadFrequently:true});
+  const fixU=u=>{const b=window.__viaBridge?window.__viaBridge(u):u;return b};   // 一律走插件小通道：本机档直接画进画布会被浏览器锁住，读不到人像
+  const _h=handle;handle=function(ev){
+    if(ev.type=='bmask'){if(ev.id!==MID){MID=ev.id;ready=false;painted=false;nv.src=fixU(ev.nc);mv.src=fixU(ev.mk);nv.load();mv.load()}return}
+    return _h(ev)};
+  const ok=x=>x.readyState>=2&&!x.seeking;
+  [nv,mv].forEach(x=>x.addEventListener('loadeddata',()=>{ready=nv.readyState>=2&&mv.readyState>=2}));
+  let lastT=-1,cov=0,tainted=false,painted=false;window.__BH={nv,mv,get ready(){return ready},get tainted(){return tainted},get cov(){return cov},get painted(){return painted}};
+  function sync(){const t=v.currentTime||0;
+    for(const x of [nv,mv]){if(x.readyState<1)continue;
+      if(v.paused){if(!x.paused)x.pause();if(Math.abs(x.currentTime-t)>0.02&&!x.seeking)x.currentTime=t}
+      else{if(x.paused)x.play().catch(()=>{});if(Math.abs(x.currentTime-t)>0.15&&!x.seeking)x.currentTime=t;x.playbackRate=v.playbackRate}}}
+  function paint(st){
+    if(!(ok(nv)&&ok(mv)))return false;
+    if(Math.abs(nv.currentTime-mv.currentTime)>0.05)return false;
+    try{ca.drawImage(nv,0,0,W,H);cb.drawImage(mv,0,0,W,H);
+      const a=ca.getImageData(0,0,W,H),m=cb.getImageData(0,0,W,H),A=a.data,M=m.data;
+      for(let i=0;i<A.length;i+=4){let y=(M[i]-28)*255/190;A[i+3]=y<0?0:y>255?255:y}
+      ctx.putImageData(a,0,0);
+      // 字被挡掉多少：在字幕框里抽样
+      const R=st.el.getBoundingClientRect(),F=ov.getBoundingClientRect();
+      if(R.width>4&&F.width>4){let n=0,c=0;const x0=Math.max(0,(R.left-F.left)/F.width*W|0),x1=Math.min(W-1,(R.right-F.left)/F.width*W|0),y0=Math.max(0,(R.top-F.top)/F.height*H|0),y1=Math.min(H-1,(R.bottom-F.top)/F.height*H|0);
+        for(let y=y0;y<=y1;y+=2)for(let x=x0;x<=x1;x+=2){n++;if(A[(y*W+x)*4+3]>128)c++}cov=n?c/n:0}
+      return true}catch(e){tainted=true;return false}}
+  function showTip(html,bad){if(tip.dataset.h!==html){tip.dataset.h=html;tip.innerHTML=html}tip.classList.add('on');tip.classList.toggle('bad',!!bad)}
+  (function loop(){requestAnimationFrame(loop);
+    const st=window.__CBNOW;
+    const want=!!(st&&st.on&&(st.moved||st.sel));
+    if(!want){cv.classList.remove('on');tip.classList.remove('on');return}
+    if(!ready||tainted){cv.classList.remove('on');
+      if(st.moved||st.sel)showTip(tainted?'预览不到人像（浏览器不让读档），出完草稿就看得到效果':'人像还没算好：这一版草稿出好后（第一次约半分钟），拖字就能马上看到字躲到人后面');return}
+    sync();
+    const t=v.currentTime;
+    if(paint(st)){cv.classList.add('on');lastT=t;painted=true}
+    if(!painted){showTip('正在读人像…',false);return}
+    if(cov>0.6)showTip('⚠ 字有 '+Math.round(cov*100)+'% 被人挡住，几乎看不到了<br>往人的旁边、或头的上方一点拖，让字露出来',true);
+    else if(cov>0.02)showTip('✓ 字有 '+Math.round(cov*100)+'% 躲在人后面，效果看得出来'+(st.moved?'<br>放手后会自动出新草稿，这里先给你看效果':''),false);
+    else if(st.sel)showTip('这句字没有碰到人，所以看不出「字在人后」<br>拖到一部分压在人（例如头、肩膀）后面，效果最明显',false);
+    else tip.classList.remove('on');
+  })();
+})();
+</script>
+<style>
+/* 选中字幕后的设定：不再挤在影片上面（小画面时会叠成四层、挡住脸），改放在影片右边，大按钮 */
+.side.r .cbar{position:static!important;transform:none!important;left:auto!important;top:auto!important;display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px;padding:12px;border-radius:14px;max-width:none;white-space:normal;
+  background:rgba(255,255,255,.035);border:1px solid var(--line2);box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.side.r .cbar.on{display:grid}
+.side.r .cbar::before{content:'选中的这句字幕';grid-column:1/-1;font:600 12px/1.2 "PingFang SC","Microsoft YaHei",sans-serif;color:var(--tx3);letter-spacing:.04em}
+.side.r .cbar>span,.side.r .cbar>b{height:34px;display:flex;align-items:center;justify-content:center;font:600 13px/1 "PingFang SC","Microsoft YaHei",sans-serif;border-radius:9px;border:1px solid var(--line2);padding:0 10px;color:#d6dee8;background:rgba(255,255,255,.03)}
+.side.r .cbar>span.on{background:var(--gold);border-color:var(--gold);color:#1a1204}
+.side.r .cbar b[data-x="behind"]{grid-column:1/-1;order:3}
+.side.r .cbar b[data-x="behind"].on{background:#a78bfa;border-color:#a78bfa;color:#1b0f3a}
+.side.r .cbar b[data-x="font"],.side.r .cbar b[data-x="reset"]{order:2}
+.side.r .cbar em{grid-column:1/-1;order:4;font:600 12px/1.4 "PingFang SC",sans-serif;padding:0}
+.side.r .cbar .i3{margin-top:0}
+.side.r .cbar>span:hover,.side.r .cbar>b:hover{filter:brightness(1.15);border-color:rgba(255,255,255,.25)}
+.side.r .cbar .hint{grid-column:1/-1;order:5;font:500 11.5px/1.5 "PingFang SC",sans-serif;color:var(--tx3)}
+</style>
+<script>
+(function(){const bar=document.querySelector('.capov .cbar'),side=document.querySelector('.side.r');if(!bar||!side)return;
+  const h=document.createElement('div');h.className='hint';h.textContent='在画面上按住字幕拖动换位置，拉四个角放大缩小；方向键微调，Esc 取消选中';bar.appendChild(h);
+  side.appendChild(bar)})();
+</script>
+<script>
+/* 「新预览」小提示：贴在影片上缘里面，不压到角框、也不跑到轨道上 */
+(function(){const t=$('toast2');if(!t)return;const put=()=>{const f=$('frame')||$('v'),P=t.offsetParent;if(!f||!P)return;const a=f.getBoundingClientRect(),b=P.getBoundingClientRect();t.style.setProperty('--t2top',Math.round(a.top-b.top+14)+'px')};
+  new MutationObserver(put).observe(t,{attributes:true,attributeFilter:['class']});addEventListener('resize',put);put()})();
+</script>
+<style>
+/* 剪辑小工具列：切开 / 删除 / 撤销（新手不用记快捷键） */
+.edtools{display:flex;align-items:center;gap:8px;margin-left:18px;padding-left:18px;border-left:1px solid var(--line2)}
+.edtools b{height:var(--h-m);display:inline-flex;align-items:center;gap:0;padding:0 13px;border-radius:10px;border:1px solid var(--line2);background:rgba(255,255,255,.04);
+  color:#dbe3ec;font:600 13px/1 "PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer;white-space:nowrap;transition:transform .2s var(--spring),background-color .18s,border-color .18s,opacity .18s}
+.edtools b:hover{background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.22);transform:translateY(-1px)}
+.edtools b:active{transform:translateY(1px) scale(.97)}
+.edtools b.off{opacity:.38;cursor:default;transform:none}
+.edtools b kbd{margin-left:7px;font:600 10px/16px var(--mono);padding:0 5px;border-radius:4px;border:1px solid var(--line2);color:var(--tx3)}
+.edtools .i3{margin-top:-1px}
+.transport>.btn,.transport>.pl,.transport>.tc,.transport>.mkbtn,.transport>.gobtn,.transport>.morew,.edtools,.edtools b{flex:none}
+.transport>.td{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap}
+.edtools b kbd{display:none}
+.edtools b{padding:0 11px}
+@media (min-width:1600px){.edtools b kbd{display:inline}.edtools b{padding:0 13px}}
+@media (max-width:1500px){.transport>.td{display:none}.edtools{margin-left:12px;padding-left:12px}}
+</style>
+<script>
+(function(){const tr=document.querySelector('.transport'),anchor=$('td');if(!tr||!anchor)return;
+  const box=document.createElement('div');box.className='edtools';
+  box.innerHTML='<b data-a="split" title="在播放头的位置把画面切成两段（快捷键 S）">✂ 切开<kbd>S</kbd></b><b data-a="del" title="删掉轨道上选中的那一段（快捷键 Delete）">🗑 删除</b><b data-a="undo" title="撤销上一步（Cmd/Ctrl+Z）">↶ 撤销</b>';
+  anchor.after(box);
+  const key=k=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));
+  box.addEventListener('click',e=>{const b=e.target.closest('b[data-a]');if(!b||b.classList.contains('off'))return;e.stopPropagation();const a=b.dataset.a;
+    if(a=='split'){if(!hasVideo&&!ALL.some(x=>x.lane=='lv'))return;key('s')}
+    else if(a=='del'){if(typeof SEL!=='undefined'&&SEL&&SEL.el&&SEL.el.isConnected)key('Delete');else toast('先在下面轨道上点一下要删的那一段，再按「删除」')}
+    else if(a=='undo'){if(typeof doUndo=='function')doUndo()}});
+  const [bs,bd,bu]=box.querySelectorAll('b');
+  setInterval(()=>{const sel=typeof SEL!=='undefined'&&SEL&&SEL.el&&SEL.el.isConnected;
+    bd.classList.toggle('off',!sel);bd.title=sel?'删掉选中的：'+(typeof edLabel=='function'?edLabel(SEL):'这一段')+'（快捷键 Delete；再按一次取消删除）':'先在下面轨道上点一下要删的那一段';
+    const canU=typeof UNDO!=='undefined'&&(UNDO.length||BRIDGE);bu.classList.toggle('off',!canU)},250);
+})();
+</script>
+<style>.lib .srow .bt,.srow .bt{white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;min-width:64px}</style>
+<style>
+/* 时间轴缩图条（像剪映的视频轨）：每一段贴上它自己那段画面 */
+#lv .it.seg .fs{position:absolute;inset:0;display:flex;overflow:hidden;pointer-events:none;z-index:0;border-radius:4px}
+#lv .it.seg .fs b{flex:none;height:100%;background-repeat:no-repeat;box-shadow:inset -1px 0 0 rgba(0,0,0,.35)}
+#lv .it.seg .fs:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(6,10,16,.62),rgba(6,10,16,0) 55%)}
+#lv .it.seg.hasfs>span,#lv .it.seg.hasfs>em{display:none}
+#lv .it.seg .fsl{position:absolute;left:4px;top:3px;right:4px;z-index:2;font:600 9.5px/12px var(--mono);color:#fff;text-shadow:0 1px 2px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#lv .it.seg .fsl i{font-style:normal;color:#cfe6ff;opacity:.85;margin-left:5px}
+#lv .it.seg.hasfs{background:#0e141b}
+/* 画面轨加高：缩图看得清（像剪映的主轨） */
+#lv,.tracks-h div:nth-child(2){height:52px}
+#lv .it.seg{top:4px;bottom:4px}
+#lv .it.seg .fsl{font-size:10px}
+/* 轨道上的字一律垂直置中（轨道加高也不会贴在上面） */
+#lm .it,#lc .it,#ls .it{display:flex;align-items:center;padding-top:0;padding-bottom:0}
+/* 叠在一起的项目分排：几排就平分几份高度 */
+.lane .it.ovl{top:calc(4px + var(--ri,0) * (100% - 8px) / var(--rn,2));bottom:auto;height:calc((100% - 8px) / var(--rn,2) - 2px);font-size:9.5px;line-height:1;display:flex;align-items:center}
+/* 轨道名一律垂直置中（字幕的检查徽章在右上角，不占位置；人声的停顿按钮只有专业模式才在下面） */
+.tracks-h>div:has(>.ckc),body.simple .tracks-h>div:has(>.pzc){align-items:center!important;padding-top:0!important}
+</style>
+<script>
+(function(){
+const STRIPS={};
+const _hs=handle;handle=function(ev){if(ev.type=='strip'){STRIPS[ev.name]=ev;const im=new Image();im.onload=()=>{ev.ok=1;tick(1)};im.src=ev.url;return}return _hs(ev)};
+function nm(it){return String(it.src||'').split(/[\\/]/).pop()}
+function short(n){return n.replace(/\.[^.]+$/,'')}
+function paint(it){const st=STRIPS[nm(it)],el=it.el;if(!st||!st.ok)return;
+  const W=el.clientWidth,H=el.clientHeight;if(!W||!H)return;
+  const si=srcT(it,it.s),so=srcT(it,it.e),sig=[W,H,si.toFixed(2),so.toFixed(2),st.url].join('|');
+  let fs=el.querySelector(':scope>.fs'),lb=el.querySelector(':scope>.fsl');
+  const lt=short(nm(it))+'<i>'+(it.e-it.s).toFixed(1)+'s</i>';
+  if(!lb){lb=document.createElement('div');lb.className='fsl';el.appendChild(lb)}
+  if(lb.dataset.t!==lt){lb.dataset.t=lt;lb.innerHTML=lt}
+  if(fs&&fs.dataset.sig===sig)return;
+  if(!fs){fs=document.createElement('div');fs.className='fs';el.insertBefore(fs,el.firstChild)}
+  fs.dataset.sig=sig;el.classList.add('hasfs');
+  const sc=H/st.h,cw=Math.max(8,st.fw*sc),cells=Math.ceil(W/cw),bw=st.n*st.fw*sc;let h='';
+  for(let i=0;i<cells;i++){const t=si+((i+.5)*cw/W)*(so-si),k=Math.max(0,Math.min(st.n-1,Math.round(t/st.step)));
+    h+=`<b style="width:${cw.toFixed(2)}px;background-image:url('${st.url}');background-size:${bw.toFixed(1)}px ${H}px;background-position:${(-k*st.fw*sc).toFixed(1)}px 0"></b>`}
+  fs.innerHTML=h}
+let last=0;function tick(force){const now=performance.now();if(!force&&now-last<60){requestAnimationFrame(()=>tick());return}last=now;
+  try{ALL.forEach(a=>{if(a.lane=='lv'&&a.kind=='seg'&&a.el.isConnected)paint(a)})}catch(e){}
+  if(!force)requestAnimationFrame(()=>tick())}
+requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
+})();
+</script>
+<style>
+/* 滑鼠在时间轴上：跟着滑鼠的白色细线 + 时间（像剪映），按下去播放头就跳过来 */
+.hvl{position:absolute;top:0;bottom:0;width:1px;background:rgba(255,255,255,.55);pointer-events:none;z-index:4;display:none}
+.hvl b{position:absolute;top:4px;left:4px;font:700 10px/16px var(--mono);color:#e9eef5;background:rgba(20,26,34,.92);border:1px solid rgba(255,255,255,.18);border-radius:4px;padding:0 5px;white-space:nowrap}
+.lanes.hv .hvl{display:block}
+.lane.ruler{cursor:col-resize}
+.ph:before{filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+</style>
+<script>
+(function(){const L=lanes,h=document.createElement('div');h.className='hvl';h.innerHTML='<b></b>';L.appendChild(h);const lb=h.firstChild;
+  function at(x){const r=RR();return Math.max(0,Math.min(DUR,(x-r.left)/r.width*DUR))}
+  L.addEventListener('pointermove',e=>{if(scrub||e.buttons){L.classList.remove('hv');return}const t=at(e.clientX);
+    const px=Math.abs(X(t)-parseFloat($('ph').style.left||0));if(px<4){L.classList.remove('hv');return}
+    h.style.left=X(t)+'px';lb.textContent=tc(t).slice(3,11);L.classList.add('hv')});
+  L.addEventListener('pointerleave',()=>L.classList.remove('hv'));L.addEventListener('pointerdown',()=>L.classList.remove('hv'));
+})();
+</script>
+<style>
+/* 片段的滑鼠反馈（像剪映）：滑过微亮；靠近左右边缘出现金色把手＝可以拉长缩短；选中的两端有白色把手 */
+.lane .it{transition:filter .12s}
+.lane .it.hov{filter:brightness(1.14)}
+.lane .it.sel:not(.editing){box-shadow:inset 4px 0 0 #fff,inset -4px 0 0 #fff}
+.lane .it.zl{box-shadow:inset 5px 0 0 var(--gold)!important}
+.lane .it.zr{box-shadow:inset -5px 0 0 var(--gold)!important}
+.lane .it.sel.zl{box-shadow:inset 5px 0 0 var(--gold),inset -4px 0 0 #fff!important}
+.lane .it.sel.zr{box-shadow:inset 4px 0 0 #fff,inset -5px 0 0 var(--gold)!important}
+/* 画面轨上面盖着缩图：把手画在最上层 */
+#lv .it.seg:after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3}
+#lv .it.seg.sel:after{box-shadow:inset 4px 0 0 #fff,inset -4px 0 0 #fff,inset 0 0 0 1px rgba(255,255,255,.6)}
+#lv .it.seg.zl:after{box-shadow:inset 5px 0 0 var(--gold)}
+#lv .it.seg.zr:after{box-shadow:inset -5px 0 0 var(--gold)}
+#lv .it.seg.sel.zl:after{box-shadow:inset 5px 0 0 var(--gold),inset -4px 0 0 #fff}
+#lv .it.seg.sel.zr:after{box-shadow:inset 4px 0 0 #fff,inset -5px 0 0 var(--gold)}
+</style>
+<script>
+(function(){let cur=null;function clr(){if(cur){cur.classList.remove('hov','zl','zr');cur=null}}
+  lanes.addEventListener('pointermove',e=>{if(e.buttons){return}const el=e.target.closest&&e.target.closest('.lane .it');const it=el&&ALL.find(a=>a.el===el);
+    if(!it||!it.kind){clr();return}if(cur!==el){clr();cur=el}const z=zoneOf(it,e.clientX);el.classList.add('hov');el.classList.toggle('zl',z=='l');el.classList.toggle('zr',z=='r')});
+  lanes.addEventListener('pointerleave',clr);
 })();
 </script>
 </body>

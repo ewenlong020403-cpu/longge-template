@@ -15,7 +15,7 @@ let events: Ev[] = []
 let dur = 0
 let step = -1
 // 素材、进度、版本、预览影片这几种「状态」事件一定要留着：剪很多次以后旧事件会被切掉，不留的话重开面板素材框变空、进度变 0、换素材找不到档、画面变黑
-const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur', 'capfont', 'capbehind', 'preview', 'srcpreview', 'key'])
+const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur', 'capfont', 'capbehind', 'preview', 'srcpreview', 'key', 'bmask'])
 const pinned = new Map<string, Ev>()
 const seen = new Map<string, string>()          // 每个剪辑决定的指纹，避免重复
 const mtimes = new Map<string, number>()        // 盯着的文件上次改动时间
@@ -128,14 +128,19 @@ function status($: any, text?: string) {
   $.ui.status(text ? `龙哥AI剪辑器 · ${text}` : `龙哥AI剪辑器 · ${step >= 0 ? STEPS[Math.min(step, 8)] : '待命'}`)
 }
 
+// 出片时暂时改写的剪辑表（拿掉字幕出纯画面、换成抠像档）：改写期间不要读，不然面板会显示暂时版本、放回原样后又不重读
+const HOLD = new Set<string>()
 // ---------- 读剪辑表，把里面每个决定变成事件 ----------
 async function readTable($: any, path: string) {
   let data: any
+  if (HOLD.has(path)) return
   try { data = JSON.parse(await $.fs.read(path)) } catch { return }
   const name = base(path).toLowerCase()
   const proj = dirOf(path)
   if (!(await okProject($, proj))) return
   useProject(proj)
+  // 抠像出片时会暂时把素材换成 .longge_key 里的抠像档，出完马上换回来：这个暂时版本不要显示（不然缩图和源时间会跳、轨道会被清空）
+  if (name === 'timeline.json') { const l0: any[] = Array.isArray(data) ? data : (data && (data.segs || data.segments)) || []; if (l0.some(x => x && /[\\/]\.longge_key[\\/]/.test(String(x.src ?? '')))) return }
   const pk = proj + '|'
   const lanes = name === 'timeline.json' ? ['lv'] : (name === 'layout.json' || name === 'captions.json') ? ['lc', 'lm'] : (name === 'events.json' || name === 'sfx.json') ? ['ls'] : []
   const had = [...seen.keys()].some(k => k.startsWith(pk))
@@ -149,7 +154,7 @@ async function readTable($: any, path: string) {
       const t1 = Number(s.t1 ?? s.t0)
       dur = Math.max(dur, t1)
       const sp = String(s.src ?? '')   // 素材写成路径（不在「素材」资料夹里）也要有波形
-      if (/[\\/]/.test(sp)) void ensureWave($, /^([a-zA-Z]:|\/)/.test(sp) ? sp : proj + '/' + sp)
+      if (/[\\/]/.test(sp)) { const ap = /^([a-zA-Z]:|\/)/.test(sp) ? sp : proj + '/' + sp; void ensureWave($, ap); void ensureStrip($, ap) }
       emit($, { type: 'seg', id: String(s.id ?? ''), src: s.src ?? '', si: r2(s.src_in ?? 0), so: r2(s.src_out ?? 0), t0: r2(s.t0), t1: r2(t1) }, pk + 'seg' + (s.id ?? s.t0))
     }
     if (list.length) setStep($, 2)
@@ -285,6 +290,7 @@ async function rescan($: any) {
           const p = proj + '/' + sub + '/' + it.name
           emit($, { type: 'media', path: p, url: fileUrl(p), thumb: await thumbOf($, p), name: it.name }, 'media|' + p)
           void ensureWave($, p)
+          void ensureStrip($, p)
         }
       } catch {}
     }
@@ -540,6 +546,38 @@ async function ensureWave($: any, p: string) {
     try { await $.fs.remove(raw) } catch {}
     done(); await flush($)
   } catch {} finally { waveBusy.delete(id) }
+}
+
+// 时间轴缩图条：像剪映一样，视频轨上看得到每一段的画面。每个素材抽一条横向长图（约每秒一格，最多 300 格），
+// 存成 ~/.longge-live/strips/<编号>.jpg + .json，面板照每一段的「源时间」挑格子贴上；同一个档只算一次
+const stripBusy = new Set<string>()
+async function ensureStrip($: any, p: string) {
+  if (!/\.(mp4|mov|m4v|mkv|avi|webm)$/i.test(p)) return
+  const st = await $.fs.stat(p).catch(() => null)
+  if (!st) return
+  const id = hashStr('strip|' + p + '|' + st.mtimeMs + '|' + st.size)
+  const dir = (await home($)) + '/strips', jpg = dir + '/' + id + '.jpg', meta = dir + '/' + id + '.json'
+  const done = (m: any) => emit($, { type: 'strip', name: base(p), path: p, url: fileUrl(jpg), ...m }, 'strip|' + p)
+  if (stripBusy.has(id)) return
+  try { const m = JSON.parse(await $.fs.read(meta)); if (m && m.n && await $.fs.stat(jpg).catch(() => null)) { done(m); return } } catch {}
+  stripBusy.add(id)
+  try {
+    await $.fs.write(dir + '/.keep', '')
+    const pr = await $.process.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', p], { timeoutMs: 30000 })
+    const d = parseFloat(String(pr.stdout || '').trim())
+    if (!(d > 0)) return
+    const step = Math.max(1, d / 300), n = Math.ceil(d / step) + 1
+    // 长素材只解关键帧（快十几倍）；短的逐帧解，格子更准
+    const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', ...(d > 180 ? ['-skip_frame', 'nokey'] : []), '-i', p, '-an', '-vf', `fps=1/${step},scale=-2:80,tile=${n}x1`, '-frames:v', '1', '-q:v', '5', jpg + '.tmp.jpg'], { timeoutMs: 600000 })
+    if (r.exitCode !== 0) return
+    const wr = await $.process.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', jpg + '.tmp.jpg'], { timeoutMs: 30000 })
+    const [W = 0, H = 0] = String(wr.stdout || '').trim().split(',').map(Number)
+    if (!(W > 0 && H > 0)) return
+    const m = { n, step: +step.toFixed(4), fw: W / n, h: H }
+    try { await $.fs.rename(jpg + '.tmp.jpg', jpg) } catch { return }
+    await $.fs.write(meta, JSON.stringify(m))
+    done(m); await flush($)
+  } catch {} finally { stripBusy.delete(id) }
 }
 
 // 用 ffmpeg 截一张缩图（Windows 浏览器播不了手机的 HEVC，缩图一定看得到）；没有 ffmpeg 就算了
@@ -1140,10 +1178,11 @@ async function keyPrepare($: any, proj: string, final: boolean, say: (m: string)
   for (const it of await $.fs.list(kd).catch(() => [])) { const nm = String(it.name); if (nm.endsWith('-' + tag + '.mp4') && !used.has(nm)) { try { await $.fs.remove(kd + '/' + nm) } catch {} } }
   if (!swapped.size) return { restore: async () => {}, note: ' · 抠像没做：' + (bad || '出错') }
   const nl = segs.map(x => swapped.has(x) ? { ...x, ...swapped.get(x) } : x)
-  await $.fs.write(tp, JSON.stringify(Array.isArray(tl) ? nl : { ...tl, [tl.segs ? 'segs' : 'segments']: nl }, null, 1))
+  HOLD.add(tp)
+  try { await $.fs.write(tp, JSON.stringify(Array.isArray(tl) ? nl : { ...tl, [tl.segs ? 'segs' : 'segments']: nl }, null, 1)) } catch (e) { HOLD.delete(tp); throw e }
   return {
     note: bad ? ' · 有的段落抠像没做：' + bad : '',
-    restore: async () => { await $.fs.write(tp, raw); const st = await $.fs.stat(tp).catch(() => null); if (st) mtimes.set(tp, st.mtimeMs) },
+    restore: async () => { try { await $.fs.write(tp, raw); const st = await $.fs.stat(tp).catch(() => null); if (st) mtimes.set(tp, st.mtimeMs) } finally { HOLD.delete(tp) } },
   }
 }
 
@@ -1177,12 +1216,13 @@ async function behindApply($: any, proj: string, rend: string[], file: string, f
     const env = { ...(final ? { LONGGE_FINAL: '1' } : { LONGGE_DRAFT: '1' }), LONGGE_OUT: '.longge_behind/' + id + '-nc.mp4', PYTHONIOENCODING: 'utf-8' }
     let r: any
     try {
+      HOLD.add(lp)
       await $.fs.write(lp, JSON.stringify({ ...ly, [key]: [] }, null, 1))   // 暂时拿掉全部字幕，出一版纯画面
       r = await $.process.run(rend, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
       if (r.exitCode !== 0 && rend[0] === 'python') r = await $.process.run(['py', ...rend.slice(1)], { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
     } finally {
-      await $.fs.write(lp, raw)   // 放回原样，面板不重读
-      const st = await $.fs.stat(lp).catch(() => null); if (st) mtimes.set(lp, st.mtimeMs)
+      try { await $.fs.write(lp, raw)   // 放回原样，面板不重读
+      const st = await $.fs.stat(lp).catch(() => null); if (st) mtimes.set(lp, st.mtimeMs) } finally { HOLD.delete(lp) }
     }
     if (r.exitCode !== 0 || !(await okF(nc))) return ' · 字在人后没做：出片程序出错'
     const m = await $.process.run([bin, 'mask', nc, mk + '.tmp.mp4', final ? 'accurate' : 'balanced'], { timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
@@ -1191,6 +1231,7 @@ async function behindApply($: any, proj: string, rend: string[], file: string, f
     // 同一种（草稿 / 成片）只留最新这份，旧的删掉
     try { const ls = await $.process.run(['ls', bd], { timeoutMs: 10000 }); for (const f of String(ls.stdout || '').split('\n')) if (f && f.includes('-' + tag + '-') && !f.startsWith(id)) await $.fs.remove(bd + '/' + f).catch(() => {}) } catch {}
   }
+  if (!final) emit($, { type: 'bmask', nc: fileUrl(nc), mk: fileUrl(mk), id })   // 面板拿去即时预览：拖字幕时马上看到字躲到人后面
   let W = 0, H = 0
   try { const q = await $.process.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { cwd: proj, timeoutMs: 30000 }); const a = String(q.stdout || '').trim().split(','); W = Number(a[0]); H = Number(a[1]) } catch {}
   if (!W || !H) return ' · 字在人后没做：读不到影片大小'
