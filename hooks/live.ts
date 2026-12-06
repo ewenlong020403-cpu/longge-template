@@ -183,7 +183,11 @@ async function readTable($: any, path: string) {
     }
     if (!Array.isArray(data)) emit($, { type: 'grade', g: (data && data.grade) || null }, pk + 'grade')
     if (!Array.isArray(data)) emit($, { type: 'blur', list: normBlur(data && data.blur) }, pk + 'blur')
-    if (!Array.isArray(data)) emit($, { type: 'key', list: normKey(data && data.key) }, pk + 'key')
+    if (!Array.isArray(data)) {
+      const kl = normKey(data && data.key)
+      emit($, { type: 'key', list: kl }, pk + 'key')
+      for (const k of kl) if (k && k.bg === 'media' && k.media) void bgPeople($, String(k.media))
+    }
     if (!Array.isArray(data)) emit($, { type: 'capbehind', on: !!(data && data.capBehind === true) }, pk + 'capbehind')
     if (!Array.isArray(data)) emit($, { type: 'capfont', f: (data && data.capFont && fontRef(proj, data.capFont)) || null }, pk + 'capfont')
     if (!Array.isArray(data)) emit($, { type: 'cappos', p: (data && data.capPos && normPos(data.capPos)) || null }, pk + 'cappos')
@@ -291,6 +295,7 @@ async function rescan($: any) {
           emit($, { type: 'media', path: p, url: fileUrl(p), thumb: await thumbOf($, p), name: it.name }, 'media|' + p)
           void ensureWave($, p)
           void ensureStrip($, p)
+          if (/\.(mp4|mov|m4v|jpe?g|png)$/i.test(it.name)) void bgPeople($, p)   // 先数好有没有人，挑抠像背景时就能提醒
         }
       } catch {}
     }
@@ -1329,11 +1334,12 @@ async function blurApply($: any, proj: string, rend: string[], file: string, fin
   return ''
 }
 /* ================= Mac 视觉小工具：智能选物件、跟踪（苹果系统内建 Vision，免费、不上网；第一次用时在这台电脑编译） ================= */
-const LGVISION_VER = '3'
+const LGVISION_VER = '4'
 const LGVISION_SRC = String.raw`// 龙哥AI剪辑器 · Mac 视觉小工具（用苹果系统内建的 Vision，免费、不上网）
 // lgvision detect <影片> <秒> <x> <y> <w> <h>        找出框附近有哪些东西：文字（车牌、贴纸、招牌）、人脸、显眼物件
 // lgvision track  <影片> <开始秒> <结束秒> <x> <y> <w> <h>   从开始那一格框住的东西一路跟到结束
 // lgvision mask   <影片> <输出.mp4> [accurate]          每一格算出人像遮罩（字在人后、抠像用）
+// lgvision people <图片或影片>                         数画面里有几个人（抠像的背景里有人会变两个人，要提醒）
 // 座标一律是画面比例，左上角为 0,0（跟面板一样）
 import Foundation
 import AVFoundation
@@ -1355,6 +1361,31 @@ if A.count < 2 { fail("用法：detect / track") }
 let url = URL(fileURLWithPath: A[2])
 let asset = AVURLAsset(url: url)
 
+if A[1] == "people" {
+  // 图片直接读；影片抽开头、中间、结尾三格，取人最多的那格
+  var imgs: [CGImage] = []
+  if ["png", "jpg", "jpeg", "heic", "webp", "bmp", "gif", "tif", "tiff"].contains(url.pathExtension.lowercased()) {
+    if let ci = CIImage(contentsOf: url), let cg = CIContext().createCGImage(ci, from: ci.extent) { imgs.append(cg) }
+  } else {
+    let gen = AVAssetImageGenerator(asset: asset)
+    gen.appliesPreferredTrackTransform = true
+    gen.maximumSize = CGSize(width: 720, height: 720)
+    let d = CMTimeGetSeconds(asset.duration)
+    for f in [0.1, 0.5, 0.9] { if let cg = try? gen.copyCGImage(at: CMTime(seconds: max(0, d * f), preferredTimescale: 600), actualTime: nil) { imgs.append(cg) } }
+  }
+  if imgs.isEmpty { fail("读不了这个档") }
+  var best = 0, area = 0.0
+  for cg in imgs {
+    let rq = VNDetectHumanRectanglesRequest()
+    rq.upperBodyOnly = false
+    try? VNImageRequestHandler(cgImage: cg, options: [:]).perform([rq])
+    let rs = (rq.results ?? []).filter { $0.confidence > 0.5 && $0.boundingBox.width * $0.boundingBox.height > 0.01 }
+    if rs.count > best { best = rs.count }
+    for r in rs { area = max(area, Double(r.boundingBox.width * r.boundingBox.height)) }
+  }
+  out(["ok": true, "n": best, "area": r4(area)])
+  exit(0)
+}
 if A[1] == "detect" {
   guard A.count >= 8, let t = Double(A[3]), let x = Double(A[4]), let y = Double(A[5]), let w = Double(A[6]), let h = Double(A[7]) else { fail("参数不对") }
   let gen = AVAssetImageGenerator(asset: asset)
@@ -1472,6 +1503,25 @@ if A[1] == "mask" {
 }
 fail("不认识的指令：\(A[1])")
 `
+// 抠像用的背景素材里有没有人：有人的话抠完会变「两个人」，面板要提醒换背景
+const pplDone = new Map<string, number>()
+async function bgPeople($: any, p: string) {
+  if (await isWin($)) return
+  const st = await $.fs.stat(p).catch(() => null)
+  if (!st) return
+  const id = p + '|' + st.mtimeMs
+  if (pplDone.has(id)) { const n0 = pplDone.get(id)!; if (n0 >= 0) emit($, { type: 'keyppl', media: p, ppl: n0 }, 'keyppl|' + p); return }   // -1 ＝正在数，数完自己会通知
+  pplDone.set(id, -1)
+  try {
+    const bin = await visionBin($)
+    if (!bin) { pplDone.delete(id); return }
+    const r = await $.process.run([bin, 'people', p], { timeoutMs: 60000 })
+    const j = JSON.parse(String(r.stdout || '').trim().split('\n').pop() || '{}')
+    const n = j && j.ok ? Number(j.n) || 0 : 0
+    pplDone.set(id, n)
+    emit($, { type: 'keyppl', media: p, ppl: n }, 'keyppl|' + p); await flush($)
+  } catch { pplDone.delete(id) }
+}
 async function visionBin($: any): Promise<string> {
   if (await isWin($)) throw new Error('NOWIN')
   const dir = (await home($)) + '/bin', bin = dir + '/lgvision', ver = dir + '/lgvision.ver'

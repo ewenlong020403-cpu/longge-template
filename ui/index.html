@@ -1312,6 +1312,10 @@ sfb.addEventListener('click',e=>{e.stopPropagation();toggleSafe()});drawSafe();
 const kh=document.createElement('div');kh.className='keyhelp';kh.innerHTML=`<div><h3>龙哥AI剪辑器 · 快捷键</h3><table>
 <tr><td><kbd>空格</kbd></td><td>播放 / 暂停</td></tr>
 <tr><td><kbd>←</kbd><kbd>→</kbd></td><td>一格一格移动（加 <kbd>Shift</kbd> 一次一秒）</td></tr>
+<tr><td><kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd></td><td>倒退 · 暂停 · 播放（多按几下 J / L 越来越快，像 Premiere）</td></tr>
+<tr><td><kbd>↑</kbd><kbd>↓</kbd></td><td>跳到上一个 / 下一个剪接点</td></tr>
+<tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td>跳到开头 / 结尾</td></tr>
+<tr><td><kbd>Q</kbd> <kbd>W</kbd></td><td>把选中的（没选就是播放头底下那段画面）开头 / 结尾剪到播放头，像剪映</td></tr>
 <tr><td><kbd>S</kbd></td><td>在播放头切开画面片段（切完选中不要的那段按 Delete）</td></tr>
 <tr><td><kbd>Delete</kbd></td><td>删除选中的（再按一次改回来）</td></tr>
 <tr><td><kbd>Cmd/Ctrl</kbd><kbd>Z</kbd></td><td>撤销（已经自动改好的也能撤回）</td></tr>
@@ -2672,7 +2676,10 @@ let AISTATE='idle';
 .kybar .sw{width:20px;height:20px;border-radius:6px;cursor:pointer;border:2px solid rgba(255,255,255,.15)}.kybar .sw.on{border-color:var(--gold);box-shadow:0 0 0 2px rgba(245,196,81,.35)}
 .kybar .md{display:flex;gap:5px;overflow-x:auto;max-width:100%;padding-bottom:2px}
 .kybar .md div{flex:none;width:46px;height:62px;border-radius:7px;background:#000 center/cover no-repeat;border:2px solid transparent;cursor:pointer;position:relative}
-.kybar .md div.on{border-color:var(--gold)}.kybar .md div i{position:absolute;left:2px;bottom:1px;font:600 9px var(--mono);font-style:normal;color:#fff;text-shadow:0 1px 2px #000}
+.kybar .md div.on{border-color:var(--gold)}.kybar .md div i{position:absolute;left:0;right:0;bottom:0;padding:8px 3px 2px;font:600 9px/1.15 "PingFang SC","Microsoft YaHei",sans-serif;font-style:normal;color:#fff;text-shadow:0 1px 2px #000;background:linear-gradient(transparent,rgba(0,0,0,.75));border-radius:0 0 5px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kybar .md div em.ppl{position:absolute;right:2px;top:2px;font:700 9px/14px "PingFang SC","Microsoft YaHei",sans-serif;font-style:normal;background:#ff5a5a;color:#fff;border-radius:4px;padding:0 4px}
+.kybar .kwarn{margin:6px 0 2px;padding:8px 10px;border-radius:9px;background:rgba(255,90,90,.12);border:1px solid rgba(255,90,90,.5);color:#ffd2d2;font:12px/1.55 "PingFang SC","Microsoft YaHei",sans-serif}
+.kybar .kwarn b{color:#fff}.kybar .kwarn .op{display:inline-flex;margin-left:2px;color:#fff;border-color:#ff8a8a}
 .kybar .tm{font:600 11px var(--mono);color:var(--gold)}
 .kybar .note{font-size:11px;color:#8a97a6;line-height:1.5}
 .kybar .go{align-self:stretch;text-align:center;padding:7px;border-radius:9px;background:var(--gold);color:#1a1405;font-weight:700;cursor:pointer}
@@ -2709,9 +2716,12 @@ let AISTATE='idle';
     bar.innerHTML=`<div class="kh">✂ 抠像换背景 <small>${KL.length>1?`第 ${SEL+1} / ${KL.length} 段`:''}</small><span class="x" data-x="close">✕</span></div>
       <div class="row"><span class="lb">背景换成</span><span class="op ${k.bg=='blur'?'on':''}" data-bg="blur">模糊背景</span><span class="op ${k.bg=='color'?'on':''}" data-bg="color">纯色</span><span class="op ${k.bg=='media'?'on':''}" data-bg="media">用素材</span></div>
       ${k.bg=='color'?`<div class="row">${SW.map(c=>`<span class="sw ${k.color==c?'on':''}" data-c="${c}" style="background:${c}"></span>`).join('')}<input type="color" value="${k.color||'#00b140'}" style="width:26px;height:22px;border:0;background:none;padding:0;cursor:pointer"></div>`:''}
-      ${k.bg=='media'?(ms.length?`<div class="md">${ms.map(m=>`<div class="${k.media==m.path?'on':''}" data-m="${esc(m.path)}" title="${esc(m.name)}" style="background-image:url('${esc(m.thumb||(/\.(jpe?g|png|webp)$/i.test(m.name)?m.url:''))}')"><i>${/\.(jpe?g|png|webp)$/i.test(m.name)?'图':'影片'}</i></div>`).join('')}</div>`:`<div class="note">素材框里还没有图或影片：先拖进来，或用「📚 素材库」下载一个背景。</div>`):''}
+      ${k.bg=='media'?(ms.length?`<div class="md">${ms.map(m=>`<div class="${k.media==m.path?'on':''}" data-m="${esc(m.path)}" title="${esc(m.name)}" style="background-image:url('${esc(m.thumb||(/\.(jpe?g|png|webp)$/i.test(m.name)?m.url:''))}')">${(window.PPL||{})[m.path]>0?'<em class="ppl">有人</em>':''}<i>${esc(m.name.replace(/\.[^.]+$/,''))}</i></div>`).join('')}</div>${(window.PPL||{})[k.media]>0?`<div class="kwarn">⚠ 这个背景里也有人，抠完画面会变成<b>两个人</b>。请换一个没有人的素材（空景、风景、图卡），或 <span class="op" data-bg="blur">改用模糊背景</span></div>`:''}`:`<div class="note">素材框里还没有图或影片：先拖进来，或用「📚 素材库」下载一个背景。</div>`):''}
       <div class="row"><span class="lb">时间 <span class="tm">${f1(k.s)} – ${f1(k.e)}</span></span><span class="op" data-x="s">⇤ 这里开始</span><span class="op" data-x="e">这里结束 ⇥</span><span class="op" data-x="all">整片</span><span class="op" data-x="del">🗑 拿掉</span></div>
       <div class="note">${KDIRTY?'改好了：一停手自动出新草稿（抠像要多花一点时间）':'下一版草稿会套上；导出成片会用更细的边缘再抠一次'}</div>`}
+  /* 插件数好每个素材里有几个人：背景里有人会变「两个人」，挑的时候就提醒 */
+  window.PPL=window.PPL||{};const _hk=handle;handle=function(ev){if(ev.type=='keyppl'){PPL[ev.media]=+ev.ppl||0;if(bar.classList.contains('on'))draw();return}return _hk(ev)};
+  bar.addEventListener('click',e=>{const m0=e.target.closest('[data-m]');if(m0&&(window.PPL||{})[m0.dataset.m]>0)toast('⚠ 这个素材里有人，当背景会变成两个人：建议换一个没有人的');},true);
   bar.addEventListener('click',e=>{e.stopPropagation();const x=e.target.closest('[data-x]'),bg=e.target.closest('[data-bg]'),c=e.target.closest('[data-c]'),m=e.target.closest('[data-m]');const k=KL[SEL];
     if(x&&x.dataset.x=='close'){bar.classList.remove('on');return}
     if(x&&x.dataset.x=='new'){const d=D();if(!d){toast('等第一版预览出来再抠像');return}KL.push({s:0,e:+d.toFixed(2),bg:'blur'});SEL=KL.length-1;changed();toast('整支片都抠：要只抠一段，用「这里开始 / 这里结束」');return}
@@ -3059,6 +3069,159 @@ requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
   lanes.addEventListener('pointermove',e=>{if(e.buttons){return}const el=e.target.closest&&e.target.closest('.lane .it');const it=el&&ALL.find(a=>a.el===el);
     if(!it||!it.kind){clr();return}if(cur!==el){clr();cur=el}const z=zoneOf(it,e.clientX);el.classList.add('hov');el.classList.toggle('zl',z=='l');el.classList.toggle('zr',z=='r')});
   lanes.addEventListener('pointerleave',clr);
+})();
+</script>
+<script>
+/* 专业剪辑快捷键：J/K/L 穿梭播放、↑↓ 剪接点、Home/End、Q/W 剪到播放头 */
+(function(){let shut=0,rid=0,lastT=0;
+  function stopRev(){if(rid){clearInterval(rid);rid=0}}
+  /* 倒退：每 50 毫秒往回跳一点（影片不能真的倒着播） */
+  function rev(){if(!shut||shut>0){stopRev();return}const now=performance.now(),dt=lastT?(now-lastT)/1000:0;lastT=now;const t=Math.max(0,nowT()+shut*dt);seekTo(t);followPh(t);if(t<=0){shut=0;stopRev()}}
+  function badge(t){if(typeof toast=='function')toast(t)}
+  function cuts(){const P=new Set([0,+DUR.toFixed(2)]);segLive().forEach(a=>{P.add(+a.s.toFixed(2));P.add(+a.e.toFixed(2))});return [...P].sort((a,b)=>a-b)}
+  function under(t){if(SEL&&SEL.el.isConnected&&t>SEL.s+.05&&t<SEL.e-.05)return SEL;return segLive().find(a=>t>a.s+.05&&t<a.e-.05)}
+  function trimTo(side){if(!hasVideo)return;if(!v.paused)v.pause();const t=nowT(),it=under(t);
+    if(!it){badge(SEL?'播放头要在选中那段的中间，才能剪到这里':'播放头底下没有画面片段');return}
+    const MIN=.2;if(side=='s'){if(it.e-t<MIN)return;it.s=t}else{if(t-it.s<MIN)return;it.e=t}
+    place(it);const x=getEdit(it);x.n.s=it.s;x.n.e=it.e;dropIfSame(x);refreshEdit(it);select(it);listMarks();updCount();snd.kick(1.25,.55);
+    badge(side=='s'?'✂ 开头剪到播放头（Cmd/Ctrl+Z 可以撤销）':'✂ 结尾剪到播放头（Cmd/Ctrl+Z 可以撤销）')}
+  window.__trimTo=trimTo;
+  addEventListener('keydown',e=>{if(/TEXTAREA|INPUT|SELECT/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;const k=e.key;
+    if(k=='k'||k=='K'){e.preventDefault();shut=0;stopRev();if(hasVideo){v.pause();v.playbackRate=1}return}
+    if(k=='l'||k=='L'){e.preventDefault();if(!hasVideo)return;stopRev();shut=shut>0?Math.min(shut*2,4):1;v.playbackRate=shut;v.play().catch(()=>{});badge('▶ '+shut+'×');return}
+    if(k=='j'||k=='J'){e.preventDefault();if(!hasVideo)return;v.pause();v.playbackRate=1;shut=shut<0?Math.max(shut*2,-4):-1;badge('◀ 倒退 '+(-shut)+'×');if(!rid){lastT=0;rid=setInterval(rev,50)}return}
+    if(k=='Home'||k=='End'){e.preventDefault();if(hasVideo&&!v.paused)v.pause();const t=k=='Home'?0:Math.max(0,DUR-.03);seekTo(t);followPh(t);return}
+    if(k=='ArrowUp'||k=='ArrowDown'){e.preventDefault();if(hasVideo&&!v.paused)v.pause();const t=nowT(),C=cuts();const n=k=='ArrowDown'?C.find(c=>c>t+.02):[...C].reverse().find(c=>c<t-.02);if(n!=null){const tt=Math.min(n,DUR-.03);seekTo(tt);followPh(tt)}return}
+    if(k=='q'||k=='Q'){e.preventDefault();trimTo('s');return}
+    if(k=='w'||k=='W'){e.preventDefault();trimTo('e');return}});
+  /* 用其它方式播放（空白键、按钮）时，把 J/L 的速度归零 */
+  v.addEventListener('pause',()=>{if(shut>0){shut=0;v.playbackRate=1}});
+})();
+</script>
+<style>
+/* 选中东西时右边显示它的属性和常用按钮（像剪映右边的面板） */
+.side.r .insp{display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px;padding:12px;border-radius:14px;background:rgba(255,255,255,.035);border:1px solid var(--line2);box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.side.r .insp.on{display:grid}
+.insp .ih{grid-column:1/-1;display:flex;align-items:center;gap:8px;font:600 12px/1.2 "PingFang SC","Microsoft YaHei",sans-serif;color:var(--tx3);letter-spacing:.04em}
+.insp .ih i{width:8px;height:8px;border-radius:2px;flex:none}
+.insp .nm{grid-column:1/-1;font:700 14px/1.3 "PingFang SC","Microsoft YaHei",sans-serif;color:#eef3f8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.insp .kv{grid-column:1/-1;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font:12px/1.5 var(--mono);color:#c9d3de;padding:8px 10px;border-radius:9px;background:rgba(255,255,255,.03)}
+.insp .kv b{font:600 12px/1.5 "PingFang SC","Microsoft YaHei",sans-serif;color:var(--tx3)}
+.insp>button{height:34px;display:flex;align-items:center;justify-content:center;gap:6px;font:600 13px/1 "PingFang SC","Microsoft YaHei",sans-serif;border-radius:9px;border:1px solid var(--line2);padding:0 10px;color:#d6dee8;background:rgba(255,255,255,.03);cursor:pointer}
+.insp>button:hover{border-color:var(--gold);color:#fff;background:rgba(245,196,81,.08)}
+.insp>button kbd{font:700 10px/16px var(--mono);padding:0 4px;border-radius:4px;border:1px solid var(--line2);color:var(--tx3)}
+.insp>button.dl{grid-column:1/-1;color:#ffb4b4}
+.insp>button.dl:hover{border-color:#ff6b6b;background:rgba(255,90,90,.1)}
+.insp>button.dl.on{background:#ff5a5a;border-color:#ff5a5a;color:#fff}
+/* 选中片段时，上面的实时字幕先收起来，卡片才放得下 */
+.side.r.hasinsp>.pv,.side.r.hasinsp>.now,.side.r.hasinsp>.nx,.side.r.hasinsp>.meta,.side.r.hasinsp>.h{display:none}
+.side.r.hasinsp .insp{margin-top:0}
+</style>
+<script>
+(function(){const side=document.querySelector('.side.r');if(!side)return;const box=document.createElement('div');box.className='insp';side.appendChild(box);
+  const COL={seg:'#8aa',sf:'var(--blue)',mo:'var(--pink)'},TT={seg:'选中的画面片段',sf:'选中的音效',mo:'选中的动效'};
+  const f=t=>{t=Math.max(0,t);const m=Math.floor(t/60),s=t-m*60;return String(m).padStart(2,'0')+':'+s.toFixed(2).padStart(5,'0')};
+  let sig='',playEnd=-1;
+  function draw(){const it=SEL&&SEL.el.isConnected&&COL[SEL.kind]?SEL:null;
+    if(!it){if(box.classList.contains('on')){box.classList.remove('on');side.classList.remove('hasinsp');sig=''}return}
+    const x=EDITS.find(y=>y.it===it&&!y.sent),del=!!(x&&x.del),src=String(it.src||'').split(/[\\/]/).pop().replace(/\.[^.]+$/,'');
+    const g=[it.kind,it.o.t,it.s.toFixed(2),it.e.toFixed(2),del,src].join('|');if(g===sig&&box.classList.contains('on'))return;sig=g;
+    const nm=it.kind=='seg'?(src||it.o.t):it.o.t;
+    let kv=`<b>位置</b><span>${f(it.s)} → ${f(it.e)}</span><b>长度</b><span>${(it.e-it.s).toFixed(2)} 秒</span>`;
+    if(it.kind=='seg'){const si=srcT(it,it.s),so=srcT(it,it.e);kv+=`<b>原素材</b><span>${f(si)} → ${f(so)}</span>`}
+    box.innerHTML=`<div class="ih"><i style="background:${COL[it.kind]}"></i>${TT[it.kind]}</div><div class="nm" title="${nm.replace(/"/g,'&quot;')}"></div><div class="kv">${kv}</div>
+      <button data-x="play">▶ 播放这段</button><button data-x="go">⇤ 跳到开头</button>
+      <button data-x="q" title="把播放头前面的部分剪掉">剪掉前面 <kbd>Q</kbd></button><button data-x="w" title="把播放头后面的部分剪掉">剪掉后面 <kbd>W</kbd></button>
+      ${it.kind!='seg'?'<button data-x="l">← 往前 0.1 秒</button><button data-x="r">往后 0.1 秒 →</button>':''}
+      <button class="dl${del?' on':''}" data-x="del">${del?'↺ 已标成删除 · 点一下改回来':'🗑 删除这段'} <kbd>Delete</kbd></button>
+`;
+    box.querySelector('.nm').textContent=nm;box.classList.add('on');side.classList.add('hasinsp')}
+  setInterval(draw,150);
+  box.addEventListener('pointerdown',e=>e.stopPropagation());
+  box.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!SEL)return;const it=SEL,k=b.dataset.x;
+    if(k=='play'){seekTo(it.s);followPh(it.s);playEnd=it.e;v.play().catch(()=>{})}
+    else if(k=='go'){if(!v.paused)v.pause();seekTo(it.s);followPh(it.s)}
+    else if(k=='q'||k=='w'){window.__trimTo&&window.__trimTo(k=='q'?'s':'e')}
+    else if(k=='l'||k=='r'){const d=k=='l'?-.1:.1,L=it.e-it.s,s0=Math.max(0,Math.min(DUR-L,it.s+d));it.s=s0;it.e=s0+L;place(it);const x=getEdit(it);x.n.s=it.s;x.n.e=it.e;dropIfSame(x);refreshEdit(it);listMarks();updCount()}
+    else if(k=='del'){dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true}))}
+    sig='';draw()});
+  /* 「播放这段」播到结尾自己停 */
+  v.addEventListener('timeupdate',()=>{if(playEnd>=0&&nowT()>=playEnd-.03){v.pause();playEnd=-1}});
+  v.addEventListener('pause',()=>{playEnd=-1});
+})();
+</script>
+<style>
+/* 示波器（像达芬奇）：看画面太暗太亮、有没有偏色、肤色对不对 */
+.vsc{margin:0 0 12px}
+.vsc .vh{display:flex;align-items:center;gap:4px;margin-bottom:6px}
+.vsc .vh b{font:600 12px/1 "PingFang SC","Microsoft YaHei",sans-serif;color:var(--tx3);margin-right:auto;letter-spacing:.04em}
+.vsc .vh span{font:600 11px/22px "PingFang SC","Microsoft YaHei",sans-serif;padding:0 8px;border-radius:6px;border:1px solid var(--line2);color:#aab6c3;cursor:pointer}
+.vsc .vh span.on{background:var(--gold);border-color:var(--gold);color:#1a1204}
+.vsc canvas{width:100%;height:118px;display:block;border-radius:8px;background:#05070a;border:1px solid var(--line)}
+.vsc.off canvas,.vsc.off .vt{display:none}
+.vsc .vt{font:12px/1.5 "PingFang SC","Microsoft YaHei",sans-serif;color:var(--tx3);margin-top:6px;min-height:18px}
+.vsc .vt em{font-style:normal;color:#ffb4b4}.vsc .vt i{font-style:normal;color:#9be7b0}
+</style>
+<script>
+(function(){const G=document.getElementById('grade');if(!G||typeof v=='undefined'||!v)return;
+  const box=document.createElement('div');box.className='vsc';
+  box.innerHTML='<div class="vh"><b>示波器</b><span data-m="luma" title="亮度波形：越上面越亮，碰到顶就是过曝、贴到底就是死黑">亮度</span><span data-m="rgb" title="RGB 分量：红绿蓝三条高度差不多 = 没偏色">RGB</span><span data-m="vec" title="向量：离中心越远越鲜艳；脸的颜色应该落在那条金色肤色线附近">向量</span><span data-m="off">关</span></div><canvas width="560" height="236"></canvas><div class="vt"></div>';
+  G.insertBefore(box,G.children[1]);
+  const cv=box.querySelector('canvas'),cx=cv.getContext('2d'),vt=box.querySelector('.vt');
+  let MODE=localStorage.getItem('lg_scope')||'luma';
+  function setMode(m){MODE=m;localStorage.setItem('lg_scope',m);box.classList.toggle('off',m=='off');box.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('on',x.dataset.m==m));last=0}
+  box.addEventListener('click',e=>{const x=e.target.closest('[data-m]');if(x)setMode(x.dataset.m)});box.addEventListener('pointerdown',e=>e.stopPropagation());
+  /* 取样：画小一张（套上现在的调色），读像素。网页直接读本机影片会被浏览器锁住 → 改用插件小通道开一份一样的影片来读 */
+  const sc=document.createElement('canvas'),sx=sc.getContext('2d',{willReadFrequently:true});let sv=null,svSrc='',tainted=false;
+  function source(){if(!tainted)return v;const want=window.__viaBridge?window.__viaBridge(v.currentSrc||v.src):'';if(!want||want===(v.currentSrc||v.src))return null;
+    if(!sv){sv=document.createElement('video');sv.muted=true;sv.playsInline=true;sv.preload='auto';sv.crossOrigin='anonymous';sv.style.display='none';document.body.appendChild(sv)}
+    if(svSrc!==want){svSrc=want;sv.src=want}
+    if(sv.readyState>=2&&Math.abs(sv.currentTime-v.currentTime)>(v.paused?.02:.25))sv.currentTime=v.currentTime;return sv.readyState>=2?sv:null}
+  function grab(){const src=source();if(!src||!(src.videoWidth>0))return null;const vw=src.videoWidth,vh=src.videoHeight,k=Math.min(1,(MODE=='vec'?180:320)/Math.max(vw,vh));
+    const w=Math.max(8,Math.round(vw*k)),h=Math.max(8,Math.round(vh*k));/* 波形要多一点取样才细 */if(sc.width!==w||sc.height!==h){sc.width=w;sc.height=h}
+    sx.filter=v.style.filter||'none';sx.drawImage(src,0,0,w,h);sx.filter='none';
+    try{return sx.getImageData(0,0,w,h)}catch(e){if(!tainted){tainted=true}return null}}
+  const W=cv.width,H=cv.height;
+  function grid(){cx.fillStyle='#05070a';cx.fillRect(0,0,W,H);cx.strokeStyle='rgba(255,255,255,.07)';cx.lineWidth=1;cx.font='600 15px ui-monospace,Menlo,monospace';cx.fillStyle='rgba(255,255,255,.28)';
+    if(MODE=='vec')return;for(const q of [0,25,50,75,100]){const y=Math.round(H-BOT-(H-TOP-BOT)*q/100)+.5;cx.beginPath();cx.moveTo(0,y);cx.lineTo(W,y);cx.stroke();cx.fillText(String(q),4,q==0?y-3:y+14)}}
+  /* 像真的示波器：每个像素在它的位置「亮一点」，叠起来就是发光的波形（不会一格一格） */
+  const TOP=16,BOT=6;let BUF=null;
+  function plotCols(img,ch,x0,x1,col){const {data,width:w,height:h}=img,cw=x1-x0,ph=H-TOP-BOT;if(!BUF||BUF.length!==W*H)BUF=new Float32Array(W*H);const B=BUF;B.fill(0);
+    for(let y=0;y<h;y++){const j=((y*37)%97)/97;for(let x=0;x<w;x++){const i=(y*w+x)*4;const val=ch<0?(.2126*data[i]+.7152*data[i+1]+.0722*data[i+2]):data[i+ch];
+      const px=Math.min(x1-1,x0+Math.floor((x+j)/w*cw)),py=Math.round(H-BOT-val/255*ph);B[py*W+px]+=1}}
+    const id=cx.getImageData(x0,0,cw,H),d=id.data,[cr,cg,cb]=col,k=2.2*w*h/(cw*ph);
+    for(let y=0;y<H;y++)for(let x=0;x<cw;x++){const a=B[y*W+x0+x];if(!a)continue;const t=1-Math.exp(-a*1.6/k);const o=(y*cw+x)*4;d[o]=Math.min(255,d[o]+cr*t);d[o+1]=Math.min(255,d[o+1]+cg*t);d[o+2]=Math.min(255,d[o+2]+cb*t)}
+    cx.putImageData(id,x0,0)}
+  function vec(img){const {data}=img,R=H/2-10,X0=W/2,Y0=H/2;
+    cx.strokeStyle='rgba(255,255,255,.12)';cx.beginPath();cx.arc(X0,Y0,R,0,Math.PI*2);cx.stroke();cx.beginPath();cx.arc(X0,Y0,R*.5,0,Math.PI*2);cx.stroke();
+    cx.beginPath();cx.moveTo(X0-R,Y0);cx.lineTo(X0+R,Y0);cx.moveTo(X0,Y0-R);cx.lineTo(X0,Y0+R);cx.stroke();
+    /* 肤色线：约 123° */const a=-123*Math.PI/180;cx.strokeStyle='rgba(245,196,81,.75)';cx.lineWidth=1.5;cx.beginPath();cx.moveTo(X0,Y0);cx.lineTo(X0+Math.cos(a)*R,Y0+Math.sin(a)*R);cx.stroke();cx.lineWidth=1;
+    cx.fillStyle='rgba(245,196,81,.85)';cx.font='600 14px "PingFang SC",sans-serif';cx.fillText('肤色',X0+Math.cos(a)*R-6,Y0+Math.sin(a)*R-6);
+    const lb=[['R',255,0,0],['G',0,255,0],['B',0,0,255],['Y',255,255,0],['C',0,255,255],['M',255,0,255]];cx.font='700 12px ui-monospace,Menlo,monospace';cx.fillStyle='rgba(255,255,255,.35)';
+    for(const [n,r,g,b] of lb){const u=-.1146*r-.3854*g+.5*b,vv=.5*r-.4542*g-.0458*b;cx.fillText(n,X0+u/128*R*.85-4,Y0-vv/128*R*.85+4)}
+    cx.fillStyle='rgba(255,255,255,.3)';cx.font='600 12px "PingFang SC",sans-serif';cx.fillText('放大 2×',W-58,H-8);const Z=2;
+    for(let i=0;i<data.length;i+=4){const r=data[i],g=data[i+1],b=data[i+2],u=-.1146*r-.3854*g+.5*b,vv=.5*r-.4542*g-.0458*b;const px=X0+u/128*R*.85*Z,py=Y0-vv/128*R*.85*Z;if((px-X0)**2+(py-Y0)**2>R*R)continue;cx.fillStyle=`rgba(${Math.min(255,r*1.3)|0},${Math.min(255,g*1.3)|0},${Math.min(255,b*1.3)|0},.6)`;cx.fillRect(px,py,2,2)}}
+  /* 给新手看的一句话 */
+  function verdict(img){const {data}=img,n=data.length/4;let hi=0,lo=0,sr=0,sg=0,sb=0,sl=0;const hist=new Uint32Array(256);
+    for(let i=0;i<data.length;i+=4){const r=data[i],g=data[i+1],b=data[i+2],l=.2126*r+.7152*g+.0722*b;sl+=l;hist[l|0]++;if(l>=250)hi++;if(l<=5)lo++;sr+=r;sg+=g;sb+=b}
+    const pct=q=>{let c=0;for(let i=0;i<256;i++){c+=hist[i];if(c>=n*q)return i}return 255},p95=pct(.95),p05=pct(.05);
+    const out=[],ph=hi/n*100,pl=lo/n*100,ml=sl/n;
+    if(ph>3)out.push(`<em>亮部过曝 ${ph.toFixed(0)}%</em>（波形碰到顶，白掉没细节）`);if(pl>8)out.push(`<em>暗部死黑 ${pl.toFixed(0)}%</em>`);
+    /* 像调色师那样看：连最亮的 5% 都不够亮 = 偏暗；连最暗的 5% 都发灰 = 偏亮 / 雾雾的 */
+    if(ml<70||p95<150)out.push('<em>整体偏暗</em>，亮度往右拉一点');else if(ml>185||p05>95)out.push('<em>整体偏亮 / 发灰</em>，亮度往左或对比加一点');
+    const m=(sr+sg+sb)/3/n,dr=(sr/n-m),db=(sb/n-m);if(db>10)out.push('<em>偏蓝</em>，色温往右（暖）');else if(dr>14)out.push('<em>偏红 / 偏暖</em>，色温往左一点');
+    vt.innerHTML=out.length?out.join(' · '):'<i>✓ 亮度和颜色都正常</i>'}
+  let last=0,lt=-1,lf='';
+  function loop(){if(MODE=='off'||!hasVideo||document.visibilityState!='visible')return;const now=performance.now();if(now-last<(v.paused?250:120))return;
+    const f=v.style.filter||'',t=v.currentTime;if(v.paused&&t===lt&&f===lf&&now-last<1500)return;last=now;
+    if(!G.offsetParent)return;const img=grab();if(!img){if(tainted&&!sv)vt.textContent='示波器要等插件连上才看得到';return}lt=t;lf=f;
+    grid();if(MODE=='luma')plotCols(img,-1,0,W,[215,245,225]);else if(MODE=='rgb'){const w3=Math.floor(W/3);plotCols(img,0,0,w3-2,[255,70,70]);plotCols(img,1,w3+1,2*w3-1,[70,235,110]);plotCols(img,2,2*w3+2,W,[80,140,255])}else vec(img);
+    verdict(img)}
+  setMode(MODE);setInterval(loop,60);   // 看不到画面时不算（省电）
+  /* 播放 / 暂停时小通道那份影片跟着 */
+  v.addEventListener('play',()=>{if(sv){sv.currentTime=v.currentTime;sv.playbackRate=v.playbackRate;sv.play().catch(()=>{})}});
+  v.addEventListener('pause',()=>{if(sv){sv.pause();sv.currentTime=v.currentTime}});
+  v.addEventListener('seeked',()=>{if(sv)sv.currentTime=v.currentTime;last=0});
 })();
 </script>
 </body>
