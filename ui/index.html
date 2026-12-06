@@ -4023,5 +4023,33 @@ body:has(.frp.on) .frame video{filter:brightness(.4)}
   window.__hist={open,close,draw,describe,back,fwd,get on(){return box.classList.contains('on')}};
 })();
 </script>
+<style>
+/* 修：画面没声音 —— 静音播放时画面右上角提示，点一下开声音 */
+.mutb{position:absolute;right:10px;bottom:10px;z-index:9;display:none;align-items:center;gap:7px;padding:4px 12px 4px 5px;border-radius:99px;background:rgba(12,15,20,.88);border:1px solid rgba(242,196,109,.7);color:#f5d58c;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.45)}
+.mutb.on{display:inline-flex;animation:popIn .16s ease-out}.mutb:hover{background:rgba(30,24,10,.95);color:#fff}
+.mutb .i3{width:22px;height:22px}
+</style>
+<script>
+/* ================= 修：学员说「画面没声音」 =================
+   预览影片一开始要静音才能自己播放；以前只有点 ▶ 或点画面才会开声音，按空白键、J/K/L、「播放这段」、照字幕剪的空白键播的都还是静音，画面上也看不出来。
+   现在：只要是你自己按了播放（滑鼠 / 键盘），就自动开声音；你自己按 M 静音的才保持静音；静音在播时右上角会显示「静音中 · 点一下开声音」。 */
+(function(){
+  if(typeof v=='undefined'||!v)return;
+  let USERMUTE=false;
+  addEventListener('keydown',e=>{if(/TEXTAREA|INPUT/.test(e.target.tagName))return;if(e.key=='m'||e.key=='M')setTimeout(()=>{USERMUTE=v.muted;draw()},0)});
+  const fr=document.getElementById('frame');
+  const b=document.createElement('div');b.className='mutb';b.title='现在是静音 · 点一下打开声音（M 键也可以开关）';
+  b.innerHTML='<span class="i3" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#2a1a05" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg></span>点一下开声音';
+  if(fr)fr.appendChild(b);
+  function draw(){b.classList.toggle('on',!!(hasVideo&&!v.paused&&v.muted&&!document.querySelector('.frame.srcon')))}
+  function unmute(){USERMUTE=false;v.muted=false;if(v.volume<.05)v.volume=1;draw()}
+  b.addEventListener('pointerdown',e=>e.stopPropagation());
+  b.addEventListener('click',e=>{e.stopPropagation();e.preventDefault();unmute();if(v.paused)v.play().catch(()=>{});toast('🔊 已打开声音')});
+  /* 你自己按的播放（刚有滑鼠或键盘动作）→ 开声音；网页自己开始播的（刚载入预览）维持静音，右上角提示 */
+  v.addEventListener('play',()=>{const ua=navigator.userActivation;if(v.muted&&!USERMUTE&&ua&&ua.isActive)v.muted=false;draw()});
+  ['pause','volumechange','playing','emptied','loadeddata'].forEach(t=>v.addEventListener(t,draw));
+  window.__snd={draw,unmute,get userMute(){return USERMUTE},get badge(){return b.classList.contains('on')}};
+})();
+</script>
 </body>
 </html>
