@@ -31,6 +31,7 @@ function useProject(d: string, fresh = true) {
 }
 // 「新剪一支」交给 AI 的素材：AI 会在素材旁边建项目资料夹 → 插件自己去那里找（不靠 AI 的指令长什么样）
 let jobFiles: string[] = [], jobAt = 0, lastSrc = ''
+let pickedAt = 0                                   // 用户自己在工作台换影片的时间：之前写的别支不会把他拉走
 // ---------- 授权门槛：没付费打不开工作台；只显示用授权模板剪的项目 ----------
 type Gate = { ok: boolean; templates: { id: string; name: string }[] }
 let gate: () => Gate = () => ({ ok: false, templates: [] })
@@ -283,7 +284,7 @@ async function discover($: any, cmd: string) {
   if (projects.size && !(jobAt && bt > jobAt)) {
     const cur = [...projects][0]
     const cst = await $.fs.stat(cur + '/timeline.json').catch(() => null)
-    if (!(bt > (cst ? cst.mtimeMs : 0) && Date.now() - bt < 120000)) return
+    if (!(bt > (cst ? cst.mtimeMs : 0) && bt > pickedAt && Date.now() - bt < 120000)) return
   }
   await claim($, best)
   if (await okProject($, best)) useProject(best)
@@ -368,6 +369,7 @@ async function projOp($: any, raw: string) {
     if (autoBusy) { emit($, { type: 'projects', list: L, t: Date.now(), wait: '正在出草稿，出完就换过去…' }); await flush($) }
     for (let k = 0; k < 1200 && autoBusy; k++) await $.clock.sleep(250)
     autoNext = null; jobAt = 0                     // 自己换的：AI 之后在别的项目动作，不会被拉回去
+    pickedAt = Date.now()                          // 自己换回来的：刚才 AI 写过的那支不会再把你拉走
     holdFlush = true
     useProject(d, true)                            // 新的一份事件：轨道、预览、调色都换成这个项目的
     if (!projects.has(d)) { projects.clear(); projects.add(d) }
