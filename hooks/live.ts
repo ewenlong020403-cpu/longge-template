@@ -15,7 +15,7 @@ let events: Ev[] = []
 let dur = 0
 let step = -1
 // 素材、进度、版本、预览影片这几种「状态」事件一定要留着：剪很多次以后旧事件会被切掉，不留的话重开面板素材框变空、进度变 0、换素材找不到档、画面变黑
-const PIN = new Set(['media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur', 'capfont', 'capbehind', 'preview', 'srcpreview', 'key', 'bmask', 'strip', 'wave', 'loud', 'keyppl'])   // 缩图、波形、响度、背景有人：每个档只送一次，要钉住，不然事件一多就被挤掉，晚开的面板会看不到
+const PIN = new Set(['projects', 'media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur', 'capfont', 'capbehind', 'preview', 'srcpreview', 'key', 'bmask', 'strip', 'wave', 'loud', 'keyppl'])   // 缩图、波形、响度、背景有人：每个档只送一次，要钉住，不然事件一多就被挤掉，晚开的面板会看不到
 const pinned = new Map<string, Ev>()
 const seen = new Map<string, string>()          // 每个剪辑决定的指纹，避免重复
 const mtimes = new Map<string, number>()        // 盯着的文件上次改动时间
@@ -75,6 +75,8 @@ function withPinned(): Ev[] {
 
 let savedProj = ''
 async function flush($: any) {
+  if (!booted) return                              // 还没开工（授权没确认）：不要用空项目盖掉 live.js
+  if (holdFlush) return                           // 换项目中：整批准备好再一次写出去（面板才会直接摆好、不重播动画）
   if (writing) { dirty = true; return }
   writing = true
   try {
@@ -94,7 +96,7 @@ async function flush($: any) {
       } catch {}
       if (!moved) await $.fs.write(hd + '/live.js', txt)
       const cur = [...projects][0]   // 记住最后剪的项目：Claude 重开或插件重载后接着显示它
-      if (cur && cur !== savedProj) { savedProj = cur; await $.fs.write((await home($)) + '/project.txt', cur) }
+      if (cur && cur !== savedProj) { savedProj = cur; await $.fs.write((await home($)) + '/project.txt', cur); void noteRecent($, cur).catch(() => {}) }
     } while (dirty)
   } catch (err) {
     $.ui.log('longge-live: 写不了 live.js ' + String(err), { to: 'debug' })
@@ -275,6 +277,95 @@ async function discover($: any, cmd: string) {
   if (projects.size && !(jobAt && bt > jobAt)) return
   await claim($, best)
   if (await okProject($, best)) useProject(best)
+}
+// ---------- 切换影片：工作台列出最近剪过的项目，点一下换过去（像剪映首页的「草稿」） ----------
+// 记在 ~/.longge-live/recent.json；再加上这些项目旁边、同一层用开通模板剪的项目
+async function recentDirs($: any): Promise<string[]> {
+  try { const a = JSON.parse(String(await $.fs.read((await home($)) + '/recent.json'))); return Array.isArray(a) ? a.map(String) : [] } catch { return [] }
+}
+async function noteRecent($: any, d: string) {
+  if (!d) return
+  const a = (await recentDirs($)).filter(x => x !== d); a.unshift(d)
+  await $.fs.write((await home($)) + '/recent.json', JSON.stringify(a.slice(0, 30)))
+}
+async function quietOk($: any, d: string) {      // 不跳提示的 okProject：只列开通模板剪的项目
+  if (!gate().ok || !d) return false
+  const id = String(await $.fs.read(d + MARKER).catch(() => '')).trim()
+  return tplOk(id) && await $.fs.stat(d + '/timeline.json').then(() => true).catch(() => false)
+}
+async function projVideo($: any, d: string): Promise<{ p: string, t: number }> {
+  let best = { p: '', t: 0 }
+  for (const dir of [d, ...OUT_DIRS.map(x => d + '/' + x)]) {
+    for (const it of await $.fs.list(dir).catch(() => [])) {
+      if (it.kind === 'dir' || !VID_RE.test(it.name) || String(it.name).startsWith('.')) continue
+      const st = await $.fs.stat(dir + '/' + it.name).catch(() => null)
+      if (st && st.size > 2048 && st.mtimeMs > best.t) best = { p: dir + '/' + it.name, t: st.mtimeMs }
+    }
+  }
+  if (!best.p) { const f = await firstSource($, d).catch(() => ''); if (f) best = { p: f, t: 0 } }
+  return best
+}
+async function projThumb($: any, p: string, t: number): Promise<string> {
+  if (!p) return ''
+  const dir = (await home($)) + '/thumbs', out = dir + '/p' + hashStr(p + '|' + t) + '.jpg'
+  if (await $.fs.stat(out).catch(() => null)) return fileUrl(out)
+  try {
+    await $.fs.write(dir + '/.keep', '')
+    const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-ss', '1', '-i', p, '-frames:v', '1', '-vf', 'scale=240:-2', out])
+    if (r.exitCode === 0 && await $.fs.stat(out).catch(() => null)) return fileUrl(out)
+  } catch {}
+  return ''
+}
+async function projectList($: any) {
+  const cur = [...projects][0] || ''
+  const rec = await recentDirs($)
+  const cands: string[] = []
+  const add = (d: string) => { d = String(d || '').replace(/[\\/]+$/, ''); if (d && !cands.includes(d)) cands.push(d) }
+  add(cur); rec.forEach(add)
+  for (const d of [cur, ...rec.slice(0, 6)]) {          // 旁边同一层的项目（以前剪的、还没记进清单的）
+    if (!d) continue
+    for (const it of (await $.fs.list(dirOf(d)).catch(() => [])).slice(0, 80)) if (it.kind === 'dir' && !String(it.name).startsWith('.')) add(dirOf(d) + '/' + it.name)
+  }
+  const out: any[] = []
+  for (const d of cands.slice(0, 60)) {
+    if (!(await quietOk($, d))) continue
+    let at = 0
+    for (const f of ['timeline.json', 'layout.json', 'captions.json']) { const st = await $.fs.stat(d + '/' + f).catch(() => null); if (st && st.mtimeMs > at) at = st.mtimeMs }
+    const vd = await projVideo($, d)
+    out.push({ dir: d, name: base(d), at: Math.max(at, vd.t), thumb: '', vp: vd.p, vt: vd.t, cur: d === cur })
+  }
+  out.sort((a, b) => (b.cur ? 1 : 0) - (a.cur ? 1 : 0) || b.at - a.at)
+  const L = out.slice(0, 12)
+  for (const x of L) { x.thumb = await projThumb($, x.vp, x.vt); delete x.vp; delete x.vt }
+  return L
+}
+let switching = false
+async function projOp($: any, raw: string) {
+  let P: any = {}
+  try { P = JSON.parse(raw) } catch { return }
+  if (P.key !== BKEY || !gate().ok) return
+  const send = async (extra: any = {}) => { emit($, { type: 'projects', list: await projectList($), t: Date.now(), ...extra }); await flush($) }
+  if (P.projop === 'list') return send()
+  if (P.projop !== 'switch') return
+  const d = String(P.dir || '').replace(/[\\/]+$/, '')
+  if (!d || switching) return
+  if (projects.has(d)) return send({ ok: base(d) })
+  const L = await projectList($)
+  if (!L.some(x => x.dir === d)) { emit($, { type: 'projects', list: L, t: Date.now(), fail: '这个项目不在清单里（被移走了？）' }); await flush($); return }
+  switching = true
+  try {
+    // 正在出草稿 / 导出：等它出完再换，免得出到一半写进另一个项目
+    if (autoBusy) { emit($, { type: 'projects', list: L, t: Date.now(), wait: '正在出草稿，出完就换过去…' }); await flush($) }
+    for (let k = 0; k < 1200 && autoBusy; k++) await $.clock.sleep(250)
+    autoNext = null; jobAt = 0                     // 自己换的：AI 之后在别的项目动作，不会被拉回去
+    holdFlush = true
+    useProject(d, true)                            // 新的一份事件：轨道、预览、调色都换成这个项目的
+    if (!projects.has(d)) { projects.clear(); projects.add(d) }
+    autoQuick = true                               // 换过去的项目直接摆好，不重播一遍剪辑动画
+    try { await rescan($).catch(() => {}) } finally { autoQuick = false; holdFlush = false }
+    await noteRecent($, d).catch(() => {})
+    await send({ ok: base(d) })
+  } finally { switching = false }
 }
 // 浏览器播不出来的影片（ProRes、Windows 上的 HEVC、怪格式）→ 转一份一定播得出来的 H.264 小档给面板看
 const proxyBusy = new Set<string>()
@@ -461,6 +552,7 @@ async function readClipboard($: any): Promise<string> {
 
 // ---------- 打开窗口：交给系统去开（不挂在 Claude 底下，所以不会跟着消失），并放一个「龙哥AI剪辑器」图标 ----------
 async function openWindow($: any): Promise<string> {
+  await ensureBoot($)
   const dir = await home($)
   const root = $.plugin.root
   await $.fs.write(dir + '/index.html', await $.fs.read(root + '/ui/index.html'))
@@ -1078,6 +1170,7 @@ async function onEdits($: any, raw: string) {
   if (/^\s*\{\s*"vision"/.test(raw)) return visionOp($, raw)
   if (/^\s*\{\s*"proxy"/.test(raw)) return makeProxy($, raw)
   if (/^\s*\{\s*"open"/.test(raw)) return openExported($, raw)
+  if (/^\s*\{\s*"projop"/.test(raw)) return projOp($, raw)
   if (/^\s*\{\s*"export"/.test(raw)) {
     // 导出跟自动改用同一个出片程序：排在正在出的草稿后面，导出时新的改动先排队
     while (autoBusy) await $.clock.sleep(300)
@@ -1857,7 +1950,14 @@ async function applyAuto($: any, raw: string) {
       } else { const m = mapOld(t); if (m == null) continue; t = m }
       if (Array.isArray(b)) { const n = [...b]; n[1] = r3(t); bOut.push(n) } else bOut.push({ ...b, ...('start' in b ? { start: r3(t) } : { t: r3(t) }) })
     }
-    for (const it of items) if (it.kind === 'mo' && it.add) left.push(Number(it.eid))
+    for (const it of items) if (it.kind === 'mo' && it.add) {
+      // 复制贴上的动效：照抄原本那个（做法、样式都一样），只换时间；找不到原本的才交给 AI
+      const src = it.n && it.n.from ? box.find((b: any) => pk + 'mo' + bL(b) + bT(b) === it.n.from) : null
+      if (!src) { left.push(Number(it.eid)); continue }
+      touched = true; applied.push(Number(it.eid))
+      const t = r3(mapVis(it.n.s) + 0.4)
+      if (Array.isArray(src)) { const n = [...src]; n[1] = t; bOut.push(n) } else bOut.push({ ...src, ...('start' in src ? { start: t } : { t }) })
+    }
     let blurOut: any[] | null = null
     if (remap && !Array.isArray(LY) && Array.isArray(LY.blur) && LY.blur.length) {
       blurOut = []
@@ -1960,7 +2060,14 @@ async function applyAuto($: any, raw: string) {
       } else { const m = mapOld(t); if (m == null) continue; t = m }
       out.push({ ...f, start: r3(t) })
     }
-    for (const it of items) if (it.kind === 'sf' && it.add) {
+    for (const it of items) if (it.kind === 'sf' && it.add && it.n && it.n.from) {
+      // 复制贴上的音效：同一个声音档、同样音量，只换时间
+      const src = list.find((f: any) => f && f.start != null && pk + 'sf' + (f.what || '') + f.start === it.n.from)
+      if (!src) continue
+      touched = true; applied.push(Number(it.eid)); it.done = true
+      out.push({ ...src, start: r3(mapVis(it.n.s)), what: String(src.what || it.n.t || '') + '（复制）' })
+    }
+    for (const it of items) if (it.kind === 'sf' && it.add && !it.done) {
       const hit = findSfx(String(it.n.t || ''))
       if (!hit) { left.push(Number(it.eid)); continue }
       touched = true; applied.push(Number(it.eid))
@@ -2115,25 +2222,43 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
   await flush($)
 }
 
+// 开工：接回项目、开本机通道。授权还没确认好（例如 Claude 刚开、网路还没通）就先等，确认好再开 ——
+// 以前是直接放弃：通道是 0、项目是空的，之后别的动作又把空项目写进 live.js，桌面剪辑器就接不回上次的项目
+let booted = false, booting = false, waitingGate = false, holdFlush = false
+async function boot($: any) {
+    if (booted || booting || !gate().ok) return
+    booting = true
+    try {
+      await home($)
+      let last = ''
+      try { last = String(await $.fs.read((await home($)) + '/project.txt')).trim() } catch {}
+      const lastOk = last && await $.fs.stat(last + '/timeline.json').then(() => true).catch(() => false)
+      const cwdOk = sessCwd && await $.fs.stat(sessCwd + '/timeline.json').then(() => true).catch(() => false)
+      const cwdIn = cwdOk && await okProject($, sessCwd)
+      const lastIn = !cwdIn && lastOk && await okProject($, last)
+      if (cwdIn) useProject(sessCwd, false)          // 在项目资料夹里开 Claude → 就用这个
+      else if (lastIn) { useProject(last, false); savedProj = last }   // 不然接着显示上次剪的项目
+      booted = true
+      if (cwdIn || lastIn) await rescan($).catch(() => {})
+      startWatcher($)
+      startBridge($)
+      void libRefreshKeys($).catch(() => {})
+      status($)
+      await flush($)
+    } finally { booting = false }
+}
+async function ensureBoot($: any) { if (!booted && gate().ok) await boot($).catch(() => {}) }
+
 export async function liveSessionStart($: any, e: any, next: any) {
     const r = await next(e)
     await $.command.register({ name: 'longge-live', description: '打开龙哥AI剪辑器工作台（看 AI 剪辑过程、直接在轨道上改）' })
-    if (!gate().ok) return r                       // 没开通 / 订阅停了：工作台不启动
     sessCwd = String(e.cwd || '')
-    await home($)
-    let last = ''
-    try { last = String(await $.fs.read((await home($)) + '/project.txt')).trim() } catch {}
-    const lastOk = last && await $.fs.stat(last + '/timeline.json').then(() => true).catch(() => false)
-    const cwdOk = e.cwd && await $.fs.stat(e.cwd + '/timeline.json').then(() => true).catch(() => false)
-    const cwdIn = cwdOk && await okProject($, e.cwd)
-    const lastIn = !cwdIn && lastOk && await okProject($, last)
-    if (cwdIn) useProject(e.cwd, false)          // 在项目资料夹里开 Claude → 就用这个
-    else if (lastIn) { useProject(last, false); savedProj = last }   // 不然接着显示上次剪的项目
-    if (cwdIn || lastIn) await rescan($).catch(() => {})
-    startWatcher($)
-    startBridge($)
-    void libRefreshKeys($).catch(() => {})
-    status($)
+    booted = false                                 // 新对话：重新挑项目（通道、监看本身不会重复开）
+    if (gate().ok) await boot($)
+    else if (!waitingGate) {                       // 还没确认开通：每 3 秒看一次，最多等 20 分钟
+      waitingGate = true
+      void (async () => { try { for (let k = 0; k < 400 && !booted; k++) { await $.clock.sleep(3000); await ensureBoot($) } } catch {} finally { waitingGate = false } })()
+    }
     return r
 }
 
@@ -2153,6 +2278,7 @@ export async function liveCompose($: any, e: any, next: any) {
   // 用户讲的话 → 「龙哥的指令」；剪贴板里有界面存的标记 → 自动附在这句话后面交给 AI
 export async function liveSubmit($: any, e: any, next: any) {
     if (!gate().ok) return next(e)
+    await ensureBoot($)
     let text = e.text
     if (text && !/^\s*[\/<]/.test(text)) {
       let block = ''
@@ -2181,6 +2307,7 @@ export async function liveSubmit($: any, e: any, next: any) {
 
 export async function liveToolCall($: any, e: any, next: any) {
     if (!gate().ok) return next(e)
+    await ensureBoot($)
     const tool = String(e.tool)
     try { const fl = flowOf(tool, e); emit($, { type: 'flow', ...fl, f: fl.f ? String(fl.f).slice(0, 60) : '', t: Date.now() }) } catch {}
     // 做之前：先让代理去「做」
@@ -2240,6 +2367,7 @@ export async function liveToolCall($: any, e: any, next: any) {
 let turnId: string | undefined, aiBusy = false
 export async function liveTurn($: any, e: any, phase: 'start' | 'end') {
   if (!gate().ok || e.agentId !== undefined) return       // 只管主对话，不管子代理
+  await ensureBoot($)
   if (phase === 'start') { turnId = e.turnId; aiBusy = true; emit($, { type: 'ai', state: 'busy' }, 'ai') }
   else if (!e.turnId || e.turnId === turnId) { aiBusy = false; turnId = undefined; emit($, { type: 'ai', state: e.isAborted ? 'stopped' : 'idle' }, 'ai') }
 }

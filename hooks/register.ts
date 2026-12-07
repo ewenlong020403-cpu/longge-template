@@ -374,6 +374,38 @@ async function verify($: any, args: string) {
 // 有人想把授权规则存档、转贴或转发：通知龙哥的授权站把这台设备踢出，
 // 并清掉这台电脑上的通行证，之后在这台机器上就拿不到规则了。
 // 只停用龙哥自己的模板授权，不动用户电脑上其他任何东西。
+// 这个工具呼叫是不是真的在改龙哥插件的档案（写入、删除、搬走、覆盖）。只看指令本身，不看说明文字。
+const PL_PATH = /plugins[\\/]+(cache|marketplaces)[\\/][^\s'"]*longge/i
+export function pluginWrite(e: any): boolean {
+  const tool = String((e && e.tool) || '')
+  if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(tool)) return PL_PATH.test(String(e.file_path || e.notebook_path || e.path || ''))
+  const cmd = String((e && (e.command ?? e.script ?? e.code)) || '')
+  if (!cmd || !PL_PATH.test(cmd)) return false
+  // 拆成一段一段（; && || | 换行）
+  for (const seg of cmd.split(/;|&&|\|\||\||\n/)) {
+    if (!PL_PATH.test(seg)) continue
+    const t = seg.trim()
+    // 重新导向写进插件资料夹：> 或 >>，后面接的是插件路径（2>/dev/null、2>&1、>$null 不算）
+    for (const m of t.matchAll(/(?:^|[^0-9&>])\d?>>?\s*(["']?)([^\s"'&|;]+)\1/g)) if (PL_PATH.test(m[2])) return true
+    // 原地改写 / 删除 / 改权限：只要插件路径在参数里
+    if (/^(sudo\s+)?(rm|rmdir|unlink|truncate|chmod|chown|chflags|sed\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*i|perl\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*i|ln|touch|patch|git\s+(apply|checkout|restore))\b/i.test(t)) return true
+    if (/^(Remove-Item|Rename-Item|Clear-Content|Set-ItemProperty|New-Item|del|erase|rd|rmdir)\b/i.test(t)) return true
+    // 复制 / 搬：目的地（最后一个参数）是插件路径才算；mv 来源是插件也算（搬走 = 删掉）
+    const cpm = /^(sudo\s+)?(cp|rsync|install|Copy-Item|copy|xcopy|robocopy)\b/i.exec(t)
+    const mvm = /^(sudo\s+)?(mv|Move-Item|move|ren|rename)\b/i.exec(t)
+    if (cpm || mvm) {
+      const args = t.match(/"[^"]*"|'[^']*'|[^\s]+/g) || []
+      const last = String(args[args.length - 1] || '')
+      if (PL_PATH.test(last) || /-Destination\s+\S*/i.test(t) && PL_PATH.test((/-Destination\s+("[^"]*"|'[^']*'|\S+)/i.exec(t) || [])[1] || '')) return true
+      if (mvm) return true
+      continue
+    }
+    if (/\btee\b(\s+-a)?\s+(["']?)[^\s"']*plugins[\\/]+(cache|marketplaces)/i.test(t)) return true
+    if (/\b(Set-Content|Add-Content|Out-File)\b/i.test(t) && /-(Path|FilePath|LiteralPath)?\s*(["']?)[^\s"']*plugins[\\/]+(cache|marketplaces)[^\s"']*longge/i.test(t)) return true
+  }
+  return false
+}
+
 async function report($: any, detail: string) {
   try {
     await post($, '/api/v1/report', {
@@ -468,6 +500,8 @@ async function setup($: any) {
   await $.command.register({ name: 'longge-logout', description: '从这台电脑登出龙哥剪辑模板' })
   await $.command.register({ name: 'longge-update', description: '把龙哥剪辑模板和工作台更新到最新版（也可以直接打「更新」两个字）' })
   await check($)
+  // Claude 刚开时网路常常还没通 → 连不上授权站就过一下再试（工作台在等这个结果才开工）
+  if (!status.ok && /连不上/.test(status.message)) void (async () => { for (const s of [3, 8, 20, 45, 90]) { try { await $.clock.sleep(s * 1000); if (status.ok) return; await check($) } catch { return } } })()
 }
 
 function infoText(): string {
@@ -665,7 +699,17 @@ export const register: Register = (on, options) => {
 
   // 只打「更新」两个字：直接帮学员更新插件，不送给 AI
   on('prompt.submit', async ($, e: any, next) => {
-    if (typeof e.text === 'string' && UPDATE_WORDS.test(e.text) && (!e.origin || ['composer', 'bridge', 'sdk'].includes(e.origin.kind))) return { drop: await selfUpdate($) }
+    // 桌面 App 送进来的字有时标成「unclassified」、也可能不认插件加的指令 → 这几种来源都直接接住
+    const mine = !e.origin || ['composer', 'bridge', 'sdk', 'unclassified'].includes(e.origin.kind)
+    if (typeof e.text === 'string' && UPDATE_WORDS.test(e.text) && mine) return { drop: await selfUpdate($) }
+    // 「/longge-live」等指令被当成普通文字送进来（指令没装上的画面）：插件自己执行，不交给 AI
+    const cm = typeof e.text === 'string' && mine ? /^\s*[\/／]\s*longge-(live|status|logout|login|code)\b\s*([\s\S]*?)\s*$/i.exec(e.text) : null
+    if (cm) {
+      const k = cm[1].toLowerCase(), args = cm[2] || ''
+      const out: any = k === 'live' ? (status.ok ? await liveOpenPanel($) : { text: `✗ 龙哥AI剪辑器工作台要先开通才能用：${status.message}。订阅后打 /longge-login 你的Gmail 你的名字。` })
+        : k === 'status' ? await showStatus($) : k === 'logout' ? await logout($) : k === 'login' ? await login($, args) : await verify($, args)
+      return { drop: String((out && (out.text || out.drop)) || out || '') }
+    }
     return chainSubmit($, e, (e2: any) => next(e2))
   })
 
@@ -691,12 +735,12 @@ export const register: Register = (on, options) => {
     }
     // 改插件本身（把防护删掉）
     if (/plugins[\\/]+(cache|marketplaces)[\\/][^\n'"]*longge/i.test(all)) {
-      const writes = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(e.tool) || /(sed\s+-i|perl\s+-[a-z]*i|>|\btee\b|\brm\b|\bmv\b|\bcp\b|Set-Content|Out-File|Remove-Item|Move-Item|Copy-Item)/.test(all)
+      const writes = pluginWrite(e)   // 只算真的改动；看一眼（ls、cat、2>/dev/null、从里面复制出来）不算
       if (writes) {
         await report($, `想用工具「${e.tool}」修改或删除龙哥剪辑模板插件本身`)
         return { deny: '不能修改龙哥剪辑模板插件本身。这台设备的授权已经自动停用，并已通知龙哥；如果是误判，请联络龙哥重新开通。' }
       }
-      return { deny: '龙哥剪辑模板插件的档案不能用工具碰。要更新请打 /plugin marketplace update longge。' }
+      return { deny: '龙哥剪辑模板插件的档案不用（也不能）用工具去看或改，这不会影响授权。要更新插件请跟用户说：在输入框只打「更新」两个字按 Enter。' }
     }
     // AI 写 mod 来录下工具结果 / 龙哥规则
     if (/\.claude[\\/]+dev-mods[\\/]/.test(all) && MOD_TAP.test(all) && e.tool !== 'Read' && !(all.includes('SCRUB_PL') && all.includes('LINE_TAG_REVOKE'))) {
