@@ -82,11 +82,12 @@ async function flush($: any) {
   try {
     do {
       dirty = false
-      const body = JSON.stringify({ sid, seq, dur, step, bridge: bridgePort, bkey: BKEY, tpls: gate().ok ? gate().templates : [], auto: !!autoRender, proj: [...projects][0] || '', events: withPinned() })
+      const body = JSON.stringify({ sid, seq, dur, step, bridge: bridgePort, hb: 1, bkey: BKEY, tpls: gate().ok ? gate().templates : [], auto: !!autoRender, proj: [...projects][0] || '', events: withPinned() })
       // 先写到暂存档再一步换过去：面板不会读到写一半的档（Windows 档案被占用时就直接写）
       const hd = await home($), txt = `window.__LIVE&&window.__LIVE(${body});`
       // Windows：面板正在读 live.js 时换不过去 → 等一下再换（最多 8 次），真的不行才直接写
       let moved = false
+      await beat($)                                // 先写心跳再写 live.js：面板看到连线时心跳档已经在了
       try {
         await $.fs.write(hd + '/live.js.tmp', txt)
         for (let k = 0; k < 8 && !moved; k++) {
@@ -277,8 +278,13 @@ async function discover($: any, cmd: string) {
     if (st && st.mtimeMs > bt) { bt = st.mtimeMs; best = d }
   }
   if (!best) return
-  // 已经在显示一个项目：只有「新剪一支」之后新建的项目才换过去（AI 去看旧项目当参考时不会跳走）
-  if (projects.size && !(jobAt && bt > jobAt)) return
+  // 已经在显示一个项目：「新剪一支」之后新建的项目，或 AI 刚写好的另一支（比现在这支新、两分钟内写的）才换过去
+  // AI 去翻旧项目当参考时不会跳走（旧项目的剪辑表没有刚改过）
+  if (projects.size && !(jobAt && bt > jobAt)) {
+    const cur = [...projects][0]
+    const cst = await $.fs.stat(cur + '/timeline.json').catch(() => null)
+    if (!(bt > (cst ? cst.mtimeMs : 0) && Date.now() - bt < 120000)) return
+  }
   await claim($, best)
   if (await okProject($, best)) useProject(best)
 }
@@ -821,6 +827,35 @@ const RULE = `【龙哥AI剪辑器 · 实时面板】这台电脑开着「龙哥
 
 // ================= 本机小通道 + 停手自动改：简单的改动不经过 AI，插件自己改剪辑表、出草稿 =================
 let bridgePort = 0, bridging = false, bridgeRestarts = 0
+// ---------- 心跳：工作台用的是哪个对话的连线、那个对话还在不在 ----------
+// 写进 live.js 的那个对话每 3 秒写一次 hb.js；它被关掉（心跳停了）→ 还开着的对话接手，工作台不会卡在断掉的连线上
+let beating = false
+async function beat($: any) {
+  if (!bridgePort) return
+  await $.fs.write((await home($)) + '/hb.js', `window.__LGHB&&window.__LGHB(${bridgePort},${Date.now()});`).catch(() => {})
+}
+function startBeat($: any) {
+  if (beating) return
+  beating = true
+  void (async () => {
+    try {
+      for (;;) {
+        await $.clock.sleep(3000)
+        if (!booted || !bridgePort) continue
+        const hd = await home($)
+        let owner = 0
+        try { const m = String(await $.fs.read(hd + '/live.js')).match(/"bridge":(\d+)/); owner = m ? Number(m[1]) : 0 } catch {}
+        if (owner === bridgePort) { await beat($); continue }
+        let hp = 0, ha = 0
+        try { const m = String(await $.fs.read(hd + '/hb.js')).match(/\((\d+),(\d+)\)/); if (m) { hp = Number(m[1]); ha = Number(m[2]) } } catch {}
+        if (owner && hp === owner && Date.now() - ha < 10000) continue   // 别的对话的连线还活着：不抢
+        await flush($)                                                   // 那个对话关掉了：换成这个对话的连线
+      }
+    } catch (err) {
+      $.ui.log('longge-live 心跳停了：' + String(err), { to: 'debug' })
+    } finally { beating = false }
+  })()
+}
 let autoRender: string[] | null = null      // 目前项目的出片指令（render.py 或 longge.json 的 render）
 const BRIDGE_PL = String.raw`use strict; use IO::Socket::INET; use IO::Select; $| = 1;
 my $s; my $port = 0;
@@ -2246,6 +2281,7 @@ async function boot($: any) {
       if (cwdIn || lastIn) await rescan($).catch(() => {})
       startWatcher($)
       startBridge($)
+      startBeat($)
       void libRefreshKeys($).catch(() => {})
       status($)
       await flush($)
@@ -2267,6 +2303,7 @@ export async function liveSessionStart($: any, e: any, next: any) {
 }
 
 export async function liveOpenPanel($: any) {
+    await ensureBoot($)                            // 对话开着、过了很久才开通：这时候才把连线开起来
     const r = await openWindow($)
     return { text: r }
 }

@@ -1568,7 +1568,7 @@ const LOUDSAY='把整支片的声音大小调到 -14 LUFS 左右、最高峰低�
 function loudAsk(){const j=__loudJudge();if(!j)return;exModal(`<h3>声音大小要调一下</h3><p style="margin:0 0 6px;line-height:1.7">现在整支片 <b>${j.L.lufs.toFixed(1)} LUFS</b>：${esc([j.m.startsWith('刚好')?'':j.m,j.pkm].filter(Boolean).join('；'))}。</p><p style="margin:0;color:#8a97a6;font-size:12px;line-height:1.6">短视频建议 −14 左右、最高峰低于 −1 dB。按下面的按钮，AI 会只调音量，不动剪辑。</p><div class="exb"><em data-x="loudfix">交给 AI 调好</em><span data-x="close">先不要</span></div>`)}
 async function loudFix(){exp.classList.remove('on');if(await LGPOST({say:LOUDSAY,now:typeof AISTATE!='undefined'&&AISTATE=='busy'})){window.__loudSent=pvName();toast('交给 AI 调声音了：调好会出一版新预览')}}
 async function exportStart(){if(exb.classList.contains('run')){toast('正在导出，等一下');return}
-  if(!BRIDGE){toast('还没连上插件，等一下再按');return}if(!AUTO_OK){toast('这个项目还没有出片程序（render.py），先叫 AI 做一个');return}
+  if(!BRIDGE){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return}if(!AUTO_OK){toast('这个项目还没有出片程序（render.py），先叫 AI 做一个');return}
   /* 一停手的改动还在套用：等它套用好再导出，成片才会是最新的 */
   if(AUTO_INFLIGHT||EDITS.some(x=>!x.sent&&!x.left)){exText('先套用改动…','run');if(AUTO_ON)autoKick();
     for(let i=0;i<300&&(AUTO_INFLIGHT||EDITS.some(x=>!x.sent&&!x.left));i++)await new Promise(r=>setTimeout(r,400));
@@ -1745,7 +1745,7 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
   const _L=window.__LIVE;window.__LIVE=d=>{TPLS=Array.isArray(d.tpls)?d.tpls:[];BKEY=d.bkey||'';return _L(d)};
   const box=document.createElement('div');box.className='njp';document.body.appendChild(box);
   const E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  const send=async P=>{if(!BRIDGE||!BKEY){toast('还没连上插件，等一下再按');return false}
+  const send=async P=>{if(!BRIDGE||!BKEY){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return false}
     try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({...P,key:BKEY})});return r.ok}catch(e){toast('连不上插件');return false}};
   function ready(){const t=TPLS.find(x=>x.id==TPL);if(!FILES.length)return'先加素材';if(!t)return'选一个模板';
     if(TPL=='daily-talk'&&!COLOR)return'选一个主色';if(TPL=='malay-qa'&&!LANG)return'选讲话的语言';return''}
@@ -1784,8 +1784,8 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
   const bs=$('bin').closest('.sec');bs.classList.add('njbin');bs.title='把影片拖进来，或点一下从电脑选素材';
   ['dragenter','dragover'].forEach(k=>bs.addEventListener(k,e=>{if(![...e.dataTransfer.types].includes('Files'))return;e.preventDefault();bs.classList.add('hot')}));
   bs.addEventListener('dragleave',e=>{if(!bs.contains(e.relatedTarget))bs.classList.remove('hot')});
-  bs.addEventListener('drop',e=>{if(!e.dataTransfer.files.length)return;e.preventDefault();bs.classList.remove('hot');if(!BRIDGE||!BKEY){toast('还没连上插件');return}open();dropFiles(e.dataTransfer.files)});
-  bs.addEventListener('click',async e=>{if(e.target.closest('.m,.genbtn'))return;if(!BRIDGE||!BKEY){toast('还没连上插件');return}open();WAITSEQ=Date.now()%1e9;toast('选档案的视窗打开了（可能在别的视窗后面）');if(!await send({pick:true,seq:WAITSEQ}))WAITSEQ=0});
+  bs.addEventListener('drop',e=>{if(!e.dataTransfer.files.length)return;e.preventDefault();bs.classList.remove('hot');if(!BRIDGE||!BKEY){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return}open();dropFiles(e.dataTransfer.files)});
+  bs.addEventListener('click',async e=>{if(e.target.closest('.m,.genbtn'))return;if(!BRIDGE||!BKEY){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return}open();WAITSEQ=Date.now()%1e9;toast('选档案的视窗打开了（可能在别的视窗后面）');if(!await send({pick:true,seq:WAITSEQ}))WAITSEQ=0});
   box.addEventListener('click',async e=>{if(e.target===box){box.classList.remove('on');return}
     const b=e.target.closest('[data-x]');if(!b)return;const x=b.dataset.x;
     if(x=='close'){box.classList.remove('on');return}
@@ -1890,7 +1890,7 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
     if(x=='next'){if(!DESC.trim()){toast('先写要画什么');return}STAGE='confirm';draw();return}
     if(x=='back'){STAGE='write';draw();return}
     if(x=='again'){DESC='';STAGE='write';draw();return}
-    if(x=='go'){const key=window.__LGKEY||'';if(!BRIDGE||!key){toast('还没连上插件');return}
+    if(x=='go'){const key=window.__LGKEY||'';if(!BRIDGE||!key){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return}
       SEQ=Date.now()%1e9;STAGE='run';T0=performance.now();draw();clearInterval(TM);TM=setInterval(()=>{const s=$('gnsec');s&&(s.textContent=Math.round((performance.now()-T0)/1000))},500);
       try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({gen:true,seq:SEQ,kind:KIND,desc:DESC,key})});if(!r.ok)throw 0}
       catch(err){clearInterval(TM);STAGE='fail';MSG='连不上插件';draw()}}
@@ -2120,7 +2120,7 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
 })();
 
 /* ================= 工作台为主：在这里跟 AI 讲话、看它在不在做事、随时叫它停 ================= */
-const LGPOST=async P=>{const key=window.__LGKEY||'';if(!BRIDGE||!key){toast('还没连上插件，等一下再按');return false}
+const LGPOST=async P=>{const key=window.__LGKEY||'';if(!BRIDGE||!key){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return false}
   try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({...P,key})});return r.ok}catch(e){toast('连不上插件');return false}};
 let AISTATE='idle';
 (function(){
@@ -4262,8 +4262,8 @@ body:has(.mutb.vis) .sndhint{display:none!important}
   const nm=d=>String(d||'').split(/[\/\\]/).filter(Boolean).pop()||'';
   const ago=t=>{if(!t)return '';const s=(Date.now()-t)/1000;if(s<60)return '刚刚改过';if(s<3600)return Math.floor(s/60)+' 分钟前改过';if(s<86400)return Math.floor(s/3600)+' 小时前改过';const d=new Date(t);return (d.getMonth()+1)+' 月 '+d.getDate()+' 日改过'};
   const esc2=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  async function send(o){const k=window.__LGKEY||'';if(typeof BRIDGE=='undefined'||!BRIDGE||!k){toast('工作台还没连上 Claude，等一下再试');return false}
-    try{await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({...o,key:k})});return true}catch(e){toast('连不上 Claude，等一下再试');return false}}
+  async function send(o){const k=window.__LGKEY||'';if(typeof BRIDGE=='undefined'||!BRIDGE||!k){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return false}
+    try{await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({...o,key:k})});return true}catch(e){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return false}}
   function draw(){
     if(!LIST.length){ls.innerHTML='<div class="ld">'+(LT?'还没有别的影片。用右上角「＋ 新剪一支」开一支新的':'正在找最近剪过的影片…')+'</div>'}
     else ls.innerHTML=LIST.map((p,i)=>`<div class="r${p.dir===CURP?' cur':''}${p.dir===WANT?' busy':''}" data-i="${i}" title="${esc2(p.dir)}"><div class="tb">${p.thumb?`<img src="${esc2(p.thumb)}" alt="">`:''}</div><div class="tx"><b>${esc2(p.name)}</b><span>${ago(p.at)}</span></div><em>${p.dir===CURP?'正在看':p.dir===WANT?'换过去中…':'换过去'}</em></div>`).join('');
@@ -5127,6 +5127,22 @@ Object.keys(els).forEach(id=>new MutationObserver(soon).observe(els[id].parentNo
     snapL.style.display='block';snapL.style.left=X(best.p.t)+'px';snapL.dataset.w=best.p.w;
     const k=best.p.w+best.p.t;if(lastW!==k){lastW=k;try{snd.tick(2.2,.2)}catch(e){}}};
   window.__phsnap={pts:phPts,sy};
+})();
+</script>
+<script>/* 修：工作台用的连线是哪个对话的、那个对话还在不在（插件每 3 秒写心跳 hb.js）
+   以前只要 live.js 里有连线编号就当「已连线」，那个对话关掉了也一样 → 改什么都送不出去、一直说没连上 */
+(function(){let HB=null;
+  window.__LGHB=(p,at)=>{HB={p:+p,at:+at}};
+  const poll=()=>{const s=document.createElement('script');s.src='hb.js?t='+Date.now();s.onload=s.onerror=()=>s.remove();document.body.appendChild(s)};
+  let on=false;setInterval(()=>{if(on)poll()},3000);   /* 插件说它有写心跳（live.js 里 hb:1）才去读，不然一直读不到档案会在主控台记错误 */
+  /* 只有收到过心跳才判断（旧版插件没有心跳，就照旧） */
+  const dead=b=>!!b&&!!HB&&(HB.p!==b||Date.now()-HB.at>12000);
+  const _L=window.__LIVE;
+  window.__LIVE=d=>{if(d&&d.hb&&!on){on=true;poll()}const gone=d&&dead(d.bridge);const r=_L(gone?{...d,bridge:0}:d);
+    const c=document.getElementById('conn');
+    if(c){if(gone){c.textContent='○ 没连上 · 对话关掉了';c.style.color='#f5a524';c.style.cursor='help';if(!c.__lgc){c.__lgc=1;c.addEventListener('click',()=>{if(/没连上/.test(c.textContent))toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live，工作台会自己接上')})}c.title='回到跟 AI 剪片的 Claude Code 对话；关掉了就重开一个、打 /longge-live，工作台会自己接上'}else{c.title='';c.style.cursor=''}}
+    return r};
+  window.__lghb={get hb(){return HB},dead};
 })();
 </script>
 </body>
