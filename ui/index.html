@@ -656,7 +656,7 @@ body:has(.tour.on:not(.vid)) .frame video{filter:brightness(.4)}
     <div class="crumb">实时剪辑 · <span id="conn" style="color:#8a97a6">○ 连线中</span></div>
     <div class="flow" id="flow"></div><div class="tools"><i></i><i></i><i></i><i></i></div>
     <div class="dots"><span style="background:#f5c451"></span><span style="background:#5ee6ff"></span><span style="background:#4ade80"></span><span style="background:#f472b6"></span></div>
-    <div class="status"><span class="pulse"></span><span id="stxt">龙哥AI剪辑器 · 等待连线</span></div>
+    <div class="status"><span class="pulse"></span><span id="stxt">等待连线</span></div>
     <div class="modesw" id="modesw" title="简单模式只留最常用的东西"><span data-m="simple">简单</span><span data-m="pro">专业</span></div>
     <div class="again" id="again">↻ 重看剪辑过程</div>
     <div class="newjob" id="newjob" title="加素材、选模板，交给 AI 开始剪">＋ 新剪一支</div>
@@ -807,15 +807,15 @@ const FXS={
 const lanes=$('lanes');let W=0,ZOOM=1;const X=t=>t/DUR*W;const ALL=[];
 /* 时间线放大后会左右卷动：换算时间一律用「时间」尺规这一条（它跟着卷） */
 function RR(){return $('ruler').getBoundingClientRect()}
-function place(it){if(!W&&lanes.clientWidth)ruler();/* 短片（不到 8 秒）以前一直没量轨道宽度 → 片段全挤在最左边 */it.el.style.left=X(it.s)+'px';it.el.style.width=Math.max(X(it.e)-X(it.s)-1,6)+'px';if(it.el.parentNode&&(it.el.parentNode.id=='lc'||it.el.parentNode.id=='ls'))capRowsSoon()}
+function place(it){if(!W&&lanes.clientWidth)ruler();/* 短片（不到 8 秒）以前一直没量轨道宽度 → 片段全挤在最左边 */it.el.style.left=X(it.s)+'px';it.el.style.width=Math.max(X(it.e)-X(it.s)-1,6)+'px';if(it.el.parentNode&&/^(lc|ls|lm)$/.test(it.el.parentNode.id))capRowsSoon()}
 let capRowT=0;function capRowsSoon(){if(capRowT)return;capRowT=requestAnimationFrame(()=>{capRowT=0;capRows()})}
-/* 叠在一起的字幕 / 音效：自动分成上下两排（像剪映），字不会互相盖住 */
-function capRows(){['lc','ls'].forEach(id=>{const n=capRows1(id),ln=$(id),hd=document.querySelectorAll('.tracks-h>div')[[...ln.parentNode.children].indexOf(ln)];
-  /* 叠到三排：这条轨和它左边的轨道名一起加高，对齐不乱 */const h=n>=3?'56px':'';if(ln.style.height!==h){ln.style.height=h;if(hd)hd.style.height=h}})}
+/* 叠在一起的字幕 / 音效 / 特效：自动分成上下两排（像剪映），字不会互相盖住 */
+function capRows(){['lc','ls','lm'].forEach(id=>{const n=capRows1(id),ln=$(id),hd=document.querySelectorAll('.tracks-h>div')[[...ln.parentNode.children].indexOf(ln)];
+  /* 叠到三排以上：这条轨和它左边的轨道名一起加高（每多一排多 16px），对齐不乱 */const h=n>=3?(8+n*16)+'px':'';if(ln.style.height!==h){ln.style.height=h;if(hd)hd.style.height=h}})}
 function capRows1(id){let mx=1;const L=ALL.filter(a=>a.el.parentNode&&a.el.parentNode.id==id).sort((a,b)=>a.s-b.s||a.e-b.e);
   L.forEach(a=>{a.el.classList.remove('r0','r1','ovl');a.el.style.removeProperty('--ri');a.el.style.removeProperty('--rn')});
   for(let i=0;i<L.length;){let j=i+1,end=L[i].e;while(j<L.length&&L[j].s<end-.02){end=Math.max(end,L[j].e);j++}
-    if(j-i>1){const rows=[],pick=[];for(let k=i;k<j;k++){const a=L[k];let r=rows.findIndex(x=>a.s>=x-.02);if(r<0){if(rows.length<3){rows.push(-1e9);r=rows.length-1}else r=rows.indexOf(Math.min(...rows))}rows[r]=a.e;pick.push([a,r])}
+    if(j-i>1){const rows=[],pick=[];for(let k=i;k<j;k++){const a=L[k];let r=rows.findIndex(x=>a.s>=x-.02);if(r<0){if(rows.length<5){rows.push(-1e9);r=rows.length-1}else r=rows.indexOf(Math.min(...rows))}rows[r]=a.e;pick.push([a,r])}
       pick.forEach(([a,r])=>{a.el.classList.add('ovl');a.el.style.setProperty('--ri',r);a.el.style.setProperty('--rn',rows.length)});mx=Math.max(mx,rows.length)}
     i=j}return mx}
 function ruler(){W=Math.round(lanes.clientWidth*ZOOM);lanes.querySelectorAll(':scope>.lane').forEach(l=>l.style.width=ZOOM>1?W+'px':'');const st=DUR>90?10:DUR>40?4:2;let r='';for(let t=0;t<=DUR;t+=st/2){r+=`<b style="left:${X(t)}px"></b>`;if(Math.round(t/st*2)%2==0)r+=`<span style="left:${X(t)}px">${String(Math.floor(t/60)).padStart(2,'0')}:${String(Math.floor(t%60)).padStart(2,'0')}</span>`}$('ruler').innerHTML=r;const wv=$('wv');wv.width=W*2;wv.height=80}
@@ -885,8 +885,10 @@ function handle(ev){
   if(ev.type=='sf'){const el=mk('ls','sf',ev.s,Math.min(ev.s+.9,DUR+1),ev.what||ev.name);enqueue({ag:'音效-01',el,chip:`<small>♪ 音效</small>${ev.name}${ev.what?' · '+ev.what:''}`,job:`${ev.name} · ${ev.what}`,fx:()=>hasVideo&&FXS.sf(ev),log:tag('音效-01',`${ev.s}s ${ev.name} · ${ev.what}`)});return}
   if(ev.type=='preview'){const had=hasVideo&&!!v.src;hasVideo=true;const url=ev.url||('file://'+encodeURI(ev.path));
     if(!REPLAY||!v.src){
-      if(had){const keepT=v.currentTime,keepP=v.paused,keepM=v.muted;v.src=url;v.loop=true;v.muted=keepM;   // 换新版：留在原来的位置
-        v.addEventListener('loadedmetadata',()=>{try{v.currentTime=Math.min(keepT,Math.max(0,(v.duration||keepT)-.05))}catch(e){}if(!keepP)v.play().catch(()=>{})},{once:true})}
+      if(had){const pv=v.__sw,keepM=v.muted;   // 换新版：留在原来的位置；载入中使用者跳到别处 / 按暂停，载入完照最后的操作（连换两次也不会跳回 0）
+        const sw=v.__sw={k:pv?pv.k:v.currentTime,t:pv?pv.t:null,p:pv?pv.p:null,kp:pv?pv.kp:v.paused};v.src=url;v.loop=true;v.muted=keepM;
+        v.addEventListener('error',()=>setTimeout(()=>{if(v.__sw===sw&&v.readyState===0)v.__sw=null},8000),{once:true});   // 读档失败会改走小通道重载：先留着，真的载不出来才清
+        v.addEventListener('loadedmetadata',()=>{if(v.__sw!==sw)return;v.__sw=null;try{v.currentTime=Math.min(sw.k,Math.max(0,(v.duration||sw.k)-.05))}catch(e){}if(sw.t!=null)seekTo(sw.t);if(!(sw.p!=null?sw.p:sw.kp))v.play().catch(()=>{})},{once:true})}
       else{v.src=url;v.loop=true;v.muted=true;v.play().catch(()=>{})}}
     $('wait').style.display='none';log(tag('审核-01',`新的预览版 · ${ev.name}`));const t=$('toast2');t.textContent='▶ 新预览 · '+ev.name;t.classList.remove('on');void t.offsetWidth;t.classList.add('on');snd.done();return}
 }
@@ -901,6 +903,8 @@ window.__LIVE=d=>{
   for(const ev of d.events){if(ev.n<=LASTN)continue;LASTN=ev.n;LOG_ALL.push(ev);if(first&&!REPLAY)ev.quick=true;if(!REPLAY)handle(ev)}
 };
 function poll(){const s=document.createElement('script');s.src='live.js?t='+Date.now();s.onload=s.onerror=()=>s.remove();document.body.appendChild(s)}
+/* 刚好读到插件写一半的 live.js（Windows 档案被占用时偶尔会）：当作没读到，马上再读一次，不要跳错误 */
+addEventListener('error',e=>{if(e.filename&&/\/live\.js(\?|$)/.test(e.filename)&&e.message&&/SyntaxError|Invalid or unexpected token|Unexpected end/i.test(e.message)){e.preventDefault();setTimeout(poll,120)}},true);
 /* 等整页都载入（后面各功能都挂好）才开始读：不然一打开就到的事件（像缩图条、背景有人）会被漏掉 */
 function startPoll(){poll();setInterval(poll,400)}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startPoll);else startPoll();
@@ -916,7 +920,7 @@ let nextAudit=0;
 function loop(){requestAnimationFrame(loop);const now=performance.now();
   let n=0;busy.forEach((b,i)=>{if(now-b>2200){$('ag'+i).classList.remove('hot');$('ab'+i).style.width='0%'}else n++});$('act').textContent=n+' / 9 工作中';
   const idle=now-lastEvAt>3500&&CUR.every(c=>!c.run);
-  $('stxt').textContent=!SID?'龙哥AI剪辑器 · 等待连线':idle?(lastStep>=7?'龙哥AI剪辑器 · 预览已出 · 等你看':'龙哥AI剪辑器 · 思考中…'):'龙哥AI剪辑器 · 正在剪辑 · '+n+' 个代理';
+  {const st=!SID?'等待连线':idle?(lastStep>=7?'预览已出 · 等你看':'思考中…'):'正在剪辑 · '+n+' 个代理';const E=$('stxt');if(E.textContent!==st){E.textContent=st;E.parentElement.title='龙哥AI剪辑器 · '+st}}   // 左上角已经有品牌名，这里不再重复（顶栏才放得下）
   const fin=idle&&lastStep>=7;
   if(idle!==loop.idle||fin!==loop.fin){loop.idle=idle;loop.fin=fin;
     if(idle)CUR.forEach(c=>{if(!c.run)c.el.style.opacity=0});
@@ -1343,7 +1347,7 @@ lanes.addEventListener('pointerup',()=>{snapL.style.display='none'},true);
 /* ================= 第七批：逐格移动（← →，Shift 一秒）+ 时间线放大（Cmd/Ctrl+滚轮、触控板捏合、− ＋ 按钮） ================= */
 const FPS=30;
 addEventListener('keydown',e=>{if(/TEXTAREA|INPUT/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key!='ArrowLeft'&&e.key!='ArrowRight')return;e.preventDefault();
-  if(hasVideo&&!v.paused)v.pause();const d=(e.shiftKey?1:1/FPS)*(e.key=='ArrowLeft'?-1:1);let t=Math.round((nowT()+d)*FPS)/FPS;t=Math.max(0,Math.min(t,DUR-.03));seekTo(t);followPh(t);$('phtip').textContent=tc(t).slice(3,8)});
+  if(hasVideo&&!v.paused)v.pause();const d=(e.shiftKey?1:1/FPS)*(e.key=='ArrowLeft'?-1:1);let t=Math.round((nowT()+d)*FPS)/FPS;t=Math.max(0,Math.min(t,DUR-.03));if(d<0&&typeof vpBack=='function')t=vpBack(t);seekTo(t);followPh(t);$('phtip').textContent=tc(t).slice(3,8)});
 function setZoom(z,ax){const old=ZOOM;z=Math.max(1,Math.min(12,z));if(Math.abs(z-old)<1e-3)return;const r=lanes.getBoundingClientRect();ax=ax??(r.left+r.width/2);
   const sc=window.S||1,R0=RR(),tAt=(ax-R0.left)/R0.width*DUR;ZOOM=z;ruler();ALL.forEach(a=>a.el.isConnected&&place(a));drawVoice();
   lanes.scrollLeft=Math.max(0,X(tAt)-(ax-r.left)/sc);const nt=nowT();$('ph').style.left=X(Math.min(nt,DUR))+'px';zl.textContent=ZOOM>1.01?ZOOM.toFixed(1)+'×':'适合'}
@@ -1377,7 +1381,8 @@ const kh=document.createElement('div');kh.className='keyhelp';kh.innerHTML=`<div
 <tr><td><kbd>↑</kbd><kbd>↓</kbd></td><td>跳到上一个 / 下一个剪接点</td></tr>
 <tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td>跳到开头 / 结尾</td></tr>
 <tr><td><kbd>Q</kbd> <kbd>W</kbd></td><td>把选中的（没选就是播放头底下那段画面）开头 / 结尾剪到播放头，像剪映</td></tr>
-<tr><td><kbd>S</kbd></td><td>在播放头切开画面片段（切完选中不要的那段按 Delete）</td></tr>
+<tr><td><kbd>S</kbd></td><td>在播放头切开画面片段（切完选中不要的那段按 Delete）；选中的是字幕就把这句拆成两句</td></tr>
+<tr><td>右键字幕</td><td>「和下一句合并」；多选了几句字幕就「合并成一句」</td></tr>
 <tr><td><kbd>Delete</kbd></td><td>删除选中的（再按一次改回来）</td></tr>
 <tr><td><kbd>Cmd/Ctrl</kbd><kbd>Z</kbd></td><td>撤销（已经自动改好的也能撤回）</td></tr>
 <tr><td><kbd>Shift</kbd><kbd>Cmd/Ctrl</kbd><kbd>Z</kbd></td><td>重做</td></tr>
@@ -1385,8 +1390,14 @@ const kh=document.createElement('div');kh.className='keyhelp';kh.innerHTML=`<div
 <tr><td><kbd>G</kbd></td><td>IG 安全区参考线</td></tr>
 <tr><td><kbd>Cmd/Ctrl</kbd><kbd>F</kbd></td><td>字幕查找替换（同一个错字一次改好）</td></tr>
 <tr><td><kbd>Cmd/Ctrl</kbd>+滚轮</td><td>时间线放大 / 缩小（触控板两指捏合也可以）</td></tr>
-<tr><td>拖动时按住 <kbd>Alt</kbd></td><td>不自动对齐</td></tr>
+<tr><td>拖动时按住 <kbd>Alt</kbd></td><td>这一下不自动对齐（平常会对齐播放头、片段接缝、字幕边缘、讲话的「开口」和「讲完」）· 想一直不对齐：点工具列的磁铁</td></tr>
 <tr><td>点两下</td><td>字幕：改字 · 空白处：新增字幕 / 动效 / 音效</td></tr><tr><td>对比</td><td>两版并排同步播 · 点哪边就听哪边 · 空白键播放 · Esc 回去</td></tr><tr><td>选中字幕</td><td>上方逐字排开：点一下或拖过几个字 → 设成金色重点字</td></tr>
+<tr><td><kbd>Cmd/Ctrl</kbd><kbd>K</kbd> 或 <kbd>/</kbd></td><td>搜功能：打几个字（例如「全屏」「字幕档」「拆」），按 Enter 直接做</td></tr>
+<tr><td><kbd>Cmd/Ctrl</kbd><kbd>A</kbd></td><td>选中整条轨（先点那条轨上的一个）：例如全部字幕一起往前挪</td></tr>
+<tr><td><kbd>=</kbd> <kbd>-</kbd> <kbd>Shift</kbd><kbd>Z</kbd></td><td>时间轴放大 / 缩小（以播放头为中心）/ 看全片</td></tr>
+<tr><td><kbd>]</kbd> <kbd>[</kbd></td><td>跳到下一个 / 上一个字幕问题（时间尺上的红、黄小菱形）</td></tr>
+<tr><td><kbd>Option/Alt</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>把选中的字幕 / 音效 / 动效往前 / 往后挪一格（一帧），加 <kbd>Shift</kbd> 一次挪 1 秒；多选的一起挪</td></tr>
+<tr><td><kbd>Shift</kbd>+点 / 拖框</td><td>一次选好几个字幕 / 音效 / 动效：Delete 一起删，拖其中一个一起移动</td></tr>
 <tr><td><kbd>Cmd/Ctrl</kbd><kbd>C</kbd> <kbd>V</kbd></td><td>复制选中的字幕 / 音效 / 动效，贴到播放头（<kbd>Cmd/Ctrl</kbd><kbd>D</kbd> 直接在后面复制一个）</td></tr>
 <tr><td>点时间码</td><td>打时间直接跳过去：12 · 1:05 · +2 · -1</td></tr>
 <tr><td><kbd>R</kbd></td><td>循环播放选中的那段（没选就是播放头底下那段），再按一次停</td></tr>
@@ -2724,7 +2735,7 @@ let AISTATE='idle';
   v.addEventListener('loadeddata',()=>say(''));
   v.addEventListener('error',()=>{
     const src=v.getAttribute('src')||'';if(!src||!CUR)return;
-    if(src.startsWith('file://')&&BRIDGE&&window.__LGKEY&&!tried.bridge){tried.bridge=1;const keepT=v.currentTime;v.src=viaBridge(src);v.addEventListener('loadedmetadata',()=>{try{v.currentTime=keepT}catch(e){}},{once:true});v.play().catch(()=>{});return}
+    if(src.startsWith('file://')&&BRIDGE&&window.__LGKEY&&!tried.bridge){tried.bridge=1;if(v.__sw){v.src=viaBridge(src);return}   /* 换新版途中：位置 / 暂停交给换片那段照使用者最后的操作摆 */const keepT=v.currentTime;v.src=viaBridge(src);v.addEventListener('loadedmetadata',()=>{try{v.currentTime=keepT}catch(e){}},{once:true});v.play().catch(()=>{});return}
     if(!CUR.proxy&&!tried.proxy&&CUR.path&&typeof LGPOST==='function'){tried.proxy=1;say('<span class="spin"></span>这个影片格式浏览器播不出来，正在转一份可以看的预览…');LGPOST({proxy:CUR.path,kind:CUR.kind}).then(ok=>{if(!ok){tried.proxy=0;say('<b>还没连上插件</b>等一下会自动再试')}});return}
     say('<b>预览播不出来</b>'+(SAFARI?'建议装 Google Chrome 再打开工作台（打 /longge-live）':'可以按「导出成片」直接看成品'));
   });
@@ -3232,7 +3243,7 @@ requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
 (function(){let shut=0,rid=0,lastT=0;
   function stopRev(){if(rid){clearInterval(rid);rid=0}}
   /* 倒退：每 50 毫秒往回跳一点（影片不能真的倒着播） */
-  function rev(){if(!shut||shut>0){stopRev();return}const now=performance.now(),dt=lastT?(now-lastT)/1000:0;lastT=now;const t=Math.max(0,nowT()+shut*dt);seekTo(t);followPh(t);if(t<=0){shut=0;stopRev()}}
+  function rev(){if(!shut||shut>0){stopRev();return}const now=performance.now(),dt=lastT?(now-lastT)/1000:0;lastT=now;let t=Math.max(0,nowT()+shut*dt);if(typeof vpBack=='function')t=vpBack(t);seekTo(t);followPh(t);if(t<=0){shut=0;stopRev()}}
   function badge(t){if(typeof toast=='function')toast(t)}
   function cuts(){const P=new Set([0,+DUR.toFixed(2)]);segLive().forEach(a=>{P.add(+a.s.toFixed(2));P.add(+a.e.toFixed(2))});return [...P].sort((a,b)=>a-b)}
   function under(t){if(SEL&&SEL.el.isConnected&&t>SEL.s+.05&&t<SEL.e-.05)return SEL;return segLive().find(a=>t>a.s+.05&&t<a.e-.05)}
@@ -3489,9 +3500,10 @@ requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
   function close(){m.classList.remove('on');ctx=null}
   function open(e,it){const t=tAt(e.clientX),seg=it.kind=='seg',inside=t>it.s+.05&&t<it.e-.05,x=EDITS.find(y=>y.it===it&&!y.sent),del=!!(x&&x.del);
     const nm=it.kind=='seg'?String(it.src||'').split(/[\\/]/).pop().replace(/\.[^.]+$/,'')||it.o.t:(it.kind=='cap'&&typeof capText=='function'?capText(it):it.o.t)||'';
-    const IC={loop:'<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',te:'<path d="M4 6h16M4 12h10M4 18h7"/><path d="M16 15l5 5M21 15l-5 5"/>',find:'<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',play:'<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>',go:'<path d="M6 5v14M18 6l-7 6 7 6"/>',edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',split:'<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8 8.5L20 18M8 15.5L20 6"/>',q:'<path d="M9 4v16"/><path d="M4 9l3 3-3 3" opacity=".5"/><path d="M13 7h7v10h-7z"/>',w:'<path d="M15 4v16"/><path d="M20 9l-3 3 3 3" opacity=".5"/><path d="M4 7h7v10H4z"/>',l:'<path d="M15 6l-6 6 6 6"/>',r:'<path d="M9 6l6 6-6 6"/>',del:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',undo:'<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'};
+    const IC={csplit:'<path d="M12 3v18" stroke-dasharray="2 3"/><path d="M3 8h6v8H3zM15 8h6v8h-6z"/>',cmerge:'<path d="M3 8h7v8H3zM14 8h7v8h-7z"/><path d="M10 12h4"/>',loop:'<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',te:'<path d="M4 6h16M4 12h10M4 18h7"/><path d="M16 15l5 5M21 15l-5 5"/>',find:'<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',play:'<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>',go:'<path d="M6 5v14M18 6l-7 6 7 6"/>',edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',split:'<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8 8.5L20 18M8 15.5L20 6"/>',q:'<path d="M9 4v16"/><path d="M4 9l3 3-3 3" opacity=".5"/><path d="M13 7h7v10h-7z"/>',w:'<path d="M15 4v16"/><path d="M20 9l-3 3 3 3" opacity=".5"/><path d="M4 7h7v10H4z"/>',l:'<path d="M15 6l-6 6 6 6"/>',r:'<path d="M9 6l6 6-6 6"/>',del:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',undo:'<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'};
     const I=(k,txt,kb,cls,ic)=>`<div class="mi${cls?' '+cls:''}" data-k="${k}"><i class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC[ic||k]||''}</svg></i><span>${txt}</span>${kb?'<kbd>'+kb+'</kbd>':''}</div>`,SP='<div class="sp"></div>';
     let h=`<div class="hd"></div>`+I('play','播放这段')+I('loop','循环播放这段','R')+I('go','跳到开头');
+    if(it.kind=='cap'){const mc=(window.__msel?__msel.list:[]).filter(a=>a.kind=='cap');h+=SP+(inside&&window.__caps&&__caps.canSplit(it,t)?I('csplit','从这里拆成两句','S'):'')+(mc.length>1&&mc.includes(it)?I('cmerge','合并选中的 '+mc.length+' 句'):window.__caps&&__caps.next(it)?I('cmerge','和下一句合并'):'')}
     if(it.kind=='cap')h+=SP+I('edit','改字','双击')+I('find','查找替换…',/Mac/i.test(navigator.platform)?'⌘F':'Ctrl+F')+I('te','照字幕剪…');
     if(seg&&inside)h+=SP+I('split','从这里切开','S')+I('q','删掉这里之前','Q')+I('w','删掉这里之后','W');
     else if(it.kind!='cap'&&inside)h+=SP+I('q','删掉这里之前','Q')+I('w','删掉这里之后','W');
@@ -3509,6 +3521,8 @@ requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
   m.addEventListener('click',e=>{const b=e.target.closest('.mi');if(!b||!ctx)return;const {it,t}=ctx,k=b.dataset.k;close();if(SEL!==it)select(it);
     if(k=='play'||k=='go'||k=='l'||k=='r'){if(it.kind=='cap'){seekTo(it.s);followPh(it.s);if(k=='play')v.play().catch(()=>{})}else __inspDo(k)}
     else if(k=='loop'){window.__loop&&__loop.start(it)}
+    else if(k=='csplit'){window.__caps&&__caps.split(it,t)}
+    else if(k=='cmerge'){window.__caps&&__caps.merge(it)}
     else if(k=='edit'){if(typeof capEdit=='function')capEdit(it)}
     else if(k=='find'){window.__fr&&__fr.open()}
     else if(k=='te'){window.__te&&__te.open()}
@@ -4293,7 +4307,7 @@ body:has(.mutb.vis) .sndhint{display:none!important}
 .fsbar .mu{width:34px;height:34px;flex:none;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#cfd8e3;cursor:pointer}.fsbar .mu:hover{background:rgba(255,255,255,.08);color:#fff}.fsbar .mu svg{width:19px;height:19px}
 .fsbar{display:none;position:absolute;left:50%;bottom:22px;transform:translateX(-50%);z-index:30;width:min(720px,92vw);align-items:center;gap:14px;padding:10px 16px;border-radius:14px;background:rgba(10,13,18,.82);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(8px);color:#e7edf4;font:600 13px/1 var(--mono);transition:opacity .25s}
 .frame:is(:fullscreen,.fsfake) .fsbar{display:flex}
-.frame:is(:fullscreen,.fsfake).fsidle .fsbar{opacity:0;pointer-events:none}.frame:is(:fullscreen,.fsfake).fsidle{cursor:none}
+.frame:is(:fullscreen,.fsfake).fsidle .fsbar{opacity:0}.frame:is(:fullscreen,.fsfake).fsidle{cursor:none}
 .fsbar .pp{width:38px;height:38px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#f5c451;color:#1a1204;cursor:pointer}
 .fsbar .pp svg{width:16px;height:16px}
 .fsbar .tm{white-space:nowrap;color:#cfd8e3}
@@ -4317,7 +4331,7 @@ body:has(.mutb.vis) .sndhint{display:none!important}
   function draw(){if(!isFs())return;const d=v.duration&&isFinite(v.duration)?v.duration:0,t=v.currentTime||0,p=d?Math.min(1,t/d):0;
     pp.innerHTML=v.paused?PLAY:PAUSE;mu.innerHTML=v.muted?MUTED:SOUND;mu.title=v.muted?'打开声音（M）':'关掉声音（M）';tm.textContent=m1(t)+' / '+m1(d);fill.style.width=(p*100)+'%';dot.style.left=(p*100)+'%'}
   ['timeupdate','play','pause','seeked','loadedmetadata','volumechange'].forEach(k=>v.addEventListener(k,draw));
-  let idle=0;function wake(){fr.classList.remove('fsidle');clearTimeout(idle);idle=setTimeout(()=>{if(isFs()&&!v.paused)fr.classList.add('fsidle')},2500)}
+  let idle=0;function wake(){fr.classList.remove('fsidle');clearTimeout(idle);idle=setTimeout(()=>{if(isFs()&&!v.paused){if(bar.matches(':hover')){wake();return}fr.classList.add('fsidle')}},2500)}
   async function enter(){if(!hasVideo||!(v.currentSrc||v.src)){toast('等第一版预览出来再全屏看');return}
     if(v.videoWidth)fr.style.setProperty('--far',v.videoWidth+'/'+v.videoHeight);
     /* 浏览器不让全屏（例如嵌在别的视窗里）→ 铺满整个工作台视窗 */
@@ -4329,7 +4343,7 @@ body:has(.mutb.vis) .sndhint{display:none!important}
   document.addEventListener('fullscreenchange',()=>{if(document.fullscreenElement===fr)fr.classList.remove('fsfake');draw();if(!isFs())fr.classList.remove('fsidle')});
   /* 画面外层会抓住滑鼠（拖画面用），等不到 click → 一按下就进全屏 */
   fb.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();if(e.button===0)enter()});fb.addEventListener('click',e=>e.stopPropagation());
-  bar.addEventListener('pointerdown',e=>e.stopPropagation());bar.addEventListener('click',e=>e.stopPropagation());
+  bar.addEventListener('pointerdown',e=>{e.stopPropagation();wake()});bar.addEventListener('click',e=>e.stopPropagation());   // 工具列藏着也照样能点：第一下就有作用，同时叫出来
   pp.addEventListener('pointerdown',e=>{e.preventDefault();v.paused?v.play().catch(()=>{}):v.pause();wake()});
   mu.addEventListener('pointerdown',e=>{e.preventDefault();if(window.__snd)__snd.toggle();else v.muted=!v.muted;draw();wake()});
   bar.querySelector('.ex').addEventListener('pointerdown',e=>{e.preventDefault();exit()});
@@ -4384,6 +4398,8 @@ body:has(.rcm.on) .kwbar{visibility:hidden!important}   /* 右键菜单开着时
   function place(){if(!LOOP)return;const a=X(LOOP.s),b=X(LOOP.e);band.style.left=a+'px';band.style.width=Math.max(2,b-a)+'px';band.classList.toggle('narrow',b-a<92)}
   let lastT=-1;
   function tick(){raf=0;if(!LOOP)return;
+    /* 暂停时自己拖 / 跳到别处也算跳走 → 停止循环（以前只在播放中才判断，暂停跳走循环标签会一直亮着） */
+    if(hasVideo&&v.paused&&v.readyState>0&&!scrub){const t=nowT();if(t<LOOP.s-.35||t>LOOP.e+.6){stop('跳到循环范围外面，已停止循环');return}}
     if(hasVideo&&!v.paused&&v.readyState>0){const t=nowT();   // 用时间轴的时间（有还没交出去的改动时，影片本身的时间跟时间轴不一样）
       const nearEnd=lastT>=LOOP.e-.45&&lastT<=LOOP.e+.05;   // 刚播到这段尾巴就被「跳过删掉的部分」带走 → 当成播完，绕回开头
       if((t<LOOP.s-.35||t>LOOP.e+.6)&&!(nearEnd&&t>LOOP.e)){stop('跳到循环范围外面，已停止循环');return}   // 自己跳走了 → 不硬拉回来
@@ -4498,6 +4514,619 @@ body:has(.rcm.on) .kwbar{visibility:hidden!important}   /* 右键菜单开着时
     else if(k=='v'&&CLIP&&paste()){e.preventDefault();e.stopImmediatePropagation()}
     else if(k=='d'&&SEL&&['cap','sf','mo'].includes(SEL.kind)){e.preventDefault();e.stopImmediatePropagation();const keep=SEL;if(copy()){seekTo(Math.min((DUR||0)-.2,keep.e));paste()}}},true);
   window.__clip={copy,paste,get has(){return CLIP?{kind:CLIP.kind,t:CLIP.t,from:CLIP.from}:null}};
+})();
+</script>
+<!-- 第二十一批：多选（Shift 点选、Shift 拖框），一起删、一起移动（像剪映 / Premiere） -->
+<style>
+.lane .it.msel{outline:2px solid #f5c451;outline-offset:-2px;box-shadow:0 0 0 3px rgba(245,196,81,.18),0 0 14px rgba(245,196,81,.28)}
+.mbox{position:absolute;z-index:40;border:1.5px dashed #f5c451;background:rgba(245,196,81,.10);border-radius:4px;pointer-events:none;display:none}
+.mcnt{position:absolute;z-index:41;display:none;align-items:center;gap:6px;height:24px;padding:0 10px 0 8px;border-radius:99px;background:#f5c451;color:#1a1204;font:700 12px/24px var(--sans,system-ui);box-shadow:0 4px 14px rgba(0,0,0,.4);pointer-events:none;white-space:nowrap}
+.mcnt.on{display:inline-flex}
+body:has(.mcnt.on) .kwbar{visibility:hidden!important}
+.mcnt i{display:inline-block;width:14px;height:14px;border-radius:4px;background:linear-gradient(145deg,#fff3c8,#d99a1e);box-shadow:inset 0 -2px 0 rgba(0,0,0,.25)}
+</style>
+<script>
+(function(){
+  const lanesEl=$('lanes'),OK=['cap','sf','mo'];const MS=new Set();let G=null,BX=null;
+  const box=document.createElement('div');box.className='mbox';lanesEl.appendChild(box);
+  const cnt=document.createElement('div');cnt.className='mcnt';cnt.innerHTML='<i></i><span></span>';lanesEl.appendChild(cnt);
+  const can=it=>it&&OK.includes(it.kind)&&it.el&&it.el.isConnected&&!(window.__trackLocked&&__trackLocked(it.lane));
+  const itOf=el=>el&&ALL.find(a=>a.el===el);
+  function draw(){ALL.forEach(a=>a.el&&a.el.classList.toggle('msel',MS.has(a)&&MS.size>1));
+    if(MS.size>1){const L=[...MS],main=SEL&&MS.has(SEL)?SEL:L[0],x0=X(main.s),R=lanesEl.getBoundingClientRect(),k=R.width/(lanesEl.offsetWidth||R.width)||1,top=(main.el.getBoundingClientRect().top-R.top)/k;
+      cnt.querySelector('span').textContent=`选了 ${MS.size} 个 · Delete 一起删 · 拖一个一起动`;cnt.style.left=Math.max(0,x0)+'px';cnt.style.top=Math.max(0,top-28)+'px';cnt.classList.add('on')}
+    else cnt.classList.remove('on')}
+  function clear(){if(!MS.size)return;MS.clear();draw()}
+  function add(it){if(can(it))MS.add(it)}
+  // 1) Shift+点：加选 / 取消；Shift+在空白处拖：拉框
+  addEventListener('pointerdown',e=>{
+    if(!lanesEl.contains(e.target)||e.button!==0)return;
+    const el=e.target.closest&&e.target.closest('.lane .it'),it=itOf(el);
+    if(e.shiftKey&&!e.metaKey&&!e.ctrlKey&&!e.altKey){
+      if(it&&it.kind){e.preventDefault();e.stopImmediatePropagation();
+        if(!OK.includes(it.kind)){toast('画面片段不能多选；多选是给字幕、音效、动效用的');return}
+        if(!can(it)){toast('这条轨道锁住了：点左边的锁打开才能选');return}
+        if(SEL&&SEL!==it&&!MS.size)add(SEL);
+        if(MS.has(it)){MS.delete(it);if(SEL===it)select([...MS].pop()||null)}else{MS.add(it);select(it)}
+        draw();snd&&snd.tick&&snd.tick(1.7,.25);
+        if(MS.size>1&&!add.told){add.told=1;toast(`选了 ${MS.size} 个 · 按 Delete 一起删 · 拖其中一个会一起移动 · Esc 取消`)}return}
+      if(!el&&e.target.closest('.lane')&&!e.target.closest('#ruler')){e.preventDefault();e.stopImmediatePropagation();
+        const r=lanesEl.getBoundingClientRect(),k=r.width/(lanesEl.offsetWidth||r.width)||1;
+        BX={x0:e.clientX,y0:e.clientY,r,k,base:new Set(MS)};try{lanesEl.setPointerCapture(e.pointerId)}catch(_){}return}
+      return}
+    // 没按 Shift：点到已选的一个 → 准备一起拖；点别的 → 取消多选
+    if(it&&MS.size>1&&MS.has(it)){G={main:it,list:[...MS].filter(a=>a!==it).map(a=>({a,s0:a.s,e0:a.e}))};return}
+    if(it||e.target.closest('.lane'))clear()},true);
+  addEventListener('pointermove',e=>{
+    if(BX){const {r,k}=BX,x1=Math.min(BX.x0,e.clientX),x2=Math.max(BX.x0,e.clientX),y1=Math.min(BX.y0,e.clientY),y2=Math.max(BX.y0,e.clientY);
+      box.style.display='block';box.style.left=(x1-r.left)/k+'px';box.style.top=(y1-r.top)/k+'px';box.style.width=(x2-x1)/k+'px';box.style.height=(y2-y1)/k+'px';
+      MS.clear();BX.base.forEach(a=>MS.add(a));
+      if(x2-x1>4||y2-y1>4)ALL.forEach(a=>{if(!can(a))return;const q=a.el.getBoundingClientRect();if(q.right>x1&&q.left<x2&&q.bottom>y1&&q.top<y2)MS.add(a)});
+      draw();return}
+    if(G&&typeof ed!='undefined'&&ed&&ed.it===G.main&&ed.mode=='m'&&ed.moved){
+      let d=G.main.s-ed.s0;for(const g of G.list){d=Math.max(d,-g.s0);d=Math.min(d,(DUR||0)-g.e0)}
+      const L=ed.e0-ed.s0;G.main.s=Math.round((ed.s0+d)*100)/100;G.main.e=G.main.s+L;place(G.main);
+      for(const g of G.list){g.a.s=Math.round((g.s0+d)*100)/100;g.a.e=g.a.s+(g.e0-g.s0);place(g.a)}draw()}});   // 不用 capture：等原本的拖动先算好主角的位置
+  addEventListener('pointerup',e=>{
+    if(BX){BX=null;box.style.display='none';
+      if(MS.size===1){const one=[...MS][0];MS.clear();select(one)}else if(MS.size>1){select([...MS].pop());snd&&snd.kick&&snd.kick(1.3,.4);toast(`选了 ${MS.size} 个 · 按 Delete 一起删 · 拖其中一个会一起移动 · Esc 取消`)}
+      draw();return}
+    if(G){const moved=typeof ed!='undefined'&&ed&&ed.moved&&ed.mode=='m',list=G.list;G=null;
+      if(moved){setTimeout(()=>{for(const g of list){if(Math.abs(g.a.s-g.s0)<.005)continue;const x=getEdit(g.a);x.n.s=g.a.s;x.n.e=g.a.e;dropIfSame(x);refreshEdit(g.a)}
+        listMarks();updCount();draw()},0)}}},true);
+  // 2) Delete：一起删（再按一次一起改回来）；Esc：取消多选
+  addEventListener('keydown',e=>{if(/TEXTAREA|INPUT|SELECT/.test(e.target.tagName)||e.target.isContentEditable)return;
+    if(e.key=='Escape'&&MS.size>1){clear();return}
+    if((e.key=='Delete'||e.key=='Backspace')&&MS.size>1){e.preventDefault();e.stopImmediatePropagation();
+      const L=[...MS].filter(a=>a.el.isConnected),olds=L.filter(a=>!a.isNew),news=L.filter(a=>a.isNew);
+      const allDel=olds.length&&olds.every(a=>{const x=EDITS.find(y=>y.it===a&&!y.sent);return x&&x.del});
+      news.forEach(a=>{MS.delete(a);dropNew(a)});
+      olds.forEach(a=>{const x=getEdit(a);x.del=!allDel;dropIfSame(x);refreshEdit(a)});
+      listMarks();updCount();snd&&snd.pop&&snd.pop(.8);draw();
+      toast(allDel?`${olds.length} 个都改回来了`:`${L.length} 个一起标成删除 · 再按 Delete 一起改回来`)}},true);
+  // 剪辑表重读后，选中的东西可能已经换掉了
+  const _hM=handle;handle=function(ev){const r=_hM(ev);if(['reset','applied','cap','seg'].includes(ev.type)){[...MS].forEach(a=>{if(!a.el.isConnected)MS.delete(a)});draw()}return r};
+  window.__msel={get list(){return [...MS]},clear,add(it){add(it);draw()}};
+})();
+</script>
+<!-- 第二十二批：键盘微调位置（像 Premiere 的 Alt+←/→）—— 选中的一帧一帧挪，多选一起挪 -->
+<script>
+(function(){
+  const OK=['cap','sf','mo'];let upT=0,hideT=0,told=false;
+  const r2=x=>Math.round(x*1000)/1000;
+  addEventListener('keydown',e=>{
+    if(!e.altKey||e.metaKey||e.ctrlKey||(e.key!='ArrowLeft'&&e.key!='ArrowRight'))return;
+    if(/TEXTAREA|INPUT|SELECT/.test(e.target.tagName)||e.target.isContentEditable)return;
+    const ms=window.__msel?__msel.list:[];let L=ms.length>1?ms:(SEL?[SEL]:[]);
+    if(!L.length)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(L.some(a=>a.kind=='seg')&&L.length==1){toast('画面片段用拖的改顺序、拉两头改长短；Option/Alt+←/→ 是给字幕、音效、动效微调用的');return}
+    L=L.filter(a=>OK.includes(a.kind)&&a.el&&a.el.isConnected);
+    if(window.__trackLocked&&L.some(a=>__trackLocked(a.lane))){toast('有轨道锁住了：点左边的锁打开才能挪');return}
+    if(!L.length)return;
+    if(hasVideo&&!v.paused)v.pause();
+    let d=(e.shiftKey?1:1/FPS)*(e.key=='ArrowLeft'?-1:1);
+    for(const a of L){d=Math.max(d,-a.s);d=Math.min(d,(DUR||0)-a.e)}
+    if(Math.abs(d)<1e-4){snd&&snd.pop&&snd.pop(.5);toast(e.key=='ArrowLeft'?'已经在最前面了':'已经到片尾了');return}
+    for(const a of L){const len=a.e-a.s;a.s=r2(a.s+d);a.e=r2(a.s+len);place(a);const x=getEdit(a);x.n.s=a.s;x.n.e=a.e;dropIfSame(x);refreshEdit(a)}
+    const main=SEL&&L.includes(SEL)?SEL:L[0];
+    try{showTip(main);clearTimeout(hideT);hideT=setTimeout(()=>{if(!ed)tip.style.display='none'},1100)}catch(_){}
+    snd&&snd.tick&&snd.tick(e.shiftKey?1.6:2.1,.18);
+    clearTimeout(upT);upT=setTimeout(()=>{listMarks();updCount()},350);   // 连按时最后才算一步（撤销一次就回去）
+    if(!told){told=true;toast(`${L.length>1?L.length+' 个一起':''}往${d<0?'前':'后'}挪 · Option/Alt+←/→ 一帧 · 加 Shift 一秒`)}},true);
+})();
+</script>
+<!-- 第二十三批：字幕拆成两句 / 合并成一句（像剪映的「拆分字幕」「合并字幕」） -->
+<script>
+(function(){
+  const BRK=/[\s，,。.!！?？、；;：:]/;
+  const kOf=it=>{const x=EDITS.find(y=>y.it===it&&!y.sent);return String((x&&x.n&&x.n.k!=null?x.n.k:(it.o&&it.o.k))||'')};
+  const locked=it=>window.__trackLocked&&__trackLocked(it.lane);
+  const live=a=>a&&a.kind=='cap'&&a.el&&a.el.isConnected&&!a.el.classList.contains('deleted');
+  function cutText(t,r){const c=Array.from(t),n=c.length;if(n<2)return null;let i=Math.min(n-1,Math.max(1,Math.round(r*n)));
+    let best=-1;for(let d=0;d<=4;d++){for(const j of [i-d,i+d]){if(j>=1&&j<=n-1&&(BRK.test(c[j-1])||BRK.test(c[j]))){best=j;break}}if(best>=0)break}
+    if(best<0&&typeof Intl!='undefined'&&Intl.Segmenter){try{const W=[];let p=0;for(const g of new Intl.Segmenter('zh',{granularity:'word'}).segment(t)){p+=Array.from(g.segment).length;if(p>=1&&p<=n-1)W.push(p)}
+      if(W.length)best=W.reduce((x,y)=>Math.abs(y-i)<Math.abs(x-i)?y:x)}catch(_){}}   // 用浏览器的中文断词：不把「系统」切成「系 / 统」
+    if(best<0&&/[A-Za-z0-9]/.test(c[i-1]||'')&&/[A-Za-z0-9]/.test(c[i]||'')){let a=i,b=i;while(a>1&&/[A-Za-z0-9']/.test(c[a-1]))a--;while(b<n-1&&/[A-Za-z0-9']/.test(c[b]))b++;best=(i-a<=b-i?a:b)}
+    if(best<1)best=i;
+    let A=c.slice(0,best).join('').trim(),B=c.slice(best).join('').trim();B=B.replace(/^[，,。.、；;：:]+/,'').trim();A=A.replace(/[，,、；;：:]+$/,'').trim();
+    return A&&B?[A,B]:null}
+  function canSplit(it,t){return live(it)&&t>it.s+.2&&t<it.e-.2&&Array.from(capText(it)||'').length>=2}
+  function split(it,t){
+    if(!live(it))return false;if(locked(it)){toast('字幕轨锁住了：点左边的锁打开才能拆');return true}
+    if(!(t>it.s+.2&&t<it.e-.2)){toast('把播放头放在这句字幕中间（离两头 0.2 秒以上）再拆');return true}
+    const txt=capText(it)||'',parts=cutText(txt,(t-it.s)/(it.e-it.s));if(!parts){toast('这句太短，不能再拆了');return true}
+    if(hasVideo&&!v.paused)v.pause();
+    t=Math.round(t*100)/100;const e0=it.e,k=kOf(it),[A,B]=parts;
+    const x=getEdit(it);x.n.t=A;x.n.e=t;it.e=t;place(it);it.el.textContent=A;
+    const kA=k&&A.includes(k)?k:'',kB=k&&!kA&&B.includes(k)?k:'';if(k&&!kA)x.n.k='';
+    dropIfSame(x);refreshEdit(it);
+    const el=mk(it.lane,'cap',t,e0,'');el.textContent=B;el.classList.add('on','isnew');
+    const nw=ALL[ALL.length-1];Object.assign(nw,{kind:'cap',lane:it.lane,key:'new'+Date.now(),o:{s:t,e:e0,t:''},isNew:true});
+    const y=getEdit(nw);y.n.t=B;if(kB)y.n.k=kB;y.add=true;refreshEdit(nw);
+    window.__msel&&__msel.clear();select(nw);seekTo(t);
+    try{burst(...rel(el,0,.5),'#f5c451',8)}catch(_){}snd&&snd.kick&&snd.kick(1.3,.45);
+    listMarks();updCount();toast(`拆成两句了：「${A.slice(0,10)}」「${B.slice(0,10)}」· 字切得不对就双击改`);return true}
+  function next(it){if(!live(it))return null;return ALL.filter(a=>a!==it&&live(a)&&a.lane==it.lane&&a.s>=it.e-.15&&a.s-it.e<1.5).sort((a,b)=>a.s-b.s)[0]||null}
+  function join(a,b){return /[A-Za-z0-9]$/.test(a)&&/^[A-Za-z0-9]/.test(b)?a+' '+b:a+b}
+  function merge(it){
+    let L=(window.__msel?__msel.list:[]).filter(live);if(!(L.length>1&&L.includes(it))){const n=next(it);if(!n){toast('后面 1.5 秒内没有下一句可以合并');return true}L=[it,n]}
+    L=L.filter(a=>a.kind=='cap').sort((a,b)=>a.s-b.s);if(L.length<2)return true;
+    if(L.some(locked)){toast('字幕轨锁住了：点左边的锁打开才能合并');return true}
+    const first=L[0],rest=L.slice(1),txt=L.map(a=>capText(a)||'').reduce((s,t)=>s?join(s,t):t,''),end=Math.max(...L.map(a=>a.e)),k=L.map(kOf).find(Boolean)||'';
+    const x=getEdit(first);x.n.t=txt;x.n.e=end;if(k!==kOf(first))x.n.k=k;if(first.isNew)x.add=true;first.e=end;place(first);first.el.textContent=txt;dropIfSame(x);refreshEdit(first);
+    rest.forEach(a=>{if(a.isNew){dropNew(a)}else{const y=getEdit(a);y.del=true;refreshEdit(a)}});
+    window.__msel&&__msel.clear();select(first);seekTo(first.s);
+    try{burst(...rel(first.el,.5,.5),'#f5c451',8)}catch(_){}snd&&snd.kick&&snd.kick(1.25,.45);
+    listMarks();updCount();const n=Array.from(txt).length;
+    toast(`合并成一句：「${txt.slice(0,18)}${n>18?'…':''}」${n>18?' · 有点长，手机上可能要两行，太长可以再按 S 拆开':''}`);return true}
+  // 选中字幕时按 S：拆这句（没选字幕就照旧切画面）
+  addEventListener('keydown',e=>{if(e.key!='s'&&e.key!='S')return;if(e.metaKey||e.ctrlKey||e.altKey)return;
+    if(/TEXTAREA|INPUT|SELECT/.test(e.target.tagName)||e.target.isContentEditable)return;
+    if(!(SEL&&SEL.kind=='cap'&&live(SEL)))return;
+    const t=nowT();if(!(t>SEL.s-.01&&t<SEL.e+.01))return;   // 播放头不在这句上 → 照旧切画面
+    if(locked(SEL))return;e.preventDefault();e.stopImmediatePropagation();split(SEL,t)},true);
+  window.__caps={split,merge,next,canSplit,cutText};
+})();
+</script>
+<!-- 第二十四批：Cmd/Ctrl+A 全选同一轨；= / - / Shift+Z 缩放时间轴（像 Premiere） -->
+<script>
+(function(){
+  const NM={cap:'字幕',sf:'音效',mo:'动效'};
+  const phX=()=>{const r=lanes.getBoundingClientRect();return (X(nowT())-lanes.scrollLeft)*(window.S||1)+r.left};
+  addEventListener('keydown',e=>{
+    if(/TEXTAREA|INPUT|SELECT/.test(e.target.tagName)||e.target.isContentEditable)return;
+    const k=e.key;
+    // 全选同一轨
+    if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&(k=='a'||k=='A')){
+      if(String(getSelection&&getSelection())!==''&&!SEL)return;
+      e.preventDefault();e.stopImmediatePropagation();
+      const base=SEL;if(!base||!base.el||!base.el.isConnected){toast('先点一下那条轨上的任何一个（字幕、音效或动效），再按 '+(/Mac/i.test(navigator.platform)?'⌘':'Ctrl+')+'A 选中整条轨');return}
+      if(!NM[base.kind]){toast('画面轨不能全选；全选是给字幕、音效、动效用的');return}
+      if(window.__trackLocked&&__trackLocked(base.lane)){toast('这条轨道锁住了：点左边的锁打开才能选');return}
+      const cut=ALL.filter(g=>g.kind=='seg'&&g.el&&g.el.isConnected&&g.el.classList.contains('deleted')),inCut=a=>{const m=(a.s+a.e)/2;return cut.some(g=>m>g.s&&m<g.e)};   // 底下画面已标删除的（灰色斜线）不选
+      const L=ALL.filter(a=>a.lane==base.lane&&a.kind==base.kind&&a.el&&a.el.isConnected&&!a.el.classList.contains('deleted')&&!inCut(a));
+      __msel.clear();L.forEach(a=>__msel.add(a));select(base);
+      snd&&snd.kick&&snd.kick(1.3,.4);toast(`选中整条${NM[base.kind]}轨 ${L.length} 个 · Option/Alt+←/→ 一起挪 · Delete 一起删 · Esc 取消`);return}
+    if(e.metaKey||e.ctrlKey||e.altKey)return;
+    // 缩放
+    if(k=='='||k=='+'){e.preventDefault();UZ=true;setZoom(ZOOM*1.5,phX());followPh(nowT())}
+    else if(k=='-'||k=='_'){e.preventDefault();UZ=true;setZoom(ZOOM/1.5,phX());followPh(nowT())}
+    else if((k=='Z'||k=='z')&&e.shiftKey){e.preventDefault();UZ=true;setZoom(1);lanes.scrollLeft=0;toast('看全片')}},true);
+})();
+</script>
+<!-- 第二十五批：搜功能（Cmd/Ctrl+K 或 /）—— 打几个字找到功能，Enter 直接做（像 Figma / VS Code 的指令面板） -->
+<style>
+.cmdk{position:fixed;inset:0;z-index:9998;background:rgba(5,8,12,.62);display:none;align-items:flex-start;justify-content:center;padding-top:12vh}
+.cmdk.on{display:flex;animation:fadeIn .18s var(--ease,ease)}
+.cmdk>div{width:min(560px,86vw);background:#11161d;border:1px solid #2a3441;border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.65),0 0 0 1px rgba(245,196,81,.08);overflow:hidden;animation:popIn2 .25s var(--ease,ease)}
+.cmdk .q{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid #1f2833}
+.cmdk .q input{flex:1;background:none;border:0;outline:0;color:#eef3f8;font-size:16px;font-family:inherit}
+.cmdk .q input::placeholder{color:#6b7787}
+.cmdk .q kbd,.cmdk .r kbd{font:600 11px/18px var(--mono,monospace);padding:0 6px;border-radius:5px;border:1px solid #334152;color:#9fb0c2;background:#161d26;white-space:nowrap}
+.cmdk .ls{max-height:min(380px,52vh);overflow:auto;padding:6px}
+.cmdk .r{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;cursor:pointer;color:#dfe7f0;font-size:14px}
+.cmdk .r>span:not(.i3){flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cmdk .i3{flex:none;width:24px;height:24px}
+.cmdk .r small{color:#7d8a9a;font-size:12px;margin-left:6px}
+.cmdk .r.on{background:linear-gradient(90deg,rgba(245,196,81,.16),rgba(245,196,81,.05));color:#fff}
+.cmdk .r.on kbd{border-color:rgba(245,196,81,.55);color:#f5d58c}
+.cmdk .r .i3{margin:0}
+.cmdk .no{padding:18px;color:#7d8a9a;font-size:13px;text-align:center}
+.cmdk .ft{display:flex;gap:14px;padding:8px 16px;border-top:1px solid #1f2833;color:#6b7787;font-size:11.5px}
+.again.cmdkb{padding:0;width:var(--h-m);justify-content:center}
+.again.cmdkb .i3{margin:0}
+</style>
+<script>
+(function(){
+  const MAC=/Mac/i.test(navigator.platform),CK=MAC?'⌘':'Ctrl+';
+  const SV=p=>`<span class="i3" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#2a1a05" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">${p}</svg></span>`;
+  const G={play:'<path d="M8 5v14l11-7z" fill="#2a1a05" stroke="none"/>',cut:'<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8 8.5 20 18M8 15.5 20 6"/>',cap:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 13h4M13 13h4M7 16h7"/>',
+    zoom:'<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M8 10.5h5M10.5 8v5"/>',file:'<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',color:'<circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path d="M12 4a8 8 0 0 1 0 16" fill="#2a1a05" stroke="none"/>',
+    help:'<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M12 17h.01"/>',ai:'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/>',sel:'<rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 3"/>'};
+  const K=(k,o={})=>document.dispatchEvent(new KeyboardEvent('keydown',Object.assign({key:k,bubbles:true,cancelable:true},o)));
+  const needCap=f=>()=>{if(!(SEL&&SEL.kind=='cap')){toast('先点一下要改的那句字幕');return}f(SEL)};
+  const C=[
+    ['播放 / 暂停','play 开始 停 放','空白键','play',()=>{v.paused?v.play().catch(()=>{}):v.pause()}],
+    ['全屏看片','fullscreen 全屏 放大 看片 预览','F','play',()=>__fs.enter()],
+    ['循环播放这一段','repeat 重复 重播 loop','R','play',()=>K('r')],
+    ['跳到某个时间…','goto jump time timecode 时间码 跳 去 秒','点时间码','play',()=>__tcjump.open()],
+    ['静音 / 开声音','mute sound volume 声音 音量 安静 mute','M','play',()=>K('m')],
+    ['在播放头切开画面','cut razor 剪 切 分割 刀 split','S','cut',()=>{if(SEL&&SEL.kind=='cap'){select(null)}K('s')}],
+    ['字幕拆成两句','split subtitle caption 拆 分开 断句 切字幕','选字幕按 S','cap',needCap(it=>__caps.split(it,nowT()))],
+    ['和下一句字幕合并','merge subtitle caption join 合并 合起来 连起来','右键字幕','cap',needCap(it=>__caps.merge(it))],
+    ['查找替换字幕','find replace search 查找 替换 错字 改字 搜','  '+CK+'F','cap',()=>__fr.open()],
+    ['照字幕剪','transcript text edit 删句子 字幕剪 文字剪 重讲','','cap',()=>__te.open()],
+    ['下载字幕档 SRT','subtitle caption download srt 字幕 下载 导出字幕 YouTube 抖音','','file',()=>__srt.save()],
+    ['挑封面','cover 封面 缩图 thumbnail 首图','','file',()=>__cover.open()],
+    ['切换影片 / 最近项目','project recent open switch 项目 换片 草稿 打开','','file',()=>__proj.open()],
+    ['导出成片','render save 导出 输出 export 出片','','file',()=>$('ext').click()],
+    ['新剪一支','new 新片 新项目 开始','','file',()=>$('newjob').click()],
+    ['一键自动调色','color grade auto 调色 颜色 太暗 太亮 色彩','','color',()=>__autoGrade(true)],
+    ['作品体检','check fix health 检查 体检 问题 修好','','ai',()=>__health.run()],
+    ['跳到下一个字幕问题','next issue problem error 问题 下一个 错误 不合规 检查','] / [','ai',()=>window.__issues&&__issues.next(1)],
+    ['把标记交给 AI 改','ai fix AI 改 一键改 交给','','ai',()=>$('mkgo').click()],
+    ['在这里留修改标记','marker note 标记 这里 备注 mark','B','edit',()=>K('b')],
+    ['撤销','undo 回去 上一步',CK+'Z','edit',()=>doUndo()],
+    ['重做','redo',CK+'Shift Z','edit',()=>doRedo()],
+    ['操作记录','undo 历史 记录 history 回到','','edit',()=>__hist.open()],
+    ['复制选中的','duplicate 复制 copy',CK+'C','edit',()=>__clip.copy()],
+    ['贴到播放头','贴上 粘贴 paste',CK+'V','edit',()=>__clip.paste()],
+    ['选中整条轨','select all 全选 整条 全部字幕',CK+'A','sel',()=>K('a',MAC?{metaKey:true}:{ctrlKey:true})],
+    ['时间轴放大','in 放大 zoom 拉开','=','zoom',()=>K('=')],
+    ['时间轴缩小','out 缩小 zoom','-','zoom',()=>K('-')],
+    ['自动吸附 开 / 关','snap magnet 磁吸 磁铁 吸附 对齐 自动对齐 关掉对齐','','zoom',()=>window.__snap&&__snap.toggle()],
+     ['时间轴看全片','all 全片 适合 fit','Shift Z','zoom',()=>K('Z',{shiftKey:true})],
+    ['快捷键说明','shortcut keys keyboard 快捷键 按键 help','?','help',()=>kh.classList.add('on')],
+    ['新手导览（带我走一遍）','tour tutorial guide help 教学 导览 怎么用 新手','','help',()=>__tour.start()],
+  ];
+  const box=document.createElement('div');box.className='cmdk';
+  box.innerHTML=`<div><div class="q">${SV(G.zoom)}<input placeholder="想做什么？例如：全屏、字幕档、拆字幕、封面…" spellcheck="false"><kbd>Esc</kbd></div><div class="ls"></div><div class="ft"><span>↑ ↓ 选</span><span>Enter 执行</span><span>右边是快捷键，下次可以直接按</span></div></div>`;
+  document.body.appendChild(box);
+  const inp=box.querySelector('input'),ls=box.querySelector('.ls');let HITS=[],I=0,last=null;
+  function score(c,q){if(!q)return 1;const hay=(c[0]+' '+c[1]).toLowerCase();q=q.toLowerCase().replace(/\s+/g,'');
+    if(c[0].toLowerCase().includes(q))return 100-c[0].indexOf(q);if(hay.includes(q))return 60;
+    let p=0;for(const ch of q){p=hay.indexOf(ch,p);if(p<0)return 0;p++}return 20}
+  function draw(){const q=inp.value.trim();HITS=C.map(c=>[score(c,q),c]).filter(x=>x[0]>0).sort((a,b)=>b[0]-a[0]).map(x=>x[1]);
+    if(!q&&last){const k=HITS.indexOf(last);if(k>0){HITS.splice(k,1);HITS.unshift(last)}}
+    I=Math.min(I,Math.max(0,HITS.length-1));
+    ls.innerHTML=HITS.length?HITS.map((c,i)=>`<div class="r${i==I?' on':''}" data-i="${i}">${SV(G[c[3]]||G.help)}<span>${c[0]}${i==0&&!q&&c===last?'<small>上次用的</small>':''}</span>${c[2].trim()?'<kbd>'+c[2].trim()+'</kbd>':''}</div>`).join(''):'<div class="no">找不到这个功能。换个说法试试，或直接在左边「龙哥的指令」跟 AI 说。</div>';
+    const on=ls.querySelector('.r.on');on&&on.scrollIntoView({block:'nearest'})}
+  function open(){box.classList.add('on');inp.value='';I=0;draw();const f=()=>{if(box.classList.contains('on')&&document.activeElement!==inp)inp.focus()};f();requestAnimationFrame(f);setTimeout(f,60);setTimeout(f,200)}
+  function close(){box.classList.remove('on');inp.blur()}
+  function run(i){const c=HITS[i];if(!c)return;last=c;close();setTimeout(()=>{try{c[4]()}catch(e){toast('这个功能现在用不了：'+(e&&e.message||e))}},30)}
+  inp.addEventListener('input',()=>{I=0;draw()});
+  inp.addEventListener('keydown',e=>{e.stopPropagation();
+    if(e.key=='ArrowDown'){e.preventDefault();I=Math.min(HITS.length-1,I+1);draw()}
+    else if(e.key=='ArrowUp'){e.preventDefault();I=Math.max(0,I-1);draw()}
+    else if(e.key=='Enter'&&!e.isComposing){e.preventDefault();run(I)}
+    else if(e.key=='Escape'){e.preventDefault();close()}});
+  ls.addEventListener('pointermove',e=>{const r=e.target.closest('.r');if(r&&+r.dataset.i!==I){I=+r.dataset.i;ls.querySelectorAll('.r').forEach((x,j)=>x.classList.toggle('on',j==I))}});
+  ls.addEventListener('click',e=>{const r=e.target.closest('.r');if(r)run(+r.dataset.i)});
+  box.addEventListener('pointerdown',e=>{if(e.target===box)close()});
+  addEventListener('keydown',e=>{if(box.classList.contains('on')){if(e.target===inp)return;   // 开着但焦点跑掉：Esc 照样关、打字自动回到输入框
+      if(e.key=='Escape'){e.preventDefault();e.stopImmediatePropagation();close()}else if(e.key.length==1||['ArrowUp','ArrowDown','Enter','Backspace'].includes(e.key)){e.stopImmediatePropagation();inp.focus();if(e.key.length>1){e.preventDefault();inp.dispatchEvent(new KeyboardEvent('keydown',{key:e.key,bubbles:true,cancelable:true}))}}return}
+    if(/TEXTAREA|INPUT|SELECT/.test(e.target.tagName)||e.target.isContentEditable)return;
+    if(((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&(e.key=='k'||e.key=='K'))||(e.key=='/'&&!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&!e.altKey)){e.preventDefault();e.stopImmediatePropagation();open()}},true);
+  // 顶上加一个搜功能按钮（放大镜）
+  const ag=$('again');if(ag){const b=document.createElement('div');b.className='again cmdkb';b.title='搜功能（'+CK+'K 或 /）：打几个字找到功能，Enter 直接做';b.innerHTML=SV(G.zoom);ag.before(b);b.addEventListener('click',e=>{e.stopPropagation();open()})}
+  window.__cmdk={open,close,run,get list(){return HITS.map(c=>c[0])},get on(){return box.classList.contains('on')},score};
+})();
+</script>
+<!-- 第二十六批：挑毛病（排版细节） -->
+<style>
+/* 「自动改」小胶囊原本贴在播放列右上，跟「打码 / 抠像 / 调色对比」那排叠在一起 → 移到左上（那里是空的） */
+.transport .autochip{right:auto!important;left:12px!important}
+/* 快捷键说明越加越长，笔电上头尾被切掉又不能捲 → 宽屏排两栏、最高 90% 视窗、超过可以捲 */
+.keyhelp>div{max-height:90vh;overflow:auto;box-sizing:border-box;width:min(1160px,94vw);min-width:0!important}
+@media (min-width:980px){
+  .keyhelp table{display:block;columns:2;column-gap:30px}
+  .keyhelp tbody{display:block}
+  .keyhelp tr{display:flex;align-items:center;break-inside:avoid;border-bottom:1px solid #1d2530}
+  .keyhelp td{border-bottom:0!important}
+  .keyhelp td:first-child{flex:0 0 178px;width:178px;white-space:normal}
+  .keyhelp td{padding:4px 8px}
+  .keyhelp h3{margin:0 0 8px}
+  .keyhelp td:last-child{flex:1;min-width:0}
+}
+</style>
+<!-- 第二十七批：体检抓到「字幕太长」→ 自己找讲话停顿的地方，一键拆成两句 -->
+<script>
+(function(){
+  if(typeof capIssues!='function')return;
+  /* 找拆开的时间：中间 30%–70% 那段里，最长的一段没声音（讲话停顿）的正中间；没有波形就照字数比例 */
+  function bestCut(it){const L=it.e-it.s;if(L<.6)return null;const a=it.s+L*.3,b=it.e-L*.3;let best=null,run=null,known=false;
+    for(let t=a;t<=b+1e-6;t+=.02){const q=voiced(t);if(q!==null)known=true;
+      if(q===false){if(!run)run=[t,t];run[1]=t}else{if(run&&(!best||run[1]-run[0]>best[1]-best[0]))best=run;run=null}}
+    if(run&&(!best||run[1]-run[0]>best[1]-best[0]))best=run;
+    if(best&&best[1]-best[0]>=.06)return {t:+((best[0]+best[1])/2).toFixed(2),pause:true};
+    if(known&&!best)return {t:+((a+b)/2).toFixed(2),pause:false};
+    const txt=capText(it)||'',p=window.__caps&&__caps.cutText(txt,.5);if(!p)return null;
+    const r=Array.from(p[0]).length/Math.max(1,Array.from(txt).length);return {t:+(it.s+L*Math.min(.7,Math.max(.3,r))).toFixed(2),pause:false}}
+  const _ci=capIssues;
+  capIssues=function(){const out=_ci.apply(this,arguments);
+    out.forEach(i=>{if(i.type!='太长'||i.fix||!i.it||!window.__caps)return;const c=bestCut(i.it);if(!c)return;
+      const txt=capText(i.it)||'',p=__caps.cutText(txt,(c.t-i.it.s)/(i.it.e-i.it.s));if(!p)return;
+      i.fix=()=>{if(i.it.el.isConnected)__caps.split(i.it,c.t)};
+      i.fixTxt=`在 ${fmtT(c.t)}${c.pause?' 停顿处':' '}拆成「${p[0]}」「${p[1]}」`;i.why=`${capLen(txt)} 个字（上限 12）· 修好会${c.pause?'在停顿处':'从中间'}拆成「${p[0]}」「${p[1]}」`});
+    return out};
+  window.__capCut=bestCut;
+})();
+</script>
+<!-- 第二十八批：「要改」清单升级（像 Premiere 的标记面板 / Figma 的改动列表）
+     你在时间轴上的改动照时间排、点一下跳过去看、每条可以单独「还原」；底部按钮钉住不被捲走 -->
+<style>
+/* 字多的浮窗一律实心底：.97 半透明时后面发光的大字幕会透出来 */
+.mkpop,.mklist,.moremenu,.tchint{background-color:#0e1218!important}.rcm{background-color:#12161c!important}
+.mklist .foot{position:sticky;bottom:-10px;margin:6px -10px -10px;padding:8px 10px 10px;background:#0e1218;border-radius:0 0 12px 12px;z-index:2}
+.mklist .ehd{font-size:12px;color:var(--tx3);padding:8px 8px 2px;letter-spacing:.02em}
+.mklist .it2.ed{align-items:flex-start}
+.mklist .it2>b{min-width:84px}.mklist .it2.ed>b{color:#f5c451}
+.mklist .it2.ed>div{flex:1;min-width:0}
+.mklist .it2.ed.cur{background:#1d2630;box-shadow:inset 2px 0 0 #f5c451}
+.mklist .erv{flex:none;align-self:center;display:inline-flex;align-items:center;gap:2px;height:28px;padding:0 10px 0 6px;border-radius:8px;border:1px solid #3a3220;background:#1b1a14;color:#f5c451;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
+.mklist .erv:hover{background:#2a2416;border-color:#f5c451}
+.mklist .erv .i3{width:20px;height:20px;margin:0 2px 0 0}
+</style>
+<script>
+(function(){
+  if(typeof listMarks!='function'||typeof EDITS=='undefined')return;
+  const RV='<span class="i3" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#2a1a05" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></span>';
+  const tOf=x=>x.kind=='seg'&&x.it?x.it.s:(x.n&&x.n.s!=null?x.n.s:x.o.s);
+  function canRevert(x){return x&&x.it&&x.kind!='seg'&&!x.sent&&x.it.el&&!x.it.el.querySelector('.capin')}
+  function revertEdit(x){
+    if(!canRevert(x))return false;const it=x.it;
+    if(window.__msel&&__msel.clear)__msel.clear();
+    EDITS=EDITS.filter(y=>y!==x);
+    if(x.add||it.isNew){if(SEL===it)select(null);it.el.remove();const k=ALL.indexOf(it);k>=0&&ALL.splice(k,1)}
+    else{it.s=x.o.s;it.e=x.o.e;place(it);if(it.kind=='cap'){it.el.textContent=x.o.t;typeof paintCap=='function'&&paintCap(it)}refreshEdit(it)}
+    listMarks();updCount();if(typeof CK!='undefined'&&typeof runCheck=='function')try{runCheck()}catch(e){}
+    return true}
+  function goEdit(x){const it=x.it;const t=Math.max(0,Math.min(DUR-.03,tOf(x)));
+    if(typeof v!='undefined'&&v&&!v.paused)v.pause();seekTo(t);followPh(t);
+    if(it&&it.el&&it.el.isConnected){select(it);it.el.classList.add('flash28');setTimeout(()=>it.el.classList.remove('flash28'),900)}}
+  const _prev=listMarks;
+  listMarks=function(){
+    _prev.apply(this,arguments);
+    const L=document.getElementById('mklist');if(!L)return;
+    const E=EDITS.filter(x=>!x.sent).sort((a,b)=>tOf(a)-tOf(b));
+    /* 拿掉上一版插进来的改动列（金色 E 开头的） */
+    [...L.querySelectorAll('.it2')].forEach(r=>{const b=r.querySelector('b');if(!r.dataset.id&&b&&/^E\d/.test(b.textContent.trim()))r.remove()});
+    L.querySelectorAll('.ehd').forEach(h=>h.remove());
+    if(!E.length)return;
+    const now=typeof nowT=='function'?nowT():0;
+    const frag=document.createDocumentFragment(),hd=document.createElement('div');hd.className='ehd';
+    hd.textContent=`你在时间轴上的改动 ${E.length} 处 · 点一下跳过去看`;frag.appendChild(hd);
+    E.forEach(x=>{const r=document.createElement('div');r.className='it2 ed';r.dataset.eid=x.id;
+      if(x.it&&x.it.s<=now+.02&&x.it.e>now)r.classList.add('cur');
+      r.innerHTML=`<b>${fmtT(tOf(x))}</b><div>${esc(edDesc(x))}<small>${x.kind=='seg'?'画面片段 · 要还原请按撤销（⌘Z）':'标号 E'+x.id+' · 不要这个改动就按「还原」'}</small></div>`+(canRevert(x)?`<span class="erv" title="只把这一处改回原本的样子（⌘Z 可以再改回来）">${RV}还原</span>`:'');
+      r.addEventListener('click',e=>{e.stopPropagation();
+        if(e.target.closest('.erv')){const lbl=x.label;if(revertEdit(x)){snd&&snd.pop&&snd.pop(.6);toast('↶ 已还原：'+lbl+' · ⌘Z 可以再改回来')}return}
+        L.classList.remove('on');goEdit(x)});
+      frag.appendChild(r)});
+    L.insertBefore(frag,L.querySelector('.foot'))};
+  const st=document.createElement('style');st.textContent='.it.flash28{animation:fl28 .9s ease}@keyframes fl28{0%,100%{box-shadow:none}30%{box-shadow:0 0 0 2px #f5c451,0 0 14px #f5c451}}';document.head.appendChild(st);
+  window.__elist={revert:revertEdit,go:goEdit,canRevert};
+})();
+</script>
+<!-- 第二十九批：时间尺上标出字幕问题（像 Word 的红波浪线 / Premiere 时间尺上的标记）
+     红 = 一定要改、黄 = 提醒；没字幕的整段画一条红线。点一下跳过去；] 下一个、[ 上一个 -->
+<style>
+.lane.ruler .isq{position:absolute;bottom:1px;width:9px;height:9px;margin-left:-4.5px;border-radius:2px;transform:rotate(45deg);cursor:pointer;z-index:3;box-shadow:0 0 0 1.5px #0b0e13}
+.lane.ruler .isq.r{background:#ff6b6b}.lane.ruler .isq.y{background:#f5c451}
+.lane.ruler .isq:hover{transform:rotate(45deg) scale(1.35)}
+.lane.ruler .isg{position:absolute;bottom:0;height:3px;border-radius:2px;background:#ff6b6b;opacity:.75;pointer-events:none;z-index:2}
+.lane.ruler .isg.y{background:#f5c451}
+.lane.ruler .isn{position:absolute;bottom:0;margin-left:7px;padding:0 2px;font:700 10px/12px var(--mono);color:#ff8a8a;cursor:pointer;z-index:4;font-style:normal;background:#0b0e13;border-radius:3px}
+.lane.ruler .isn.y{color:#f5c451}
+</style>
+<script>
+(function(){
+  if(typeof runCheck!='function'||typeof ruler!='function')return;
+  const tOf=i=>i.it?i.it.s:i.t;
+  function list(){return (typeof CK!='undefined'?CK:[]).filter(i=>i.lv>0&&(i.it?i.it.el&&i.it.el.isConnected:i.t!=null)).sort((a,b)=>tOf(a)-tOf(b))}
+  function draw(){const R=document.getElementById('ruler');if(!R)return;R.querySelectorAll('.isq,.isg,.isn').forEach(e=>e.remove());
+    const G=[];list().forEach(i=>{const c=i.lv>=2?'r':'y',t=tOf(i);
+      if(!i.it&&i.t1!=null){const g=document.createElement('i');g.className='isg '+c;g.style.left=X(i.t)+'px';g.style.width=Math.max(3,X(i.t1)-X(i.t))+'px';R.appendChild(g)}
+      const x=X(t),last=G[G.length-1];if(last&&x-last.x<10){last.L.push(i);if(c=='r')last.c='r'}else G.push({x,c,L:[i]})});
+    /* 靠太近（不到 10 像素）的合成一颗，旁边写数字；滑过列出全部，点一下跳到第一个，再按 ] 一个一个走 */
+    G.forEach(g=>{const d=document.createElement('i');d.className='isq '+g.c;d.style.left=g.x+'px';
+      d.title=g.L.map(i=>`${i.type} · ${fmtT(tOf(i))}：${i.why}`).join('\n')+(g.L.length>1?`\n（这里有 ${g.L.length} 个，点一下跳到第一个，再按 ] 看下一个）`:'（点一下跳过去）');
+      if(g.L.length>1){const n=document.createElement('i');n.className='isn '+g.c;n.textContent='×'+g.L.length;n.style.left=g.x+'px';n.title=d.title;n.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();go(g.L[0])},true);R.appendChild(n)}
+      d.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();go(g.L[0])},true);R.appendChild(d)})}
+  let LAST=null;
+  function go(i){LAST=i;const t=Math.max(0,Math.min(DUR-.03,tOf(i)+(i.it?.02:0)));if(typeof v!='undefined'&&v&&!v.paused)v.pause();seekTo(t);followPh(t);
+    if(i.it){select(i.it);i.it.el.classList.remove('ckflash');void i.it.el.offsetWidth;i.it.el.classList.add('ckflash')}else select(null);
+    const L=list(),k=L.indexOf(i);toast(`${k+1}/${L.length} ${i.type}：${i.why}${i.fix?' · 体检里按「修好」':''}`)}
+  function next(dir){const L=list();if(!L.length){toast('✓ 字幕都合规，没有要改的');return}
+    const now=nowT();let k=LAST&&L.includes(LAST)&&Math.abs(tOf(LAST)-now)<.08?L.indexOf(LAST):-1,i;
+    if(k<0&&SEL&&SEL.kind=='cap'){const j=L.findIndex(x=>x.it===SEL);if(j>=0&&Math.abs(tOf(L[j])-now)<.08)k=j}
+    if(k>=0)i=L[(k+dir+L.length)%L.length];
+    else if(dir>0)i=L.find(x=>tOf(x)>now+.05)||L[0];
+    else i=[...L].reverse().find(x=>tOf(x)<now-.05)||L[L.length-1];
+    go(i)}
+  const _r=ruler;ruler=function(){const o=_r.apply(this,arguments);try{draw()}catch(e){}return o};
+  const _c=runCheck;runCheck=function(){const o=_c.apply(this,arguments);try{draw()}catch(e){}return o};
+  addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;if(/TEXTAREA|INPUT/.test(e.target.tagName)||e.target.isContentEditable)return;
+    if(e.key==']'||e.key=='['){e.preventDefault();next(e.key==']'?1:-1)}});
+  draw();
+  window.__issues={next,draw,list};
+})();
+</script>
+<!-- 第三十一批：拖字幕 / 音效 / 动效时也会对齐「开口」和「讲完」（像剪映的「对齐音频」）
+     从人声波形找出短停顿（≥0.1 秒），停顿结束 = 开口、停顿开始 = 讲完；按住 Alt 一样不对齐 -->
+<script>
+(function(){
+  if(typeof snapPts!='function'||typeof pausesNow!='function')return;
+  let CACHE=null,CKEY='';
+  function voicePts(){
+    const key=(typeof segLive=='function'?segLive().map(a=>a.s.toFixed(2)+a.e.toFixed(2)).join(','):'')+'|'+DUR;
+    if(CACHE&&CKEY===key)return CACHE;
+    const keep=PZ_MIN;let P=[];
+    try{PZ_MIN=.1;const L=pausesNow();
+      L.forEach(p=>{const it=p.it;if(p.a>it.s+.02)P.push({t:p.a,w:'讲完'});if(p.b<it.e-.02)P.push({t:p.b,w:'开口'})})}catch(e){P=[]}finally{PZ_MIN=keep}
+    if(P.length){CACHE=P;CKEY=key}return P}   // 波形还没载入（空的）就不记，下次再算
+  const _sp=snapPts;
+  snapPts=function(it){const P=_sp.apply(this,arguments);if(!it||it.kind=='seg')return P;
+    return P.concat(voicePts())};
+  window.__voiceSnap={pts:voicePts,reset:()=>{CACHE=null}};
+})();
+</script>
+<!-- 第三十二批：提示条里直接有「撤销」按钮（像 Gmail「已删除 · 撤销」/ Figma）
+     新手不一定知道 ⌘Z：凡是提示写着「⌘Z 可以撤销 / 一次还原 / 可以再改回来」的，改成一颗能按的按钮，提示停 6 秒，滑鼠放上去就不会消失 -->
+<style>
+.toast2.act{pointer-events:auto;display:inline-flex;align-items:center;gap:10px;padding:6px 8px 6px 18px;white-space:nowrap}
+.toast2.act.on{animation:t2c 6s var(--ease) forwards}
+/* 滑鼠放上去：直接整个亮着停住（不能用暂停动画：刚出现时暂停会停在透明那一格）；离开后 1.6 秒慢慢淡掉 */
+.toast2.act.hold{animation:none;opacity:1;transform:translate(-50%,0)}
+.toast2.act.out{animation:t2out 1.6s ease forwards}
+@keyframes t2out{0%,60%{opacity:1;transform:translate(-50%,0)}100%{opacity:0;transform:translate(-50%,-6px)}}
+@keyframes t2c{0%{opacity:0;transform:translate(-50%,-12px) scale(.96)}4%,93%{opacity:1;transform:translate(-50%,0) scale(1)}100%{opacity:0;transform:translate(-50%,-6px)}}
+.toast2 .tub{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 11px 0 9px;border-radius:99px;background:#1a1204;color:#f5c451;font-size:13px;font-weight:700;cursor:pointer;border:0;font-family:inherit}
+.toast2 .tub:hover{background:#2c2008}
+.toast2 .tub svg{width:14px;height:14px}
+.toast2 .tub kbd{font:600 11px/1 var(--mono);color:#b99448;margin-left:2px}
+</style>
+<script>
+(function(){
+  if(typeof toast!='function')return;
+  const MAC=/Mac/i.test(navigator.platform),KZ=MAC?'⌘Z':'Ctrl+Z';
+  const RE=/\s*·\s*(?:⌘|Ctrl\+)Z\s*(可以撤销|一次还原|一次全部还原|可以再改回来)\s*$/;
+  const ICO='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>';
+  const _t=toast;
+  toast=function(m,...a){
+    const t=document.getElementById('toast2');
+    if(typeof m!='string'||!RE.test(m)){if(t)t.classList.remove('act','hold','out');return _t(m,...a)}
+    const w=m.match(RE)[1],txt=m.replace(RE,'');
+    const r=_t(txt,...a);if(!t)return r;
+    const b=document.createElement('button');b.className='tub';b.type='button';
+    b.innerHTML=ICO+(w=='可以再改回来'?'改回来':'撤销')+'<kbd>'+KZ+'</kbd>';b.title='跟按 '+KZ+' 一样';
+    b.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();t.classList.remove('on','act','hold','out');if(typeof doUndo=='function')doUndo()});
+    b.addEventListener('click',e=>e.stopPropagation());
+    t.classList.remove('hold','out');t.appendChild(b);t.classList.add('act');return r};
+  const T0=document.getElementById('toast2');if(T0){T0.addEventListener('mouseenter',()=>{if(T0.classList.contains('act')&&T0.classList.contains('on')){T0.classList.remove('out');T0.classList.add('hold')}});
+    T0.addEventListener('mouseleave',()=>{if(T0.classList.contains('hold')){T0.classList.remove('hold');T0.classList.add('out')}})
+    /* 淡完就整个收掉：不然透明的按钮还留在原地，误点会撤销 */
+    T0.addEventListener('animationend',e=>{if((e.animationName=='t2c'||e.animationName=='t2out')&&T0.classList.contains('act')){T0.classList.remove('on','act','out');const b=T0.querySelector('.tub');b&&b.remove()}})}
+  /* 别的地方直接改提示文字（像「新预览」）时，没有按钮就恢复普通提示 */
+  const T2=document.getElementById('toast2');if(T2)new MutationObserver(()=>{if(!T2.querySelector('.tub'))T2.classList.remove('act','hold','out')}).observe(T2,{childList:true});
+  window.__toastUndo={RE};
+})();
+</script>
+<style>
+/* 片尾音效尾巴、最后一段的缩图会超出影片结尾，害「看全片」时还能多捲 30 几像素：每条轨左右剪齐（上下照样能露出来，例如多选的数量胶囊） */
+.lanes>.lane{overflow-x:clip}
+</style>
+<!-- 第三十三批：滑鼠滚轮直接左右捲时间轴（像 Premiere / 剪映）
+     放大后一般滑鼠只能拖下面细细的捲轴；现在上下滚轮 = 左右捲，触控板左右滑照旧，Cmd/Ctrl+滚轮照旧是放大缩小 -->
+<script>
+(function(){
+  if(typeof lanes=='undefined')return;
+  let told=false;
+  lanes.addEventListener('wheel',e=>{
+    if(e.ctrlKey||e.metaKey||e.altKey)return;
+    if(lanes.scrollWidth-lanes.clientWidth<2)return;            // 没放大：整条都看得到，不用捲
+    if(Math.abs(e.deltaX)>=Math.abs(e.deltaY))return;            // 触控板左右滑：浏览器自己会捲
+    const k=e.deltaMode==1?40:e.deltaMode==2?lanes.clientWidth:1;
+    e.preventDefault();lanes.scrollLeft+=e.deltaY*k;
+    if(!told&&!localStorage.getItem('longge_wheelTold')){told=true;try{localStorage.setItem('longge_wheelTold','1')}catch(_){};toast('滚轮可以左右捲时间轴 · 按住 '+(/Mac/i.test(navigator.platform)?'⌘':'Ctrl')+' 滚是放大缩小')}
+  },{passive:false});
+})();
+</script>
+<style>/* 第三十四批：字幕轨名格里「检查徽章」和「锁」上下分开：徽章在右上、锁在右下（以前叠在一起，点徽章会点到锁） */
+:has(>.ckc)>.tlk{top:auto;bottom:2px;margin-top:0;width:18px;height:18px}
+</style>
+<script>/* 第三十四批：换新草稿载入中，使用者的跳转 / 暂停 / 播放先记下来，载入完照做 */
+(()=>{let inSk=0;const _s=seekTo;seekTo=function(t){if(v.__sw)v.__sw.t=t;inSk++;try{return _s.apply(this,arguments)}finally{inSk--}};
+/* 第37轮：全屏进度条、时间码这类直接设定影片时间的跳转，换片中也要记下来（以前只记 seekTo，点全屏进度条刚好遇到换片会被吃掉） */
+try{const D=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'currentTime');Object.defineProperty(v,'currentTime',{configurable:true,get(){return D.get.call(this)},set(x){if(this.__sw&&!inSk){this.__sw.k=x;this.__sw.t=null}D.set.call(this,x)}})}catch(e){}
+const _pa=v.pause.bind(v),_pl=v.play.bind(v);v.pause=function(){if(v.__sw)v.__sw.p=true;return _pa()};v.play=function(){if(v.__sw)v.__sw.p=false;const p=_pl();if(p&&p.catch)p.catch(()=>{});return p};   /* 播放被换片打断是正常的，不要跳红字错误 */})();
+</script>
+<style>/* 第三十五批：磁吸开关（像剪映时间轴的磁铁） */
+.transport .mkbtn{margin-left:6px!important}
+.transport .edtools{gap:6px!important}   /* 加了磁铁，整排总宽度要跟原来一样（播放列最左边那颗刚好贴着画面区） */
+.edtools b.snapb{padding:0;width:30px;box-sizing:border-box;justify-content:center;gap:0;position:relative}
+.edtools b.snapb .i3{margin:0}
+.transport.tight kbd{display:none}   /* 视窗窄、工具列放不下时：收起按钮上的快捷键小标（滑鼠提示和快捷键说明里还有） */
+.edtools b.snapb.offm .i3{filter:grayscale(1) brightness(.62)}
+.edtools b.snapb.offm::after{content:'';position:absolute;left:50%;top:50%;width:22px;height:2px;margin:-1px 0 0 -11px;background:#ff6b5e;border-radius:2px;transform:rotate(-45deg);box-shadow:0 0 0 1.5px #12161c;pointer-events:none}
+</style>
+<script>/* 第三十五批：磁吸开关 —— 关掉时拖字幕 / 音效 / 动效 / 片段都不自动对齐（等于一直按着 Alt），记住你的选择 */
+(()=>{const K='longge_snapOff';let off=false;try{off=localStorage.getItem(K)==='1'}catch(e){}
+const tools=document.querySelector('.edtools');if(!tools)return;
+const b=document.createElement('b');b.className='snapb';b.dataset.a='snap';
+b.innerHTML='<span class="i3" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#2a1a05" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15-4-4 6.75-6.77a7.79 7.79 0 0 1 11 11L13 22l-4-4 6.39-6.36a2.14 2.14 0 0 0-3-3L6 15"/><path d="m5 8 4 4"/><path d="m12 15 4 4"/></svg></span>';
+tools.appendChild(b);
+const draw=()=>{b.classList.toggle('offm',off);b.setAttribute('aria-pressed',String(!off));b.title=off?'自动吸附：关（拖的时候不会自己对齐）· 点一下打开':'自动吸附：开（拖的时候会对齐播放头、接缝、字幕边缘、讲话开口）· 点一下关掉 · 只想这一下不对齐就按住 Alt'};
+const set=v=>{off=!!v;try{localStorage.setItem(K,off?'1':'0')}catch(e){}draw()};
+const toggle=()=>{set(!off);toast(off?'自动吸附关了 · 拖的时候不会自己对齐（再点磁铁打开）':'自动吸附开了 · 拖的时候会对齐播放头、接缝和讲话开口')};
+['pointerdown','mousedown','dblclick'].forEach(t=>b.addEventListener(t,e=>e.stopPropagation()));
+b.addEventListener('click',e=>{e.stopPropagation();toggle()});
+const _se=snapEd;snapEd=function(s,en,o,MIN){return _se(s,en,o||off,MIN)};
+draw();window.__snap={get on(){return !off},set,toggle}})();
+/* 工具列放不下（例如 1600×1000 的视窗）就收起快捷键小标，放得下照常显示 */
+(()=>{const tr=document.querySelector('.transport'),st=document.querySelector('.stage');if(!tr||!st)return;let busy=false,q=0;
+function fit(){busy=true;tr.classList.remove('tight');const a=st.getBoundingClientRect(),K=[...tr.children].filter(k=>k.offsetWidth).map(k=>k.getBoundingClientRect());
+  if(K.length&&(Math.min(...K.map(r=>r.left))<a.left-.5||Math.max(...K.map(r=>r.right))>a.right+.5))tr.classList.add('tight');busy=false}
+const soon=()=>{if(busy)return;cancelAnimationFrame(q);q=requestAnimationFrame(fit)};
+addEventListener('resize',soon);new MutationObserver(soon).observe(tr,{childList:true,subtree:true,attributes:true,attributeFilter:['style','hidden']});
+[0,300,1200,3000].forEach(t=>setTimeout(soon,t));window.__tbFit=fit})();
+/* 顺手修：删掉一段还没送出去时（即时预览），J 倒退 / ← 往回一格走进那段空档会被弹回空档后面、卡住不动 → 往回走就跨到前一段的最后一格（只用在倒退，不改一般跳转） */
+function vpBack(t){if(!VP||!hasVideo||typeof vpAt!='function')return t;const k=vpAt(t),p=VP[k];if(p&&t<p.s-1e-3){const q=VP[k-1];return q?Math.max(q.s,q.e-1/30):0}return t}
+</script>
+<style>/* 第三十六批（修）：特效 / 字幕叠成好几排时，下面的轨道会被挤出时间轴、看不到也捲不到 → 时间轴区域可以上下捲，轨道名一起捲 */
+.tl:has(>#lanes){min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#3a4450 transparent;overscroll-behavior:contain}
+</style>
+<style>/* 第三十六批：空轨道提示（像剪映空轨道上的「+ 添加音频」） */
+.lane>.lhint{position:sticky;left:10px;top:0;height:100%;display:inline-flex;align-items:center;gap:6px;width:max-content;max-width:520px;pointer-events:none;z-index:7;font:500 11px/1 var(--sans,inherit);color:#6f7b8a;letter-spacing:.2px;white-space:nowrap;opacity:0;transition:opacity .25s}
+.lane>.lhint.on{opacity:1}
+.lane>.lhint>span{display:inline-flex;align-items:center;gap:6px;padding:4px 8px 4px 6px;border-radius:7px;background:rgba(14,18,24,.86)}   /* 实心一点的底：标记线 / 播放头经过时字不会被切开（线变暗但还看得到） */
+.lane>.lhint i{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border:1px dashed #3a4556;border-radius:4px;font:600 12px/1 var(--mono,monospace);color:#8794a5;font-style:normal}
+.lane>.lhint b{pointer-events:auto;cursor:pointer;font-weight:600;color:#c9a24a;border:1px dashed rgba(245,196,81,.45);border-radius:5px;padding:3px 7px}
+.lane>.lhint b:hover{color:#f5c451;border-color:#f5c451;background:rgba(245,196,81,.08)}
+</style>
+<script>/* 第三十六批：轨道是空的时候写一句这条轨做什么、怎么放东西进去；一有东西就收起 */
+(()=>{const H={lv:'画面：从左边素材库把影片拖进来，或在指令框跟 AI 说要剪什么',lm:'特效：点两下加一个动效（标题、放大、高亮…）',lc:'字幕：点两下加一句字幕',ls:'音效：点两下加一个音效（叮、嗖、转场…）',lb:'背景音乐：'};
+const els={};
+Object.keys(H).forEach(id=>{const ln=document.getElementById(id);if(!ln)return;const h=document.createElement('div');h.className='lhint';
+  if(id=='lb'){h.innerHTML='<span><i>+</i>'+H[id]+'<b title="把「加一首适合的背景音乐」写进左边指令框（不会自己送出）">跟 AI 说「加一首背景音乐」</b></span>';
+    const b=h.querySelector('b');['pointerdown','mousedown','dblclick'].forEach(t=>b.addEventListener(t,e=>e.stopPropagation()));
+    b.addEventListener('click',e=>{e.stopPropagation();const a=document.getElementById('aiin');if(!a)return;a.value='加一首适合这支片的背景音乐，音量不要盖过讲话';a.dispatchEvent(new Event('input',{bubbles:true}));a.focus();try{a.setSelectionRange(a.value.length,a.value.length)}catch(_){}toast('写好了，按「送出」就请 AI 加背景音乐（想换风格可以先改字）')})}
+  else h.innerHTML='<span><i>+</i>'+H[id]+'</span>';
+  ln.insertBefore(h,ln.firstChild);els[id]=h});
+let q=0;function upd(){q=0;for(const id in els){const ln=els[id].parentNode;const has=[...ln.children].some(c=>c.classList&&c.classList.contains('it')&&!c.classList.contains('gone')&&c.offsetWidth>0);els[id].classList.toggle('on',!has&&(id!='lv'||!hasVideo))}}
+const soon=()=>{if(!q)q=requestAnimationFrame(upd)};
+Object.keys(els).forEach(id=>new MutationObserver(soon).observe(els[id].parentNode,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style']}));
+[0,500,2000].forEach(t=>setTimeout(soon,t));window.__lhint={upd,els}})();
+</script>
+<style>
+/* 第37轮：时间轴往下捲时，时间刻度和左上角的缩放格钉在顶上，不会被捲走 */
+#ruler{transform:translateY(var(--tlsy,0px));z-index:8;background:#0a0d11}
+.tracks-h>div:first-child{position:relative;transform:translateY(var(--tlsy,0px));z-index:8;background:#0a0d11}
+.tl.tlsc #ruler,.tl.tlsc .tracks-h>div:first-child{box-shadow:0 6px 8px -4px rgba(0,0,0,.7)}
+.ph{z-index:9}
+/* 刻度那一排本来就有的东西要在刻度上面：标记红旗（可点）、循环范围标签、滑鼠时间线、跳过线；标签跟着钉在顶上 */
+.pin,.loopb,.hvl,.skl{z-index:9}
+.pin span,.loopb .lpc{margin-top:var(--tlsy,0px)}
+/* 空轨道提示比标记线高一层（不被红线穿过）；捲到刻度底下时淡出，不会浮在刻度上 */
+.lane>.lhint{z-index:10}
+.lane>.lhint.undr{opacity:0!important}
+.ph:before,.hvl b,.snapl::after{transform:translateY(var(--tlsy,0px))}
+/* 拖动时的时间小标签：放在刻度里、播放头左边（上面被时间轴边框裁掉了；右边留给「吸到哪里」的金色标签） */
+.phtip{top:5px;left:auto;right:9px;transform:translateY(var(--tlsy,0px));font-size:10px;line-height:14px;padding:0 6px;border-radius:7px;z-index:2}
+</style>
+<script>
+(function(){
+  /* 时间刻度钉在顶上 */
+  const tl=document.querySelector('.tl:has(>#lanes)'),H=document.querySelector('.tracks-h>div');
+  let lastY=null;function sy(){const y=tl?Math.round(tl.scrollTop):0;
+    if(y!==lastY){lastY=y;const v=y+'px';lanes.style.setProperty('--tlsy',v);if(H)H.style.setProperty('--tlsy',v);if(tl&&tl.classList.contains('tlsc')!==(y>0))tl.classList.toggle('tlsc',y>0)}   /* 值没变就不动，免得一直改到时间轴、惊动别的程序 */
+    const rh=(document.getElementById('ruler')||{}).offsetHeight||28;document.querySelectorAll('.lane>.lhint').forEach(h=>{const ln=h.parentNode,u=y>0&&ln.offsetTop+ln.offsetHeight/2-y<rh+8;if(h.classList.contains('undr')!==u)h.classList.toggle('undr',u)})}
+  if(tl)tl.addEventListener('scroll',sy,{passive:true});sy();
+  /* 轨道高度变了（叠排增减、换项目）也重新算一次 */try{const ro=new ResizeObserver(()=>sy());ro.observe(lanes);document.querySelectorAll('#lanes>.lane').forEach(l=>ro.observe(l))}catch(e){}
+  /* 拖播放头会吸到剪接点、字幕头尾、开口、音效、标记（跟磁铁开关连动；按住 Alt 不吸） */
+  let altK=false,lastW='';
+  ['pointerdown','pointermove'].forEach(n=>lanes.addEventListener(n,e=>{altK=e.altKey},true));
+  function phPts(){const P=[{t:0,w:'开头'}];
+    ALL.forEach(a=>{if(!a.kind||!a.el||!a.el.isConnected||a.el.offsetParent===null)return;
+      if(a.lane=='lv')P.push({t:a.s,w:'片段接缝'},{t:a.e,w:'片段接缝'});
+      else if(a.lane=='lc')P.push({t:a.s,w:'字幕开头'},{t:a.e,w:'字幕结尾'});
+      else if(a.lane=='la')P.push({t:a.s,w:'开口'});
+      else if(a.lane=='ls')P.push({t:a.s,w:'音效'});
+      else if(a.lane=='lm')P.push({t:a.s,w:'特效'})});
+    try{(MARKS||[]).forEach(m=>{if(m&&typeof m.t=='number')P.push({t:m.t,w:'标记'})})}catch(e){}
+    return P}
+  const _sa0=seekAt,_sa=cx=>{_sa0(cx);try{const tp=$('phtip'),tt=$('tc').textContent;if(tp&&tt.length>8)tp.textContent=tt.slice(3)}catch(e){}};/* 小标签显示到帧，吸到哪里看得出来 */
+  seekAt=function(cx){
+    const on=!(window.__snap&&!window.__snap.on)&&!altK;
+    if(!on||!scrub){if(scrub)snapL.style.display='none';lastW='';return _sa(cx)}
+    const r=RR(),pps=r.width/DUR,t=(cx-r.left)/pps;let best=null;
+    for(const p of phPts()){const d=Math.abs(p.t-t);if(d*pps<8&&(!best||d<best.d))best={d,p}}
+    if(!best){snapL.style.display='none';lastW='';return _sa(cx)}
+    _sa(r.left+best.p.t*pps);
+    snapL.style.display='block';snapL.style.left=X(best.p.t)+'px';snapL.dataset.w=best.p.w;
+    const k=best.p.w+best.p.t;if(lastW!==k){lastW=k;try{snd.tick(2.2,.2)}catch(e){}}};
+  window.__phsnap={pts:phPts,sy};
 })();
 </script>
 </body>

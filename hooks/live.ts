@@ -73,7 +73,7 @@ function withPinned(): Ev[] {
   return old.length ? old.concat(win) : win
 }
 
-let savedProj = ''
+let savedProj = '', liveRenameFails = 0
 async function flush($: any) {
   if (!booted) return                              // 还没开工（授权没确认）：不要用空项目盖掉 live.js
   if (holdFlush) return                           // 换项目中：整批准备好再一次写出去（面板才会直接摆好、不重播动画）
@@ -94,7 +94,11 @@ async function flush($: any) {
           catch { try { await $.clock.sleep(40 + k * 30) } catch { break } }
         }
       } catch {}
+      // 换不过去时不要马上直接写（面板刚好在读会读到写一半的档、跳「Invalid or unexpected token」）：
+      // 等一下整轮重来（最多 5 轮，期间内容也会更新成最新的），真的一直不行才直接写
+      if (!moved && liveRenameFails < 5) { liveRenameFails++; dirty = true; try { await $.clock.sleep(150) } catch {} ; continue }
       if (!moved) await $.fs.write(hd + '/live.js', txt)
+      liveRenameFails = 0
       const cur = [...projects][0]   // 记住最后剪的项目：Claude 重开或插件重载后接着显示它
       if (cur && cur !== savedProj) { savedProj = cur; await $.fs.write((await home($)) + '/project.txt', cur); void noteRecent($, cur).catch(() => {}) }
     } while (dirty)
