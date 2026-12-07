@@ -483,11 +483,11 @@ async function setup($: any) {
     name: TOOL,
     description:
       '取用「龙哥剪辑模板」的规则（需要有效授权）。template 是模板代号（例如 malay-qa），part 是部分名称（例如 01_总览与流程；留空就列出全部部分）。' +
-      '剪中文 / 马来文 / 英文问答系列口播用 malay-qa；剪日常分享的中英双语口播短视频用 daily-talk。都先取 01_总览与流程，再按里面的表取其他部分。',
+      '剪中文 / 马来文 / 英文问答系列口播用 malay-qa；剪日常分享的中英双语口播短视频用 daily-talk；其他一个人对镜头讲的口播（卖课、讲态度、个人故事，分简单 / 标准 / 精修三档）用 longge-shortvideo。都先取 01_总览与流程，再按里面的表取其他部分。',
     inputSchema: {
       type: 'object',
       properties: {
-        template: { type: 'string', description: '模板代号，例如 malay-qa 或 daily-talk' },
+        template: { type: 'string', description: '模板代号：malay-qa、daily-talk 或 longge-shortvideo' },
         part: { type: 'string', description: '部分名称，例如 01_总览与流程；留空就列出全部部分' },
       },
       required: ['template'],
