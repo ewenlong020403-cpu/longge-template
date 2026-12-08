@@ -63,6 +63,11 @@ claude plugin install longge-template --marketplace ewenlong020403-cpu/longge-te
 - 工作台要有效订阅才能打开；订阅取消或扣款失败后就打不开。
 - 工作台只能用来剪你开通的模板的影片（目前是「问答系列口播」「日常口播短视频」「龙哥短视频口播」）。先让 Claude 用龙哥模板开始剪，工作台才会显示这个项目；别的影片工作台不显示。
 
+### v0.4.19 修好「更新后 /longge-live 等指令全部不见」（v0.4.17、v0.4.18 请马上更新）
+
+- v0.4.17、v0.4.18 有一行程序被 Claude Code 拒绝，整个插件载入不了：/longge-* 指令和规则工具都会消失
+- 已经插件失效的电脑：在终端机打 `claude plugin marketplace update longge && claude plugin update longge-template@longge`，再把 Claude Code 完全关掉重开
+
 ### v0.4.18 修好「更新插件时被误判停用」
 
 - AI 帮你删除旧版、重装或用 git 更新插件时，只会挡下并提醒你打「更新」，不会再把这台电脑停用

@@ -1197,7 +1197,7 @@ function startBridge($: any) {
 // 出成片、字在人后、抠像、打码可能更久 → 超过 10 分钟的改用 spawn 自己等，自己计时。
 async function runLong($: any, argv: string[], init: any = {}): Promise<any> {
   const ms = Math.round(Number(init.timeoutMs) || 30000)
-  if (ms <= 600000 || !$.process.spawn) return $.process.run(argv, { ...init, timeoutMs: Math.max(1, Math.min(600000, ms)) })
+  if (ms <= 600000) return $.process.run(argv, { ...init, timeoutMs: Math.max(1, Math.min(600000, ms)) })
   const { timeoutMs, stdin, ...rest } = init
   const it = $.process.spawn({ argv, ...rest, ...(stdin != null ? { input: stdin } : {}) })[Symbol.asyncIterator]()
   let out = '', err = '', code = -1, done = false, late = false
