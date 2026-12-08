@@ -317,38 +317,67 @@ async function projVideo($: any, d: string): Promise<{ p: string, t: number }> {
   if (!best.p) { const f = await firstSource($, d).catch(() => ''); if (f) best = { p: f, t: 0 } }
   return best
 }
+async function projThumbCached($: any, p: string, t: number): Promise<string> {
+  if (!p) return ''
+  const out = (await home($)) + '/thumbs/p' + hashStr(p + '|' + t) + '.jpg'
+  return (await $.fs.stat(out).catch(() => null)) ? fileUrl(out) : ''
+}
 async function projThumb($: any, p: string, t: number): Promise<string> {
   if (!p) return ''
   const dir = (await home($)) + '/thumbs', out = dir + '/p' + hashStr(p + '|' + t) + '.jpg'
   if (await $.fs.stat(out).catch(() => null)) return fileUrl(out)
   try {
     await $.fs.write(dir + '/.keep', '')
-    const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-ss', '1', '-i', p, '-frames:v', '1', '-vf', 'scale=240:-2', out])
+    const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-ss', '1', '-i', p, '-frames:v', '1', '-vf', 'scale=240:-2', out], { timeoutMs: 20000 })
     if (r.exitCode === 0 && await $.fs.stat(out).catch(() => null)) return fileUrl(out)
   } catch {}
   return ''
 }
-async function projectList($: any) {
+// 草稿页要列「全部」剪过的：除了最近清单和旁边的，再到常放影片的地方找两层（桌面、影片、文件、下载、剪辑…）
+let scanCache: { t: number, dirs: string[] } = { t: 0, dirs: [] }
+async function scanRoots($: any): Promise<string[]> {
+  if (Date.now() - scanCache.t < 60000) return scanCache.dirs
+  const h = (await home($)).replace(/[\\/]\.longge-live$/, '')
+  const roots = ['Desktop', '桌面', 'Movies', 'Videos', 'Documents', 'Downloads', '剪辑', 'OneDrive/Desktop', 'OneDrive/桌面', 'OneDrive/Documents'].map(x => h + '/' + x)
+  for (const r of await recentDirs($)) { const g = dirOf(dirOf(r)); if (g && g.length > h.length && !roots.includes(g)) roots.push(g) }   // 最近项目再上一层
+  const found: string[] = []
+  let budget = 900                                   // 最多看这么多个资料夹，免得卡
+  const isProj = async (d: string) => !!(await $.fs.stat(d + MARKER).catch(() => null))
+  for (const r of roots) {
+    const L1 = (await $.fs.list(r).catch(() => [])).filter((it: any) => it.kind === 'dir' && !String(it.name).startsWith('.'))
+    for (const it of L1.slice(0, 150)) {
+      if (--budget < 0) break
+      const d1 = r + '/' + it.name
+      if (await isProj(d1)) { found.push(d1); continue }
+      const L2 = (await $.fs.list(d1).catch(() => [])).filter((x: any) => x.kind === 'dir' && !String(x.name).startsWith('.'))
+      for (const x of L2.slice(0, 60)) { if (--budget < 0) break; const d2 = d1 + '/' + x.name; if (await isProj(d2)) found.push(d2) }
+    }
+  }
+  scanCache = { t: Date.now(), dirs: found }
+  return found
+}
+async function projectList($: any, withThumbs = true) {
   const cur = [...projects][0] || ''
   const rec = await recentDirs($)
   const cands: string[] = []
   const add = (d: string) => { d = String(d || '').replace(/[\\/]+$/, ''); if (d && !cands.includes(d)) cands.push(d) }
   add(cur); rec.forEach(add)
-  for (const d of [cur, ...rec.slice(0, 6)]) {          // 旁边同一层的项目（以前剪的、还没记进清单的）
+  for (const d of [cur, ...rec.slice(0, 10)]) {          // 旁边同一层的项目（以前剪的、还没记进清单的）
     if (!d) continue
     for (const it of (await $.fs.list(dirOf(d)).catch(() => [])).slice(0, 80)) if (it.kind === 'dir' && !String(it.name).startsWith('.')) add(dirOf(d) + '/' + it.name)
   }
+  for (const d of await scanRoots($).catch(() => [])) add(d)
   const out: any[] = []
-  for (const d of cands.slice(0, 60)) {
+  for (const d of cands.slice(0, 300)) {
     if (!(await quietOk($, d))) continue
     let at = 0
     for (const f of ['timeline.json', 'layout.json', 'captions.json']) { const st = await $.fs.stat(d + '/' + f).catch(() => null); if (st && st.mtimeMs > at) at = st.mtimeMs }
     const vd = await projVideo($, d)
     out.push({ dir: d, name: base(d), at: Math.max(at, vd.t), thumb: '', vp: vd.p, vt: vd.t, cur: d === cur })
   }
-  out.sort((a, b) => (b.cur ? 1 : 0) - (a.cur ? 1 : 0) || b.at - a.at)
-  const L = out.slice(0, 12)
-  for (const x of L) { x.thumb = await projThumb($, x.vp, x.vt); delete x.vp; delete x.vt }
+  out.sort((a, b) => b.at - a.at)                      // 最新改过的在最前面
+  const L = out.slice(0, 60)
+  for (const x of L) { x.thumb = withThumbs ? await projThumb($, x.vp, x.vt) : await projThumbCached($, x.vp, x.vt); delete x.vp; delete x.vt }
   return L
 }
 let switching = false
@@ -357,12 +386,17 @@ async function projOp($: any, raw: string) {
   try { P = JSON.parse(raw) } catch { return }
   if (P.key !== BKEY || !gate().ok) return
   const send = async (extra: any = {}) => { emit($, { type: 'projects', list: await projectList($), t: Date.now(), ...extra }); await flush($) }
-  if (P.projop === 'list') return send()
+  if (P.projop === 'list') {                          // 先马上送一份（只用已经做好的缩图），缩图都做好再送一次
+    const L0 = await projectList($, false)
+    emit($, { type: 'projects', list: L0, t: Date.now() }); await flush($)
+    if (L0.some(x => !x.thumb)) return send()
+    return
+  }
   if (P.projop !== 'switch') return
   const d = String(P.dir || '').replace(/[\\/]+$/, '')
   if (!d || switching) return
   if (projects.has(d)) return send({ ok: base(d) })
-  const L = await projectList($)
+  const L = await projectList($, false)
   if (!L.some(x => x.dir === d)) { emit($, { type: 'projects', list: L, t: Date.now(), fail: '这个项目不在清单里（被移走了？）' }); await flush($); return }
   switching = true
   try {

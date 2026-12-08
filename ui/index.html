@@ -356,6 +356,7 @@ canvas.wv{position:absolute;left:0;top:0;width:100%;height:100%}
 .cmempty{display:none;position:absolute;inset:0;align-items:center;justify-content:center;text-align:center;color:#cfd8e3;font-size:15px;line-height:1.8;background:#0b0f14}.cmempty small{color:#8a97a6;font-size:12px}.cmp.few .cmempty{display:flex}
 .newjob{padding:8px 16px;border-radius:8px;border:1px solid rgba(245,196,81,.55);color:var(--gold);font-weight:700;font-size:14px;cursor:pointer;background:rgba(245,196,81,.08)}
 .newjob:hover{background:rgba(245,196,81,.18)}
+.bigdraft{margin-top:10px;font-size:13px;color:#f5d58c;cursor:pointer;text-decoration:underline;text-underline-offset:3px;opacity:.85}.bigdraft:hover{opacity:1;color:#fff}
 .njp{position:fixed;inset:0;z-index:9997;background:rgba(5,8,12,.7);display:none;align-items:center;justify-content:center}.njp.on{display:flex}
 .njp>div{width:680px;max-height:92vh;overflow:auto;background:#11161d;border:1px solid #2a3441;border-radius:16px;padding:22px 26px;color:#dfe7f0;font-size:14px;box-shadow:0 24px 70px rgba(0,0,0,.65)}
 .njp h3{margin:0 0 4px;font-size:18px;color:var(--gold)}.njp .sub{color:#8a97a6;font-size:13px;margin-bottom:14px}
@@ -553,6 +554,7 @@ canvas.scope{height:56px}
 /* 专业模式顶栏东西多：让长的项目缩短，不要把整页撑宽、把「导出成片」挤出画面 */
 header{min-width:0;overflow:hidden}header .flow{min-width:0;overflow:hidden}
 header .status{flex-shrink:1;min-width:120px;text-overflow:ellipsis}
+header .flow{flex-shrink:6}header .status{flex-shrink:.3}
 /* ===== 工作台为主：跟 AI 讲话 + 叫停 ===== */
 .aibar{display:flex;gap:8px;align-items:flex-end;margin:0 0 10px}
 .aibar textarea{flex:1;min-height:40px;max-height:120px;resize:none;border-radius:12px;border:1px solid #2c3845;background:#0d1218;color:#fff;padding:9px 11px;font:inherit;font-size:13.5px;line-height:1.45;outline:none}
@@ -659,7 +661,7 @@ body:has(.tour.on:not(.vid)) .frame video{filter:brightness(.4)}
     <div class="status"><span class="pulse"></span><span id="stxt">等待连线</span></div>
     <div class="modesw" id="modesw" title="简单模式只留最常用的东西"><span data-m="simple">简单</span><span data-m="pro">专业</span></div>
     <div class="again" id="again">↻ 重看剪辑过程</div>
-    <div class="newjob" id="newjob" title="加素材、选模板，交给 AI 开始剪">＋ 新剪一支</div>
+    <div class="newjob" id="newjob" title="加素材、选模板，交给 AI 开始剪">＋ 新建影片</div>
     <div class="export"><i class="fill" id="exf"></i><span id="ext">⬇ 导出成片</span></div>
   </header>
   <main>
@@ -709,7 +711,7 @@ body:has(.tour.on:not(.vid)) .frame video{filter:brightness(.4)}
         <div class="gbar"><span class="gb" id="gcmp" title="按住不放：看调色前的样子">◐ 按住看调色前</span><span class="gb" id="grst">↺ 重置</span><span class="gb pri" id="gsend" title="把这组调色写成修改，交给 AI 用到成片">⚡ 交给 AI 调整片</span></div>
       </div>
       <div class="guide"><h4>怎么用</h4><ol>
-        <li>按 <b>「＋ 新剪一支」</b>：放素材、选模板，按开始</li>
+        <li>按 <b>「＋ 新建影片」</b>：放素材、选模板，按开始</li>
         <li>等 AI 剪好，中间会自动播放。按 <b>▶</b> 或直接点画面播放 / 暂停</li>
         <li>哪里不满意：停在那里按 <b>「✏️ 我要改这里」</b>，写下要怎么改，再按 <b>「⚡ 交给 AI 改」</b></li>
         <li>满意了按右上角 <b>「⬇ 导出成片」</b></li></ol>
@@ -1554,6 +1556,7 @@ function exModal(html){exp.innerHTML='<div>'+html+'</div>';exp.classList.add('on
 exp.addEventListener('click',e=>{const b=e.target.closest('[data-x]');if(e.target===exp||(b&&b.dataset.x=='close')){exp.classList.remove('on');return}if(!b)return;e.stopPropagation();
   if(b.dataset.x=='go'){exp.classList.remove('on');exportSend()}
   if(b.dataset.x=='loudfix'){loudFix();return}
+  if((b.dataset.x=='drafts'||b.dataset.x=='newv')&&window.__nextCut){window.__nextCut(b.dataset.x);return}
   if((b.dataset.x=='open'||b.dataset.x=='reveal')&&EXLAST)fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({open:true,path:EXLAST.path,reveal:b.dataset.x=='reveal'})}).catch(()=>toast('连不上插件'))});
 addEventListener('keydown',e=>{if(e.key=='Escape')exp.classList.remove('on')});
 /* 导出前看一下：还有没改好的、还没送出的标记、字幕不合规 */
@@ -1587,7 +1590,7 @@ const _hX=handle;handle=function(ev){if(ev.type!='export')return _hX(ev);
   clearInterval(EXTIMER);
   if(ev.state=='done'){EXLAST=ev;exText('✓ 已导出','ok');setTimeout(()=>{if(exb.classList.contains('ok'))exText('⬇ 导出成片')},8000);
     if(mine){snd.done&&snd.done();const m=Math.floor(ev.dur/60),s=(ev.dur%60).toFixed(1);
-      exModal(`<h3>✓ 成片好了</h3><p class="exn">${esc(ev.name)}</p><table><tr><td>长度</td><td>${m?m+' 分 ':''}${s} 秒</td></tr>${ev.wh?`<tr><td>画面</td><td>${ev.wh}</td></tr>`:''}<tr><td>大小</td><td>${fmtSize(ev.size)}</td></tr><tr><td>用时</td><td>${ev.secs} 秒</td></tr><tr><td>位置</td><td class="exp2">${esc(ev.path)}</td></tr></table><div class="exb"><em data-x="open">打开影片</em><em data-x="reveal" class="ghost">在资料夹里显示</em><span data-x="close">关掉</span></div>`)}return}
+      exModal(`<h3>✓ 成片好了</h3><p class="exn">${esc(ev.name)}</p><table><tr><td>长度</td><td>${m?m+' 分 ':''}${s} 秒</td></tr>${ev.wh?`<tr><td>画面</td><td>${ev.wh}</td></tr>`:''}<tr><td>大小</td><td>${fmtSize(ev.size)}</td></tr><tr><td>用时</td><td>${ev.secs} 秒</td></tr><tr><td>位置</td><td class="exp2">${esc(ev.path)}</td></tr></table><div class="exb"><em data-x="open">打开影片</em><em data-x="reveal" class="ghost">在资料夹里显示</em><span data-x="close">关掉</span></div><div class="nxt"><b>这支剪好了，要剪下一支吗？</b><div><em class="pri" data-x="newv">＋ 新建影片</em><em data-x="drafts">打开其他草稿</em></div></div>`)}return}
   if(ev.state=='fail'){exText('导出失败','bad');setTimeout(()=>{if(exb.classList.contains('bad'))exText('⬇ 导出成片')},8000);if(mine)exModal(`<h3>导出没成功</h3><p>${esc(ev.msg||'')}</p><div class="exb"><span data-x="close">关掉</span></div>`);return}};
 
 /* ================= 第十二批：点字设重点字（选中字幕 → 上方逐字排开，点一下或拖过几个字 → 金色重点字） ================= */
@@ -1752,7 +1755,7 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
   function draw(){
     if(TPLS.length==1&&!TPL)TPL=TPLS[0].id;
     const t=TPLS.find(x=>x.id==TPL),why=ready(),note=box.querySelector('#njnote')?.value||'',fxn=box.querySelector('#njfx')?.value||'';let N=TPL=='daily-talk'||TPL=='malay-qa'?4:3;
-    box.innerHTML=`<div><h3>＋ 新剪一支</h3><div class="sub">加素材、选模板，按「开始剪」就交给后面的 AI 剪，过程会出现在这个工作台。原档不会被改动。</div>
+    box.innerHTML=`<div><h3>＋ 新建影片</h3><div class="sub">加素材、选模板，按「开始剪」就交给后面的 AI 剪，过程会出现在这个工作台。原档不会被改动。</div>
     <h4><i>1</i>加素材</h4>
     <div class="njdrop" id="njdrop"><b>把影片拖进这里</b>或<br><span class="njbtn" data-x="pick">从电脑选档案…</span></div>
     <div class="njfiles">${FILES.map((f,i)=>`<div>🎬 <span>${E(f.name)}</span><em title="${E(f.path)}">${E(f.path)}</em><u data-x="rm" data-i="${i}" title="拿掉">✕</u></div>`).join('')}</div>
@@ -1848,9 +1851,9 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
   function draw(){const k=stage();if(k===lastStage)return;lastStage=k;
     flow.innerHTML=FL.map((t,i)=>`<span class="${i<k?'done':i==k?'now':''}${i==0||i==3?' click':''}" data-i="${i}"><i>${i<k?'✓':i+1}</i>${t}</span>`).join('<b>›</b>');
     if(!hasVideo&&!$('v').dataset.raw){wait.style.display='';wait.innerHTML=k==0
-      ?`<div class="go"><b style="font-size:20px">还没有影片</b><div class="bigstart" id="bigstart">＋ 新剪一支</div><div class="how"><em>① 放素材</em><em>② 选模板</em><em>③ 按开始</em></div><small style="display:block;margin-top:10px">AI 剪的过程会出现在下面的时间线，剪好会在这里播放</small></div>`
+      ?`<div class="go"><b style="font-size:20px">还没有影片</b><div class="bigstart" id="bigstart">＋ 新建影片</div><div class="bigdraft" id="bigdraft">打开草稿：接着剪以前的影片</div><div class="how"><em>① 放素材</em><em>② 选模板</em><em>③ 按开始</em></div><small style="display:block;margin-top:10px">AI 剪的过程会出现在下面的时间线，剪好会在这里播放</small></div>`
       :`<div class="go"><b style="font-size:18px">AI 正在剪…</b><small>第一版剪好会在这里自动播放<br>剪的过程看下面的时间线和左边的进度</small></div>`;
-      const bs=$('bigstart');bs&&bs.addEventListener('click',e=>{e.stopPropagation();$('newjob').click()})}}
+      const bs=$('bigstart');bs&&bs.addEventListener('click',e=>{e.stopPropagation();$('newjob').click()});const bd=$('bigdraft');bd&&bd.addEventListener('click',e=>{e.stopPropagation();window.__proj&&__proj.open()})}}
   flow.addEventListener('click',e=>{const x=e.target.closest('[data-i]');if(!x)return;if(x.dataset.i=='0')$('newjob').click();if(x.dataset.i=='3')document.querySelector('.export').click()});
   draw();setInterval(draw,500);
 })();
@@ -4213,83 +4216,131 @@ body:has(.mutb.vis) .sndhint{display:none!important}
 })();
 </script>
 <style>
-/* 第十六批：切换影片（像剪映首页的「草稿」：最近剪过的项目，点一下换过去） */
-.pjb{display:inline-flex;align-items:center;gap:6px;max-width:150px;height:26px;padding:0 9px 0 4px;margin-right:6px;border-radius:8px;border:1px solid rgba(242,196,109,.45);color:#f5d58c;font-size:12.5px;cursor:pointer;user-select:none;vertical-align:middle;transition:background .15s}
+/* 第十六批 → 第二十一批：草稿页（像剪映首页的「草稿」：全部剪过的影片，有缩图、名字、时间，点一下换过去；最前面是「新建影片」） */
+.pjb{display:inline-flex;align-items:center;gap:6px;max-width:140px;height:26px;padding:0 9px 0 4px;margin-right:6px;border-radius:8px;border:1px solid rgba(242,196,109,.45);color:#f5d58c;font-size:12.5px;cursor:pointer;user-select:none;vertical-align:middle;transition:background .15s}
 .pjb:hover,.pjb.on{background:rgba(242,196,109,.12)}
 .pjb .i3{width:20px;height:20px;border-radius:6px;flex:none}
 .pjb b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .pjb i{font-style:normal;font-size:10px;opacity:.8}
-.pjp{position:fixed;z-index:70;width:400px;display:none;flex-direction:column;background:#0e1218;border:1px solid #2a3441;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.6);color:#dfe7f0}
-.pjp.on{display:flex;animation:popIn2 .24s var(--ease)}
-.pjp .th{display:flex;align-items:baseline;gap:10px;padding:13px 16px 10px;border-bottom:1px solid #1d2530}
-.pjp .th b{font-size:15px;color:#f5c451;white-space:nowrap}.pjp .th small{font-size:11px;color:#8a97a6;flex:1}
-.pjp .th em{font-style:normal;cursor:pointer;color:#8a97a6;font-size:15px;padding:2px 6px;border-radius:6px}.pjp .th em:hover{background:#1d2530;color:#fff}
-.pjp .msg{display:none;margin:10px 14px 0;padding:8px 10px;border-radius:9px;background:rgba(242,196,109,.08);border:1px solid rgba(242,196,109,.3);font-size:12px;color:#f5d58c}.pjp .msg.on{display:block}
-.pjp .back{display:none;align-items:center;gap:8px;margin:10px 14px 0;padding:8px 10px;border-radius:9px;background:#141a22;border:1px solid #2a3441;font-size:12px;color:#cfd8e3;cursor:pointer}
-.pjp .back.on{display:flex}.pjp .back:hover{border-color:#f5c451;color:#fff}.pjp .back span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pjp .back i{font-style:normal;color:#f5c451;font-weight:700}
-.pjp .ls{max-height:460px;overflow-y:auto;padding:8px 8px 10px}
-.pjp .r{display:flex;align-items:center;gap:12px;padding:8px;border-radius:10px;cursor:pointer;border:1px solid transparent;transition:background .12s,border-color .12s}
-.pjp .r:hover{background:#151c25;border-color:#2a3441}
-.pjp .r.cur{background:rgba(242,196,109,.07);border-color:rgba(242,196,109,.35);cursor:default}
-.pjp .r .tb{width:42px;height:74px;flex:none;border-radius:7px;overflow:hidden;background:#05070a;border:1px solid #2a3441}
-.pjp .r .tb img{width:100%;height:100%;object-fit:cover;display:block}
-.pjp .r .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
-.pjp .r .tx b{font-size:13.5px;font-weight:600;color:#eef3f8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pjp .r .tx span{font-size:11.5px;color:#8a97a6}
-.pjp .r em{font-style:normal;font-size:11px;font-weight:700;padding:3px 9px;border-radius:99px;white-space:nowrap}
-.pjp .r.cur em{background:#f5c451;color:#1a1204}
-.pjp .r:not(.cur) em{color:#cfd8e3;border:1px solid #33404f;opacity:0;transition:opacity .12s}.pjp .r:not(.cur):hover em{opacity:1}
-.pjp .r.busy em{opacity:1;color:#f5d58c;border-color:rgba(242,196,109,.5)}
-.pjp .ld{padding:34px 10px;text-align:center;font-size:12px;color:#8a97a6}
-.pjp .tf{padding:10px 16px 12px;border-top:1px solid #1d2530;font-size:11px;color:#8a97a6;line-height:1.5}
+.dfb{display:inline-flex;align-items:center;gap:5px;padding:6px 10px 6px 6px;flex:none;border-radius:8px;border:1px solid rgba(245,196,81,.55);color:var(--gold,#f5c451);font-weight:700;font-size:14px;cursor:pointer;background:rgba(245,196,81,.08);user-select:none;white-space:nowrap}
+.dfb:hover,.dfb.on{background:rgba(245,196,81,.18)}
+.dfb .i3{width:19px;height:19px;margin:0;border-radius:6px}
+.dfb sup{font-size:10.5px;font-weight:700;min-width:16px;height:16px;line-height:16px;padding:0 4px;border-radius:99px;background:#f5c451;color:#1a1204;text-align:center;vertical-align:0;margin-left:1px}
+.dfb sup:empty{display:none}
+.dfp{position:fixed;inset:0;z-index:9990;display:none;background:rgba(5,7,10,.78);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.dfp.on{display:flex;align-items:center;justify-content:center;animation:fadeDf .18s ease}
+@keyframes fadeDf{from{opacity:0}to{opacity:1}}
+.dfp>.pn{width:min(1060px,calc(100vw - 48px));height:min(760px,calc(100vh - 48px));display:flex;flex-direction:column;background:#0e1218;border:1px solid #2a3441;border-radius:18px;box-shadow:0 30px 90px rgba(0,0,0,.7);color:#dfe7f0;overflow:hidden;animation:popIn2 .26s var(--ease)}
+.dfp .th{display:flex;align-items:center;gap:14px;padding:18px 22px 14px;border-bottom:1px solid #1d2530}
+.dfp .th h3{margin:0;font-size:20px;color:#f5c451;white-space:nowrap;display:flex;align-items:center;gap:8px}
+.dfp .th h3 .i3{width:28px;height:28px;margin:0;border-radius:8px}
+.dfp .th small{font-size:12.5px;color:#8a97a6;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dfp .th input{width:200px;height:34px;padding:0 12px;border-radius:9px;border:1px solid #2a3441;background:#0a0d12;color:#eef3f8;font-size:13px;outline:none}
+.dfp .th input:focus{border-color:#f5c451}
+.dfp .th em{font-style:normal;cursor:pointer;color:#8a97a6;font-size:18px;width:34px;height:34px;display:grid;place-items:center;border-radius:9px}.dfp .th em:hover{background:#1d2530;color:#fff}
+.dfp .msg{display:none;margin:12px 22px 0;padding:9px 12px;border-radius:10px;background:rgba(242,196,109,.08);border:1px solid rgba(242,196,109,.3);font-size:13px;color:#f5d58c}.dfp .msg.on{display:block}
+.dfp .msg.bad{background:rgba(248,113,113,.08);border-color:rgba(248,113,113,.4);color:#fecaca}
+.dfp .gr{flex:1;overflow-y:auto;padding:18px 22px 22px;display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:18px;align-content:start}
+.dfp .c{display:flex;flex-direction:column;gap:8px;cursor:pointer;border-radius:12px;padding:6px;border:1px solid transparent;transition:background .12s,border-color .12s,transform .12s}
+.dfp .c:hover{background:#151c25;border-color:#2a3441;transform:translateY(-2px)}
+.dfp .c .tb{position:relative;aspect-ratio:9/16;border-radius:10px;overflow:hidden;background:#05070a;border:1px solid #2a3441;display:grid;place-items:center}
+.dfp .c .tb img{width:100%;height:100%;object-fit:cover;display:block}
+.dfp .c .tb .nt{font-size:12px;color:#5c6876}
+.dfp .c .tb u{position:absolute;left:7px;top:7px;text-decoration:none;font-size:11px;font-weight:700;padding:3px 9px;border-radius:99px;background:#f5c451;color:#1a1204}
+.dfp .c .tb s{position:absolute;inset:auto 0 0 0;text-decoration:none;padding:16px 8px 8px;font-size:12px;font-weight:700;color:#fff;text-align:center;background:linear-gradient(transparent,rgba(0,0,0,.75));opacity:0;transition:opacity .12s}
+.dfp .c:hover .tb s,.dfp .c.busy .tb s{opacity:1}
+.dfp .c.cur .tb{border-color:#f5c451;box-shadow:0 0 0 2px rgba(245,196,81,.35)}
+.dfp .c b{font-size:13.5px;font-weight:600;color:#eef3f8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 2px}
+.dfp .c span{font-size:11.5px;color:#8a97a6;padding:0 2px;margin-top:-4px}
+.dfp .c.nw .tb{border:2px dashed rgba(245,196,81,.55);background:rgba(245,196,81,.05)}
+.dfp .c.nw:hover .tb{background:rgba(245,196,81,.12);border-color:#f5c451}
+.dfp .c.nw .tb div{display:flex;flex-direction:column;align-items:center;gap:10px;color:#f5c451;font-weight:700;font-size:15px}
+.dfp .c.nw .tb div i{font-style:normal;width:54px;height:54px;border-radius:16px;display:grid;place-items:center;font-size:32px;font-weight:400;color:#1a1204;background:linear-gradient(160deg,#ffe08a,#f5c451 55%,#c8902a);box-shadow:0 8px 18px rgba(245,196,81,.3),inset 0 1px 0 rgba(255,255,255,.6)}
+.dfp .c.nw .tb small{font-size:11.5px;font-weight:400;color:#c9b27a;text-align:center;line-height:1.5;padding:0 8px}
+.dfp .ld{grid-column:1/-1;padding:40px 10px;text-align:center;font-size:13px;color:#8a97a6;line-height:1.7}
+.dfp .tf{padding:11px 22px 13px;border-top:1px solid #1d2530;font-size:12px;color:#8a97a6;line-height:1.5;display:flex;gap:12px;align-items:center}
+.dfp .tf span{flex:1}
+.dfp .tf .bk{display:none;cursor:pointer;color:#f5d58c;border:1px solid rgba(242,196,109,.4);padding:5px 11px;border-radius:8px;white-space:nowrap;max-width:300px;overflow:hidden;text-overflow:ellipsis}
+.dfp .tf .bk.on{display:inline-block}.dfp .tf .bk:hover{background:rgba(242,196,109,.12)}
+body:has(.dfp.on) .toast2{position:fixed;z-index:9991}
+/* 导出完：要剪下一支吗？ */
+.nxt{margin-top:16px;padding:13px 14px;border-radius:12px;background:rgba(245,196,81,.06);border:1px solid rgba(245,196,81,.3)}
+.nxt b{display:block;font-size:14.5px;color:#f5c451;margin-bottom:10px}
+.nxt div{display:flex;gap:10px;flex-wrap:wrap}
+.nxt em{font-style:normal;cursor:pointer;padding:8px 16px;border-radius:9px;font-weight:700;font-size:13.5px;border:1px solid rgba(245,196,81,.55);color:#f5c451;background:rgba(245,196,81,.08)}
+.nxt em:hover{background:rgba(245,196,81,.2)}
+.nxt em.pri{background:linear-gradient(160deg,#ffe08a,#f5c451 60%,#d9a23a);color:#1a1204;border-color:transparent}
 </style>
 <script>
 (function(){
-  const cr=document.querySelector('header .crumb');if(!cr)return;
+  const hd=document.querySelector('header'),cr=document.querySelector('header .crumb');if(!hd||!cr)return;
   const app=document.getElementById('app')||document.body;
-  /* 「实时剪辑 · 」这几个字换成项目按钮 */
+  const IC='<span class="i3" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#2a1a05" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="4" width="7.5" height="7.5" rx="1.6"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6"/><path d="M17.2 14.2v6M14.2 17.2h6"/></svg></span>';
+  /* 左上角：现在在剪哪一支（点一下也是开草稿） */
   for(const n of [...cr.childNodes])if(n.nodeType===3&&/实时剪辑/.test(n.textContent))n.remove();
-  const btn=document.createElement('span');btn.className='pjb';btn.title='切换影片：换到最近剪过的另一支';
+  const btn=document.createElement('span');btn.className='pjb';btn.title='现在在剪的影片 · 点一下打开草稿，换到别支';
   btn.innerHTML='<span class="i3" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#2a1a05" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M19 8v10a2 2 0 0 1-2 2H8"/></svg></span><b>还没有项目</b><i>▾</i>';
   cr.insertBefore(btn,cr.firstChild);
-  const box=document.createElement('div');box.className='pjp';app.appendChild(box);
-  box.innerHTML='<div class="th"><b>切换影片</b><small>最近剪过的，点一下换过去</small><em title="关掉（Esc）">✕</em></div>'
-    +'<div class="msg"></div><div class="back"><i>↩</i><span></span></div><div class="ls"><div class="ld">正在找最近剪过的影片…</div></div>'
-    +'<div class="tf">换过去后：轨道、预览、调色、字幕都换成那一支的。AI 正在剪的不会停，换回来就看得到进度。</div>';
-  const ls=box.querySelector('.ls'),msg=box.querySelector('.msg'),back=box.querySelector('.back');
-  box.addEventListener('pointerdown',e=>e.stopPropagation());box.addEventListener('wheel',e=>e.stopPropagation());
-  let LIST=[],LT=0,CURP='',PREV='',WANT='',WT=0,AIST='',LASTOK=0;
+  /* 右上角：明显的「草稿」按钮，放在「新建影片」旁边 */
+  const dfb=document.createElement('div');dfb.className='dfb';dfb.id='drafts';dfb.title='草稿：全部剪过的影片，点一下换过去';dfb.innerHTML=IC+'草稿<sup></sup>';
+  const nj=document.getElementById('newjob');if(nj){nj.textContent='＋ 新建影片';nj.parentNode.insertBefore(dfb,nj)}else hd.appendChild(dfb);
+  const box=document.createElement('div');box.className='dfp';app.appendChild(box);
+  box.innerHTML='<div class="pn"><div class="th"><h3>'+IC+'草稿</h3><small>全部剪过的影片 · 最新改过的在最前面 · 点一下换过去</small><input type="search" placeholder="找影片名字…"><em title="关掉（Esc）">✕</em></div>'
+    +'<div class="msg"></div><div class="gr"><div class="ld">正在找剪过的影片…</div></div>'
+    +'<div class="tf"><span>换过去后：轨道、预览、调色、字幕都换成那一支的。AI 正在剪的不会停，换回来就看得到进度。</span><b class="bk"></b></div></div>';
+  const gr=box.querySelector('.gr'),msg=box.querySelector('.msg'),bk=box.querySelector('.bk'),q=box.querySelector('input');
+  box.addEventListener('pointerdown',e=>e.stopPropagation());box.addEventListener('wheel',e=>e.stopPropagation());box.addEventListener('keydown',e=>e.stopPropagation());
+  let LIST=[],LT=0,CURP='',PREV='',WANT='',WT=0,AIST='',ASKT=0;
   const nm=d=>String(d||'').split(/[\/\\]/).filter(Boolean).pop()||'';
-  const ago=t=>{if(!t)return '';const s=(Date.now()-t)/1000;if(s<60)return '刚刚改过';if(s<3600)return Math.floor(s/60)+' 分钟前改过';if(s<86400)return Math.floor(s/3600)+' 小时前改过';const d=new Date(t);return (d.getMonth()+1)+' 月 '+d.getDate()+' 日改过'};
+  const ago=t=>{if(!t)return '';const s=(Date.now()-t)/1000,d=new Date(t),hm=d.getHours()+':'+String(d.getMinutes()).padStart(2,'0');
+    if(s<60)return '刚刚改过';if(s<3600)return Math.floor(s/60)+' 分钟前';if(s<86400)return Math.floor(s/3600)+' 小时前 · '+hm;
+    const y=new Date().getFullYear()!==d.getFullYear()?d.getFullYear()+' 年 ':'';return y+(d.getMonth()+1)+' 月 '+d.getDate()+' 日 '+hm};
   const esc2=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  async function send(o){const k=window.__LGKEY||'';if(typeof BRIDGE=='undefined'||!BRIDGE||!k){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return false}
-    try{await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({...o,key:k})});return true}catch(e){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return false}}
+  const linked=()=>typeof BRIDGE!='undefined'&&!!BRIDGE&&!!window.__LGKEY;
+  const NOLINK='工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live';
+  async function send(o){if(!linked()){toast(NOLINK);return false}
+    try{await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({...o,key:window.__LGKEY})});return true}catch(e){toast(NOLINK);return false}}
+  let STICKY=false;function say(t,bad,keep){msg.textContent=t||'';STICKY=!!(t&&keep);msg.classList.toggle('on',!!t);msg.classList.toggle('bad',!!bad)}
+  function shown(){const k=q.value.trim().toLowerCase();return LIST.map((p,i)=>({p,i})).filter(x=>!k||x.p.name.toLowerCase().includes(k))}
   function draw(){
-    if(!LIST.length){ls.innerHTML='<div class="ld">'+(LT?'还没有别的影片。用右上角「＋ 新剪一支」开一支新的':'正在找最近剪过的影片…')+'</div>'}
-    else ls.innerHTML=LIST.map((p,i)=>`<div class="r${p.dir===CURP?' cur':''}${p.dir===WANT?' busy':''}" data-i="${i}" title="${esc2(p.dir)}"><div class="tb">${p.thumb?`<img src="${esc2(p.thumb)}" alt="">`:''}</div><div class="tx"><b>${esc2(p.name)}</b><span>${ago(p.at)}</span></div><em>${p.dir===CURP?'正在看':p.dir===WANT?'换过去中…':'换过去'}</em></div>`).join('');
-    const pv=PREV&&PREV!==CURP&&LIST.find(p=>p.dir===PREV);back.classList.toggle('on',!!pv);if(pv)back.querySelector('span').textContent='回到上一支：'+pv.name}
-  function place(){const a=app.getBoundingClientRect(),k=a.width/(app.offsetWidth||a.width)||1,b=btn.getBoundingClientRect();box.style.left=Math.round((b.left-a.left)/k)+'px';box.style.top=Math.round((b.bottom-a.top)/k+8)+'px'}
-  function open(){place();box.classList.add('on');btn.classList.add('on');msg.classList.remove('on');draw();send({projop:'list'})}
-  function close(){box.classList.remove('on');btn.classList.remove('on')}
+    const nw='<div class="c nw" data-new="1" title="放素材、选模板，交给 AI 开始剪"><div class="tb"><div><i>＋</i>新建影片<small>拖影片进来<br>或选资料夹里的档案</small></div></div><b>&nbsp;</b></div>';
+    const S=shown();
+    let body=S.map(({p,i})=>`<div class="c${p.dir===CURP?' cur':''}${p.dir===WANT?' busy':''}" data-i="${i}" title="${esc2(p.dir)}"><div class="tb">${p.thumb?`<img src="${esc2(p.thumb)}" alt="" loading="lazy">`:'<span class="nt">没有画面</span>'}${p.dir===CURP?'<u>正在剪</u>':''}<s>${p.dir===CURP?'正在看这支':p.dir===WANT?'换过去中…':'打开这支'}</s></div><b>${esc2(p.name)}</b><span>${ago(p.at)}</span></div>`).join('');
+    if(!S.length)body='<div class="ld">'+(!linked()?esc2(NOLINK):q.value.trim()?'找不到名字里有「'+esc2(q.value.trim())+'」的影片':LT?'还没有剪过的影片。按左边「＋ 新建影片」开第一支':'正在找剪过的影片…')+'</div>';
+    gr.innerHTML=nw+body;
+    const n=LIST.length;box.querySelector('.th small').textContent=n?`共 ${n} 支 · 最新改过的在最前面 · 点一下换过去`:'全部剪过的影片 · 点一下换过去';
+    dfb.querySelector('sup').textContent=n?String(n):'';
+    const pv=PREV&&PREV!==CURP&&LIST.find(p=>p.dir===PREV);bk.classList.toggle('on',!!pv);if(pv)bk.textContent='↩ 回到上一支：'+pv.name}
+  function open(why){box.classList.add('on');btn.classList.add('on');dfb.classList.add('on');say(why||'',false,true);if(!linked())say(NOLINK,true);draw();ASKT=Date.now();send({projop:'list'});setTimeout(()=>{if(box.classList.contains('on')&&!q.value)q.blur()},0)}
+  function close(){box.classList.remove('on');btn.classList.remove('on');dfb.classList.remove('on')}
   async function go(dir){if(!dir||dir===CURP||WANT)return;WANT=dir;WT=Date.now();draw();
     if(AIST=='busy')toast('AI 还在剪现在这支，不会停；换回来就看得到进度');
     if(!(await send({projop:'switch',dir}))){WANT='';draw();return}
     setTimeout(()=>{if(WANT===dir&&Date.now()-WT>=19000){WANT='';draw();toast('换不过去，等一下再试一次')}},20000)}
-  btn.addEventListener('pointerdown',e=>e.stopPropagation());
-  btn.addEventListener('click',e=>{e.stopPropagation();box.classList.contains('on')?close():open()});
-  box.addEventListener('click',e=>{if(e.target.closest('.th em')){close();return}if(e.target.closest('.back')){go(PREV);return}const r=e.target.closest('.r');if(r)go((LIST[+r.dataset.i]||{}).dir)});
-  addEventListener('keydown',e=>{if(e.key=='Escape'&&box.classList.contains('on')){close();e.stopPropagation()}},true);
-  addEventListener('pointerdown',e=>{if(box.classList.contains('on')&&!box.contains(e.target)&&!btn.contains(e.target))close()});
+  function newVideo(){close();const n=document.getElementById('newjob');n&&n.click()}
+  for(const b of [btn,dfb]){b.addEventListener('pointerdown',e=>e.stopPropagation());b.addEventListener('click',e=>{e.stopPropagation();box.classList.contains('on')?close():open()})}
+  box.addEventListener('click',e=>{if(e.target===box||e.target.closest('.th em')){close();return}if(e.target.closest('.bk')){go(PREV);return}
+    const c=e.target.closest('.c');if(!c)return;if(c.dataset.new){newVideo();return}const p=LIST[+c.dataset.i];if(!p)return;if(p.dir===CURP){close();return}go(p.dir)});
+  q.addEventListener('input',draw);
+  addEventListener('keydown',e=>{if(e.key=='Escape'&&box.classList.contains('on')){close();e.stopPropagation();e.preventDefault()}},true);
   /* 换了项目：素材栏清空（新项目的素材会重新放进来），记住上一支好切回去 */
   function clearBin(){const bn=document.getElementById('bin');if(!bn)return;bn.querySelectorAll('.m').forEach(m=>m.remove());for(const k of Object.keys(binSeen))delete binSeen[k];if(typeof MEDIA=='object')for(const k of Object.keys(MEDIA))delete MEDIA[k];const n=document.getElementById('binN');if(n)n.textContent='0 个'}
   const _L=window.__LIVE;window.__LIVE=d=>{const p=d.proj||'';
-    if(p&&p!==CURP){if(CURP){PREV=CURP;clearBin();try{setZoom(1);lanes.scrollLeft=0}catch(e){}}CURP=p;btn.querySelector('b').textContent=nm(p);btn.title='现在在剪：'+nm(p)+' · 点一下换到别支';
-      if(WANT===p){WANT='';close();toast('换到「'+nm(p)+'」了')}draw()}
+    if(p&&p!==CURP){if(CURP){PREV=CURP;clearBin();try{setZoom(1);lanes.scrollLeft=0}catch(e){}}CURP=p;btn.querySelector('b').textContent=nm(p);btn.title='现在在剪：'+nm(p)+' · 点一下打开草稿，换到别支';
+      if(WANT===p){WANT='';close();toast('换到「'+nm(p)+'」了')}else if(box.classList.contains('on')&&AUTOOPEN)close();draw()}
     for(const e of d.events||[]){if(e.type=='ai')AIST=e.state;if(e.type=='projects'&&e.t&&e.t>LT){LT=e.t;LIST=e.list||[];
-      if(e.wait){msg.textContent=e.wait;msg.classList.add('on')}else msg.classList.remove('on');
-      if(e.fail){WANT='';toast(e.fail)}draw()}}
+      if(e.wait)say(e.wait);else if(msg.classList.contains('on')&&!msg.classList.contains('bad')&&!STICKY)say('');
+      if(e.fail){WANT='';toast(e.fail);say(e.fail,true)}draw()}}
     return _L(d)};
-  window.__proj={open,close,go,get list(){return LIST},get cur(){return CURP},get prev(){return PREV},get on(){return box.classList.contains('on')},get want(){return WANT}};
+  /* 打开工作台、还没有在剪的影片：自动打开草稿（像剪映一打开就是草稿页）；正在开新片就不打扰 */
+  let AUTOOPEN=false;
+  setTimeout(function chk(){if(CURP||AIST=='busy'||(typeof EXLAST!='undefined'&&EXLAST)||document.querySelector('.njp.on'))return;
+    if(!linked()||document.querySelector('.tour.on')){setTimeout(chk,1500);return}AUTOOPEN=true;send({projop:'list'});
+    const t0=Date.now();(function w(){if(CURP)return;if(LIST.length){if(!box.classList.contains('on'))open('还没有打开影片：点一支接着剪，或按「＋ 新建影片」');return}if(Date.now()-t0<8000)setTimeout(w,400)})()},2500);
+  /* 导出完：要剪下一支吗？ */
+  window.__nextCut=function(x){if(x=='drafts'){const e=document.querySelector('.expop');e&&e.classList.remove('on');open();return true}
+    if(x=='newv'){const e=document.querySelector('.expop');e&&e.classList.remove('on');newVideo();return true}return false};
+  window.__proj={open,close,go,newVideo,get list(){return LIST},get cur(){return CURP},get prev(){return PREV},get on(){return box.classList.contains('on')},get want(){return WANT},get asked(){return ASKT}};
 })();
 </script>
 <style>
@@ -4743,7 +4794,7 @@ body:has(.mcnt.on) .kwbar{visibility:hidden!important}
     ['挑封面','cover 封面 缩图 thumbnail 首图','','file',()=>__cover.open()],
     ['切换影片 / 最近项目','project recent open switch 项目 换片 草稿 打开','','file',()=>__proj.open()],
     ['导出成片','render save 导出 输出 export 出片','','file',()=>$('ext').click()],
-    ['新剪一支','new 新片 新项目 开始','','file',()=>$('newjob').click()],
+    ['新建影片','new 新片 新项目 开始 新剪一支','','file',()=>$('newjob').click()],['草稿','drafts 草稿 项目 切换影片 换影片 以前的','','file',()=>window.__proj&&__proj.open()],
     ['一键自动调色','color grade auto 调色 颜色 太暗 太亮 色彩','','color',()=>__autoGrade(true)],
     ['作品体检','check fix health 检查 体检 问题 修好','','ai',()=>__health.run()],
     ['跳到下一个字幕问题','next issue problem error 问题 下一个 错误 不合规 检查','] / [','ai',()=>window.__issues&&__issues.next(1)],
