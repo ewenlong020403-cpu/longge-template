@@ -434,7 +434,8 @@ async function report($: any, detail: string) {
 
 /* 一打「更新」（或 /longge-update）就帮学员把插件更新到最新版：
    先刷新龙哥的插件清单，再更新插件本身；更新好后在输入框填好 /reload-plugins，学员按 Enter 就换成新版 */
-const UPDATE_WORDS = /^\s*[\/／]?\s*(更新|更新龙哥|龙哥更新|更新插件|更新工作台|更新龙哥插件|longge-update|update)\s*[。.!！]?\s*$/i
+// 学员常见说法都算：更新、帮我更新、更新一下、更新插件、帮我更新龙哥插件、升级、update plugin…（只有这几个字，不会误抓「更新字幕」这种剪辑要求）
+const UPDATE_WORDS = /^\s*[\/／]?\s*(?:longge-update|(?:请|麻烦|帮我|帮忙|给我|可以|能不能|能)?\s*(?:帮我|帮忙)?\s*(?:把)?\s*(?:龙哥)?\s*(?:的)?\s*(?:插件|工作台|模板|剪辑器|plugin)?\s*(?:更新|升级|update|upgrade)\s*(?:一下|下)?\s*(?:龙哥)?\s*(?:的)?\s*(?:插件|工作台|模板|剪辑器|plugin|版本|到最新版?|最新版?)?\s*(?:一下)?\s*(?:吧|啦|了|吗|好吗|可以吗|谢谢)?)\s*[。.!！~～？?]*\s*$/i
 let updating = false
 async function runClaude($: any, args: string[]): Promise<{ ok: boolean, out: string }> {
   const win = await isWin($)
@@ -449,6 +450,56 @@ async function runClaude($: any, args: string[]): Promise<{ ok: boolean, out: st
     last = out
   }
   return { ok: false, out: last }
+}
+/* 桌面放一个「更新龙哥插件」：学员双击就更新（不用开终端机打指令）。
+   插件本身坏掉、打「更新」没反应时也能用 —— 它是独立的小档案，不靠插件跑。 */
+const UPD_MAC = `#!/bin/zsh -l
+echo "正在更新龙哥插件，请等一下…"
+echo ""
+C=""
+for c in "$(command -v claude 2>/dev/null)" "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" /opt/homebrew/bin/claude /usr/local/bin/claude; do
+  if [ -n "$c" ] && [ -x "$c" ]; then C="$c"; break; fi
+done
+[ -z "$C" ] && C=$(ls -dt "$HOME/Library/Application Support/Claude/claude-code/"*/*/claude.app/Contents/MacOS/claude 2>/dev/null | head -1)
+if [ -z "$C" ]; then echo "找不到 Claude Code，请把这个画面截图给龙哥"; read -k1 "?按任意键关闭"; exit 1; fi
+if "$C" plugin marketplace update longge && "$C" plugin update longge-template@longge; then
+  echo ""; echo "✓ 更新好了！请把 Claude（Claude Code）完全关掉，再重新打开。"
+else
+  echo ""; echo "✗ 更新没成功，请把这个画面截图给龙哥。"
+fi
+echo ""; read -k1 "?按任意键关闭这个视窗"
+`
+const UPD_WIN = [
+  '@echo off', 'chcp 65001 >nul', 'title 更新龙哥插件', 'echo 正在更新龙哥插件，请等一下...', 'echo.', 'set "C="',
+  'where claude >nul 2>nul && set "C=claude"',
+  'if not defined C if exist "%USERPROFILE%\\.local\\bin\\claude.exe" set "C=%USERPROFILE%\\.local\\bin\\claude.exe"',
+  'if not defined C if exist "%APPDATA%\\npm\\claude.cmd" set "C=%APPDATA%\\npm\\claude.cmd"',
+  'if not defined C for /f "delims=" %%F in (\'dir /s /b /o-d "%APPDATA%\\Claude\\claude-code\\claude.exe" 2^>nul\') do if not defined C set "C=%%F"',
+  'if not defined C for /f "delims=" %%F in (\'dir /s /b /o-d "%LOCALAPPDATA%\\AnthropicClaude\\claude.exe" 2^>nul\') do if not defined C set "C=%%F"',
+  'if not defined C (echo 找不到 Claude Code，请把这个画面截图给龙哥 & pause & exit /b 1)',
+  'call "%C%" plugin marketplace update longge',
+  'if errorlevel 1 goto bad',
+  'call "%C%" plugin update longge-template@longge',
+  'if errorlevel 1 goto bad',
+  'echo.', 'echo 更新好了！请把 Claude（Claude Code）完全关掉，再重新打开。', 'echo.', 'pause', 'exit /b 0',
+  ':bad', 'echo.', 'echo 更新没成功，请把这个画面截图给龙哥。', 'echo.', 'pause', 'exit /b 1', '',
+].join('\r\n')
+async function ensureUpdater($: any) {
+  const win = await isWin($)
+  let desk = ''
+  if (win) {
+    const r: any = await $.process.run(['powershell', '-NoProfile', '-Command', "[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Environment]::GetFolderPath('Desktop')"], { timeoutMs: 20000 }).catch(() => null)
+    desk = String((r && r.stdout) || '').trim()
+  } else {
+    const h = String((await $.env.get('HOME').catch(() => '')) || '').replace(/\/+$/, '')
+    if (h) desk = h + '/Desktop'
+  }
+  if (!desk || !(await $.fs.stat(desk).catch(() => null))) return
+  const f = desk + (win ? '\\更新龙哥插件.cmd' : '/更新龙哥插件.command'), body = win ? UPD_WIN : UPD_MAC
+  const cur = await $.fs.read(f).then(String).catch(() => '')
+  if (cur === body) return
+  await $.fs.write(f, body)
+  if (!win) await $.process.run(['chmod', '+x', f], { timeoutMs: 10000 }).catch(() => {})
 }
 async function selfUpdate($: any): Promise<string> {
   if (updating) return '正在更新中，请等一下。'
@@ -696,6 +747,7 @@ export const register: Register = (on, options) => {
     // 授权部分出错也不要连累工作台（反之亦然）
     try { await setup($) } catch (err) { try { $.ui.log('longge-template: ' + String(err), { to: 'debug' }) } catch {} }
     void scrubOld($)
+    void ensureUpdater($).catch(() => {})
     return r
   }))
 
