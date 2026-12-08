@@ -83,7 +83,8 @@ async function flush($: any) {
   try {
     do {
       dirty = false
-      const body = JSON.stringify({ sid, seq, dur, step, bridge: bridgePort, hb: 1, bkey: BKEY, tpls: gate().ok ? gate().templates : [], auto: !!autoRender, proj: [...projects][0] || '', events: withPinned() })
+      if (!uiSynced) { uiSynced = true; await syncUi($).catch(() => {}) }
+      const body = JSON.stringify({ sid, seq, dur, step, bridge: bridgePort, hb: 1, uiv: UIV, bkey: BKEY, tpls: gate().ok ? gate().templates : [], auto: !!autoRender, proj: [...projects][0] || '', events: withPinned() })
       // 先写到暂存档再一步换过去：面板不会读到写一半的档（Windows 档案被占用时就直接写）
       const hd = await home($), txt = `window.__LIVE&&window.__LIVE(${body});`
       // Windows：面板正在读 live.js 时换不过去 → 等一下再换（最多 8 次），真的不行才直接写
@@ -398,7 +399,7 @@ async function makeProxy($: any, raw: string) {
   try {
     await $.fs.write(dirOf(out) + '/.keep', '')
     const tmp = out.replace(/\.mp4$/, '.tmp.mp4')
-    const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-vf', "scale='trunc(min(720,iw)/2)*2':-2", '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', tmp], { timeoutMs: 1800000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+    const r = await runLong($, ['ffmpeg', '-v', 'error', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-vf', "scale='trunc(min(720,iw)/2)*2':-2", '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', tmp], { timeoutMs: 1800000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
     if (r.exitCode === 0) { await $.fs.rename(tmp, out); done() }
     else emit($, { type: 'proxy', state: 'fail', msg: '转不出可以看的预览：' + String(r.stderr || '').slice(-160) })
   } finally { proxyBusy.delete(out); await flush($) }
@@ -567,7 +568,7 @@ async function openWindow($: any): Promise<string> {
   await ensureBoot($)
   const dir = await home($)
   const root = $.plugin.root
-  await $.fs.write(dir + '/index.html', await $.fs.read(root + '/ui/index.html'))
+  await syncUi($); uiSynced = true
   await flush($)
   try {
     if (await isWin($)) {
@@ -785,7 +786,7 @@ function startWatcher($: any) {
       const ch = $.process.spawn({ argv, env: { LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } })
       let buf = ''
       for await (const piece of ch as any) {
-        if (!piece || typeof piece.text !== 'string') continue
+        if (!piece || typeof piece.text !== 'string' || (piece.stream && piece.stream !== 'stdout')) continue   // 只读 stdout：PowerShell 会往 stderr 写「#< CLIXML」，混进来就读不到 PORT（Windows 连不上）
         buf += piece.text
         let i: number
         while ((i = buf.indexOf('\u0003')) >= 0) { const msg = buf.slice(0, i); buf = buf.slice(i + 1); await onGo($, msg).catch(() => {}) }
@@ -851,6 +852,7 @@ function startBeat($: any) {
         let hp = 0, ha = 0
         try { const m = String(await $.fs.read(hd + '/hb.js')).match(/\((\d+),(\d+)\)/); if (m) { hp = Number(m[1]); ha = Number(m[2]) } } catch {}
         if (owner && hp === owner && Date.now() - ha < 10000) continue   // 别的对话的连线还活着：不抢
+        uiSynced = false                                                 // 接手：工作台网页也换成这个对话插件的版本
         await flush($)                                                   // 那个对话关掉了：换成这个对话的连线
       }
     } catch (err) {
@@ -1174,7 +1176,7 @@ function startBridge($: any) {
       const ch = $.process.spawn({ argv, env: { LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', LONGGE_BKEY: BKEY } })
       let buf = ''
       for await (const piece of ch as any) {
-        if (!piece || typeof piece.text !== 'string') continue
+        if (!piece || typeof piece.text !== 'string' || (piece.stream && piece.stream !== 'stdout')) continue   // 只读 stdout：PowerShell 会往 stderr 写「#< CLIXML」，混进来就读不到 PORT（Windows 连不上）
         buf += piece.text
         let i: number
         while ((i = buf.indexOf('\u0003')) >= 0) {
@@ -1189,6 +1191,27 @@ function startBridge($: any) {
     // 小通道意外停了：等一下自动重开（最多 5 次）
     if (bridgeRestarts < 5) { bridgeRestarts++; try { await $.clock.sleep(1500); await flush($); startBridge($) } catch {} }
   })()
+}
+
+// Claude Code 的 process.run 最多只能等 10 分钟（超过会直接拒绝、程序根本没跑）。
+// 出成片、字在人后、抠像、打码可能更久 → 超过 10 分钟的改用 spawn 自己等，自己计时。
+async function runLong($: any, argv: string[], init: any = {}): Promise<any> {
+  const ms = Math.round(Number(init.timeoutMs) || 30000)
+  if (ms <= 600000 || !$.process.spawn) return $.process.run(argv, { ...init, timeoutMs: Math.max(1, Math.min(600000, ms)) })
+  const { timeoutMs, stdin, ...rest } = init
+  const it = $.process.spawn({ argv, ...rest, ...(stdin != null ? { input: stdin } : {}) })[Symbol.asyncIterator]()
+  let out = '', err = '', code = -1, done = false, late = false
+  void (async () => { await $.clock.sleep(ms); if (!done) { late = true; try { await it.return() } catch {} } })()
+  try {
+    for (;;) {
+      const r = await it.next()
+      if (r.done) { code = r.value && r.value.code != null ? Number(r.value.code) : -1; break }
+      const t = String((r.value && r.value.text) || '')
+      if (r.value && r.value.stream === 'stderr') { if (err.length < 4e6) err += t } else if (out.length < 4e6) out += t
+    }
+  } catch (e) { if (!late) throw e } finally { done = true }
+  if (late) throw new Error('超过 ' + Math.round(ms / 60000) + ' 分钟还没出完，停掉了')
+  return { exitCode: code, stdout: out, stderr: err }
 }
 
 async function findRenderer($: any, proj: string): Promise<string[] | null> {
@@ -1326,7 +1349,7 @@ async function keyPrepare($: any, proj: string, final: boolean, say: (m: string)
   const kd = proj + '/.longge_key'
   await $.fs.write(kd + '/.keep', '')
   const used = new Set<string>(), tag = final ? 'F' : 'D'
-  const run = (argv: string[], ms = 3600000) => $.process.run(argv, { cwd: proj, timeoutMs: ms }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  const run = (argv: string[], ms = 3600000) => runLong($, argv, { cwd: proj, timeoutMs: ms }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
   const absOf = (m: string) => /^([a-zA-Z]:|\/)/.test(m) ? m : proj + '/' + m
   // 每一段：成片时间 t0–t1 跟抠像范围重叠的部分（换成这一段自己的时间）
   let cum = 0, n = 0, bad = ''
@@ -1435,14 +1458,14 @@ async function behindApply($: any, proj: string, rend: string[], file: string, f
       await swapBegin($, lp, raw)
       HOLD.add(lp)
       await $.fs.write(lp, JSON.stringify({ ...ly, [key]: [] }, null, 1))   // 暂时拿掉全部字幕，出一版纯画面
-      r = await $.process.run(rend, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
-      if (r.exitCode !== 0 && rend[0] === 'python') r = await $.process.run(['py', ...rend.slice(1)], { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+      r = await runLong($, rend, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+      if (r.exitCode !== 0 && rend[0] === 'python') r = await runLong($, ['py', ...rend.slice(1)], { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
     } finally {
       try { await $.fs.write(lp, raw)   // 放回原样，面板不重读
       const st = await $.fs.stat(lp).catch(() => null); if (st) mtimes.set(lp, st.mtimeMs); if (HOLD.has(lp)) await swapEnd($, lp) } finally { HOLD.delete(lp) }
     }
     if (r.exitCode !== 0 || !(await okF(nc))) return ' · 字在人后没做：出片程序出错'
-    const m = await $.process.run([bin, 'mask', nc, mk + '.tmp.mp4', final ? 'accurate' : 'balanced'], { timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+    const m = await runLong($, [bin, 'mask', nc, mk + '.tmp.mp4', final ? 'accurate' : 'balanced'], { timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
     if (m.exitCode !== 0) return ' · 字在人后没做：算不出人像'
     try { await $.fs.rename(mk + '.tmp.mp4', mk) } catch { return ' · 字在人后没做' }
     // 同一种（草稿 / 成片）只留最新这份，旧的删掉
@@ -1455,7 +1478,7 @@ async function behindApply($: any, proj: string, rend: string[], file: string, f
   const en = rng.map(([s, e]) => `between(t,${s.toFixed(3)},${e.toFixed(3)})`).join('+')
   const tmp = '.behind_tmp.mp4'
   const fc = `[2:v]format=gray,lut=y='clip((val-28)*255/190,0,255)',scale=${W}:${H}${final ? ',gblur=sigma=1.2' : ''}[m];[1:v]scale=${W}:${H},format=yuv420p[b];[b][m]alphamerge[fg];[0:v]format=yuv420p[a];[a][fg]overlay=0:0:format=yuv420:enable='${en}'[v]`   // 人像那块（带透明度）只在「人后」那几句的时间盖上去，比整格 RGB 合成快约 5 倍
-  const f = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', file, '-i', nc, '-i', mk, '-filter_complex', fc, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', '-shortest', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  const f = await runLong($, ['ffmpeg', '-v', 'error', '-y', '-i', file, '-i', nc, '-i', mk, '-filter_complex', fc, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', '-shortest', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
   if (f.exitCode !== 0) return ' · 字在人后没做：' + String(f.stderr || '').trim().split('\n').pop()?.slice(0, 80)
   try { await $.fs.rename(proj + '/' + tmp, proj + '/' + file) } catch { return ' · 字在人后没做' }
   return ''
@@ -1540,7 +1563,7 @@ async function blurApply($: any, proj: string, rend: string[], file: string, fin
     fc.push(`[${last}][b${i}]overlay=x='${p.x}':y='${p.y}':enable='between(t,${p.s},${p.e})'[o${i}]`); last = 'o' + i
   })
   const tmp = '.blur_tmp.mp4'
-  const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', file, '-filter_complex', fc.join(';'), '-map', `[${last}]`, '-map', '0:a?', '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  const r = await runLong($, ['ffmpeg', '-v', 'error', '-y', '-i', file, '-filter_complex', fc.join(';'), '-map', `[${last}]`, '-map', '0:a?', '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
   if (r.exitCode !== 0) return '（打码没套上：' + String(r.stderr || '').trim().split('\n').pop()?.slice(0, 80) + '）'
   try { await $.fs.rename(proj + '/' + tmp, proj + '/' + file) } catch { return '（打码没套上）' }
   return ''
@@ -1838,7 +1861,7 @@ async function gradeFallback($: any, proj: string, rend: string[], file: string,
   const script = rend.find(a => /\.(py|js|mjs|sh|ps1)$/i.test(a))
   if (script) { try { if (/grade/.test(String(await $.fs.read(/^([a-zA-Z]:|\/)/.test(script) ? script : proj + '/' + script)))) return '' } catch {} }
   const tmp = '.grade_tmp.mp4'
-  const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', file, '-vf', ff, '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  const r = await runLong($, ['ffmpeg', '-v', 'error', '-y', '-i', file, '-vf', ff, '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
   if (r.exitCode !== 0) return '（调色没套上：' + String(r.stderr || '').trim().split('\n').pop()?.slice(0, 80) + '）'
   try { await $.fs.rename(proj + '/' + tmp, proj + '/' + file) } catch { return '（调色没套上）' }
   return ''
@@ -2161,7 +2184,7 @@ async function exportFinal($: any, raw: string) {
   const snap = async () => { const o: any = {}; for (const f of FS) { try { o[f] = String(await $.fs.read(proj + '/' + f)) } catch {} } return o }
   const pre = await snap(), t0 = Date.now()
   const env = { LONGGE_FINAL: '1', LONGGE_OUT: file, PYTHONIOENCODING: 'utf-8' }
-  const tryRun = async (argv: string[]) => $.process.run(argv, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
+  const tryRun = async (argv: string[]) => runLong($, argv, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
   const kp = await keyPrepare($, proj, true, m => { emit($, { type: 'export', state: 'run', seq, msg: m, name: file }); void flush($) }).catch((e: any) => ({ restore: async () => {}, note: ' · 抠像没做：' + String(e).slice(0, 80) }))
   let r: any, bNote = ''
   try {
@@ -2266,6 +2289,23 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
 // 开工：接回项目、开本机通道。授权还没确认好（例如 Claude 刚开、网路还没通）就先等，确认好再开 ——
 // 以前是直接放弃：通道是 0、项目是空的，之后别的动作又把空项目写进 live.js，桌面剪辑器就接不回上次的项目
 let booted = false, booting = false, waitingGate = false, holdFlush = false
+// ---------- 工作台网页跟着插件更新 ----------
+// 以前只有打 /longge-live 才把新版网页抄过去：从 Dock / 桌面图标开的工作台一直是旧版。
+// 现在：写 live.js 的那个对话一开始就对一下，不一样就换新；live.js 带版本号，开着的工作台看到版本不同会自己重新整理一次。
+let UIV = '', uiSynced = false
+async function syncUi($: any) {
+  const src = String(await $.fs.read($.plugin.root + '/ui/index.html'))
+  let h = 5381; for (let i = 0; i < src.length; i++) h = ((h * 33) ^ src.charCodeAt(i)) >>> 0
+  const v = h.toString(36) + src.length.toString(36), tag = `<script>window.__UIV='${v}'</script>`
+  const dest = (await home($)) + '/index.html'
+  const cur = await $.fs.read(dest).then(String).catch(() => '')
+  if (!cur.includes(tag)) {
+    const out = /<head[^>]*>/i.test(src) ? src.replace(/<head[^>]*>/i, m => m + tag) : tag + src
+    await $.fs.write(dest + '.tmp', out)
+    try { await $.fs.rename(dest + '.tmp', dest) } catch { await $.fs.write(dest, out) }
+  }
+  UIV = v
+}
 async function boot($: any) {
     if (booted || booting || !gate().ok) return
     booting = true

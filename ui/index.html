@@ -4413,6 +4413,8 @@ body:has(.rcm.on) .kwbar{visibility:hidden!important}   /* 右键菜单开着时
     if(!raf)raf=requestAnimationFrame(tick);
     toast('循环播放'+(NAME[it.kind]||'这段')+'（'+(e-s).toFixed(1)+' 秒）· 再按 R 或 Esc 停止')}
   function stop(msg){if(!LOOP)return;LOOP=null;band.classList.remove('on');if(raf){cancelAnimationFrame(raf);raf=0}if(msg)toast(msg)}
+  /* 自己跳到范围外面（点尺规、点片段、按键跳）→ 当下就停，不用等影片载入好 */
+  {const _sk=seekTo;seekTo=function(t){if(LOOP&&typeof t=='number'&&(t<LOOP.s-.35||t>LOOP.e+.6))stop('跳到循环范围外面，已停止循环');return _sk.apply(this,arguments)}}
   function here(){if(SEL&&SEL.el&&SEL.el.isConnected)return SEL;const t=nowT();
     return segLive().find(a=>t>=a.s&&t<a.e)||ALL.find(a=>a.kind=='cap'&&a.el&&a.el.isConnected&&t>=a.s&&t<a.e)||null}
   band.querySelector('.lpc').addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();stop('已停止循环')});
@@ -5144,6 +5146,13 @@ Object.keys(els).forEach(id=>new MutationObserver(soon).observe(els[id].parentNo
     return r};
   window.__lghb={get hb(){return HB},dead};
 })();
+</script>
+<script>
+/* 插件更新后：live.js 带的网页版本跟这页不一样 → 重新整理一次换成新版（同一版只试一次，不会一直重整） */
+(function(){const _L=window.__LIVE;window.__LIVE=d=>{
+  if(d&&d.uiv&&window.__UIV&&d.uiv!==window.__UIV){let t='';try{t=sessionStorage.getItem('lg_uiv_try')||''}catch(e){}
+    if(t!==d.uiv){try{sessionStorage.setItem('lg_uiv_try',d.uiv)}catch(e){}location.reload();return}}
+  return _L(d)}})();
 </script>
 </body>
 </html>
