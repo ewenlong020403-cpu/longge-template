@@ -15,7 +15,7 @@ let events: Ev[] = []
 let dur = 0
 let step = -1
 // 素材、进度、版本、预览影片这几种「状态」事件一定要留着：剪很多次以后旧事件会被切掉，不留的话重开面板素材框变空、进度变 0、换素材找不到档、画面变黑
-const PIN = new Set(['projects', 'media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'blur', 'capfont', 'capbehind', 'preview', 'srcpreview', 'key', 'bmask', 'strip', 'wave', 'loud', 'keyppl'])   // 缩图、波形、响度、背景有人：每个档只送一次，要钉住，不然事件一多就被挤掉，晚开的面板会看不到
+const PIN = new Set(['projects', 'media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'big', 'els', 'blur', 'capfont', 'capbehind', 'preview', 'srcpreview', 'key', 'bmask', 'strip', 'wave', 'loud', 'keyppl'])   // 缩图、波形、响度、背景有人：每个档只送一次，要钉住，不然事件一多就被挤掉，晚开的面板会看不到
 const pinned = new Map<string, Ev>()
 const seen = new Map<string, string>()          // 每个剪辑决定的指纹，避免重复
 const mtimes = new Map<string, number>()        // 盯着的文件上次改动时间
@@ -191,7 +191,8 @@ async function readTable($: any, path: string) {
       dur = Math.max(dur, t1)
       const sp = String(s.src ?? '')   // 素材写成路径（不在「素材」资料夹里）也要有波形
       if (/[\\/]/.test(sp)) { const ap = /^([a-zA-Z]:|\/)/.test(sp) ? sp : proj + '/' + sp; void ensureWave($, ap); void ensureStrip($, ap) }
-      emit($, { type: 'seg', id: String(s.id ?? ''), src: s.src ?? '', si: r2(s.src_in ?? 0), so: r2(s.src_out ?? 0), t0: r2(s.t0), t1: r2(t1) }, pk + 'seg' + (s.id ?? s.t0))
+      const fp = await segFile($, proj, sp)   // 即时画面：面板直接播这个原素材
+      emit($, { type: 'seg', id: String(s.id ?? ''), src: s.src ?? '', si: r2(s.src_in ?? 0), so: r2(s.src_out ?? 0), t0: r2(s.t0), t1: r2(t1), ...(fp ? { fp, url: fileUrl(fp) } : {}) }, pk + 'seg' + (s.id ?? s.t0))
     }
     if (list.length) setStep($, 2)
   } else if (name === 'layout.json' || name === 'captions.json') {
@@ -227,6 +228,8 @@ async function readTable($: any, path: string) {
     if (!Array.isArray(data)) emit($, { type: 'capbehind', on: !!(data && data.capBehind === true) }, pk + 'capbehind')
     if (!Array.isArray(data)) emit($, { type: 'capfont', f: (data && data.capFont && fontRef(proj, data.capFont)) || null }, pk + 'capfont')
     if (!Array.isArray(data)) emit($, { type: 'cappos', p: (data && data.capPos && normPos(data.capPos)) || null }, pk + 'cappos')
+    emit($, { type: 'big', list: Array.isArray(data) ? [] : normBig(data && data.big) }, pk + 'big')
+    emit($, { type: 'els', list: Array.isArray(data) ? [] : await elsWithUrl($, proj, normEls(data && data.els)) }, pk + 'els')
     if (data && data.grade) setStep($, 6)
     if (caps.length) setStep($, 3)
     if (box.length) setStep($, 4)
@@ -292,6 +295,18 @@ async function discover($: any, cmd: string) {
 }
 // ---------- 切换影片：工作台列出最近剪过的项目，点一下换过去（像剪映首页的「草稿」） ----------
 // 记在 ~/.longge-live/recent.json；再加上这些项目旁边、同一层用开通模板剪的项目
+// 即时画面要知道每个片段的原素材在哪：照出片程序的找法（接上「素材」资料夹；../.longge_key/ 这种相对路径也接得上）
+function joinNorm(a: string, b: string) {
+  const out: string[] = []
+  for (const x of (a + '/' + b).split(/[\\/]+/)) { if (x === '..') { if (out.length > 1) out.pop() } else if (x !== '.' && (x || !out.length)) out.push(x) }
+  return out.join('/')
+}
+async function segFile($: any, proj: string, sp: string): Promise<string> {
+  if (!sp) return ''
+  const cands = /^([a-zA-Z]:|\/)/.test(sp) ? [sp] : [joinNorm(proj + '/素材', sp), joinNorm(proj, sp)]
+  for (const c of cands) if (await $.fs.stat(c).then((x: any) => x.kind !== 'dir').catch(() => false)) return c
+  return ''
+}
 async function recentDirs($: any): Promise<string[]> {
   try { const a = JSON.parse(String(await $.fs.read((await home($)) + '/recent.json'))); return Array.isArray(a) ? a.map(String) : [] } catch { return [] }
 }
@@ -415,26 +430,26 @@ async function projOp($: any, raw: string) {
   } finally { switching = false }
 }
 // 浏览器播不出来的影片（ProRes、Windows 上的 HEVC、怪格式）→ 转一份一定播得出来的 H.264 小档给面板看
-const proxyBusy = new Set<string>()
+const proxyBusy = new Map<string, Set<string>>()   // 正在转的档 → 等着要的种类（原素材 / 草稿 / 即时画面可能同时要同一个档）
 async function makeProxy($: any, raw: string) {
   let P: any = {}
   try { P = JSON.parse(raw) } catch { return }
   if (P.key !== BKEY || !gate().ok) return
-  const src = String(P.proxy || ''), kind = P.kind === 'src' ? 'srcpreview' : 'preview'
+  const src = String(P.proxy || ''), kind = P.kind === 'src' ? 'srcpreview' : P.kind === 'live' ? 'liveproxy' : 'preview'
   if (!VID_RE.test(src) && !/\.(avi|mts|mxf)$/i.test(src)) return
   const st = await $.fs.stat(src).catch(() => null)
   if (!st) { emit($, { type: 'proxy', state: 'fail', msg: '找不到这个影片档（被移走了？）' }); await flush($); return }
   const out = (await home($)) + '/proxy/' + hashStr(src + '|' + st.mtimeMs + '|' + st.size) + '.mp4'
-  const done = () => { emit($, { type: kind, path: src, url: fileUrl(out) + '?v=' + st.mtimeMs, name: base(src), proxy: true }); emit($, { type: 'proxy', state: 'done' }) }
+  const done = (kinds: Iterable<string> = [kind]) => { for (const k of kinds) emit($, { type: k, path: src, url: fileUrl(out) + '?v=' + st.mtimeMs, name: base(src), proxy: true }); emit($, { type: 'proxy', state: 'done' }) }
   if (await $.fs.stat(out).then((x: any) => x.size > 2048).catch(() => false)) { done(); await flush($); return }
-  if (proxyBusy.has(out)) return
-  proxyBusy.add(out)
+  if (proxyBusy.has(out)) { proxyBusy.get(out)!.add(kind); return }   // 已经在转：转好一起通知
+  const want = new Set<string>([kind]); proxyBusy.set(out, want)
   emit($, { type: 'proxy', state: 'busy', msg: '这个影片格式浏览器播不出来，正在转一份可以看的预览…' }); await flush($)
   try {
     await $.fs.write(dirOf(out) + '/.keep', '')
     const tmp = out.replace(/\.mp4$/, '.tmp.mp4')
     const r = await runLong($, ['ffmpeg', '-v', 'error', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-vf', "scale='trunc(min(720,iw)/2)*2':-2", '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', tmp], { timeoutMs: 1800000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
-    if (r.exitCode === 0) { await $.fs.rename(tmp, out); done() }
+    if (r.exitCode === 0) { await $.fs.rename(tmp, out); done(want) }
     else emit($, { type: 'proxy', state: 'fail', msg: '转不出可以看的预览：' + String(r.stderr || '').slice(-160) })
   } finally { proxyBusy.delete(out); await flush($) }
 }
@@ -856,6 +871,7 @@ async function onGo($: any, clip: string) {
 const RULE = `【龙哥AI剪辑器 · 实时面板】这台电脑开着「龙哥AI剪辑器」面板，它读项目资料夹里的剪辑表来显示剪辑过程。剪片时请一直维护这些文件（秒为单位，时间是成片时间）：
 - timeline.json：[{"id":"S1","src":"素材名","src_in":0,"src_out":3.2,"t0":0,"t1":3.2}, …] 成片的每个片段
 - layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要出现 grade 这个字；没处理的话插件会在出片后对整支片补套，连字幕也会被调到。字幕位置也是用户在面板画面上拖的（由插件写，你不要改、不要删）：layout.capPos={"x":0.5,"y":0.75,"s":1} 是全部字幕的位置，某一句可以有自己的 caps[i].pos（同样格式，优先用它）；x、y 是字幕中心在画面宽、高的比例，s 是字大小的倍数（1 = 原本大小）。出片程序要照这个位置和大小出字幕（例如 ASS 用 \\an5\\pos(x*宽,y*高) 和字号×s），程序里要出现 capPos 这个字；没有 capPos 也没有 pos 时照模板原本的位置。字体也是用户在面板选的：layout.capFont={"name":"字体名","file":"字体/档名.ttf"} 是全部字幕的字体，某一句可以有 caps[i].font（同样格式，优先用它）；字体档在项目的「字体」资料夹，出片程序要用这个字体名出字幕（ASS 的 Fontname 或 \\fn字体名，ffmpeg 的 ass 滤镜加 fontsdir=字体），程序里要出现 capFont 这个字。layout.capBehind / caps[i].behind 是「字在人后」，由插件在出片后自己做（会暂时拿掉字幕再出一版纯画面、算人像盖回去，存在 .longge_behind），你不要改、不要删，出片程序也不用处理。layout.blur=[{"s":开始,"e":结束,"x":0.1,"y":0.2,"w":0.3,"h":0.1,"mode":"blur 或 mosaic"}] 是用户在面板画面上拉的打码框（x、y、w、h 是画面比例），由插件写、插件在出片后自己套上，你不要改、不要删，出片程序也不用处理。layout.key=[{"s":开始,"e":结束,"bg":"blur / color / media","color":"#色码","media":"素材路径"}] 是用户在面板按的「抠像换背景」（不用绿幕），由插件写、插件在出片前自己把那几段素材抠好换背景，你不要改、不要删，出片程序也不用处理；出片程序读素材时要照 timeline 的 src 找档（src 可能是绝对路径或 ../.longge_key/ 开头的相对路径，用 os.path.join 之类接上「素材」资料夹就好），不要只认得档名
+- 画面元素一律做成可以移动的图层（像剪映）：字卡、贴纸、标题、大字、图片、留言框、动画特效……凡是叠在画面上的东西，都在 layout.json 的 els 记一笔 {"id":"E1","kind":"字卡/贴纸/标题/大字/图片/特效","label":"名字","t0":出现,"t1":消失,"x":0.5,"y":0.3,"w":宽,"h":高,"s":1,"r":0,"png":"元素/E1.png","anim":"pop/fade/slide/none"}，x、y 是元素中心在画面宽、高的比例，w、h 是 s=1 时占画面宽、高的比例，s 是大小倍数，r 是旋转角度。出片程序要把每个元素各画成一张透明 PNG 存到 png 那个位置（画面原尺寸比例，只裁元素本身），再照 x、y、w×s、h×s、r 叠到画面上（ffmpeg overlay，用 enable 控制 t0–t1，进场动画照 anim），程序里要出现 els 这个字；hide 是 true 的不要画。用户会在面板画面上直接拖、缩放、转、删、复制这些图层（复制出来的那组 png 跟原本同一张），按「一键修改」后插件改 els 再叫出片程序重出，所以位置、大小、角度一定要照 els 来，不要写死在程序里。元素的动画在 PNG 里只放一张定格样子（面板拖的时候看），真正的动画由出片程序照 anim 做
 - events.json：[{"start":1.2,"name":"音效名","what":"用在哪里"}]
 - 用到的素材放在项目的「素材」子资料夹（可用捷径，不要动原档）
 - 每出一版预览，存成项目根目录的 .mp4（例如 preview_v1.mp4、preview_v2.mp4），一律用 H.264（libx264）加 -pix_fmt yuv420p：手机的 HDR / 10 位元素材不转的话，有的电脑的工作台会播不出来
@@ -1846,6 +1862,34 @@ async function visionOp($: any, raw: string) {
     return say({ state: 'fail', msg: m === 'NOWIN' ? '跟踪和智能选目前只支援 Mac（Windows 版之后做）' : m.slice(0, 200) })
   }
 }
+/* 画面元素（字卡、贴纸、标题、大字、图片、动画特效……）：layout.els = [{id,kind,label,t0,t1,x,y,w,h,s,r,png,hide}]
+   出片程序把每个元素各画成一张透明图层（png），再照 x、y（中心在画面的比例）、w、h（s=1 时占画面的比例）、s（大小倍数）、r（旋转角度）叠上去；
+   面板拿同一张图层在画面上给用户移动、缩放、转、删、复制，摆好按「一键修改」才写回、重出 */
+function normEls(list: any): any[] {
+  if (!Array.isArray(list)) return []
+  const n = (v: any, d: number) => { const k = Number(v); return Number.isFinite(k) ? k : d }
+  const seen = new Set<string>()
+  return list.filter((b: any) => b && typeof b === 'object' && b.id != null && !seen.has(String(b.id)) && (seen.add(String(b.id)), true)).slice(0, 300).map((b: any) => ({
+    id: String(b.id), kind: String(b.kind || '元素').slice(0, 20), label: String(b.label || b.id).slice(0, 60), t0: n(b.t0, 0), t1: n(b.t1, 0),
+    x: n(b.x, 0.5), y: n(b.y, 0.5), w: n(b.w, 0.3), h: n(b.h, 0.1), s: n(b.s, 1), r: n(b.r, 0),
+    png: typeof b.png === 'string' && !/^([a-zA-Z]:|\/)|\.\./.test(b.png) ? b.png.slice(0, 200) : '', hide: b.hide === true, anim: String(b.anim || b.in || '').slice(0, 20) }))
+}
+async function elsWithUrl($: any, proj: string, list: any[]): Promise<any[]> {
+  return Promise.all(list.map(async (e: any) => {
+    if (!e.png) return e
+    const fp = proj + '/' + e.png
+    const st: any = await $.fs.stat(fp).catch(() => null)
+    return st && st.kind !== 'dir' ? { ...e, url: fileUrl(fp) + '?v=' + Math.round(Number(st.mtimeMs) || 0) } : { ...e, nopng: true }
+  }))
+}
+/* 大字（重点大字组）：layout.big = [{id,label,t0,t1,x,y,w,h,s}]，出片程序写好、面板只改 x、y、s */
+function normBig(list: any): any[] {
+  if (!Array.isArray(list)) return []
+  const n = (v: any, d: number) => { const k = Number(v); return Number.isFinite(k) ? k : d }
+  return list.filter((b: any) => b && typeof b === 'object' && b.id != null).slice(0, 300).map((b: any) => ({
+    id: String(b.id), label: String(b.label || b.id).slice(0, 60), t0: n(b.t0, 0), t1: n(b.t1, 0),
+    x: n(b.x, 0.5), y: n(b.y, 0.5), w: n(b.w, 0.3), h: n(b.h, 0.1), s: n(b.s, 1) }))
+}
 /* 字幕位置：x、y 是字幕中心在画面的比例（0–1），s 是字的大小倍数（1 = 出片程序原本的大小） */
 function normPos(p: any): any {
   if (!p || typeof p !== 'object') return null
@@ -1881,6 +1925,9 @@ function normFont(f: any): any {
 function fontRef(proj: string, f: any): any { const n = normFont(f); return n ? { ...n, url: fileUrl(proj + '/' + n.file) } : null }
 async function layoutHasPos($: any, proj: string): Promise<boolean> {
   try { const ly = JSON.parse(String(await $.fs.read(proj + '/layout.json'))); return !!(ly && !Array.isArray(ly) && (ly.capPos || (ly.caps || ly.captions || []).some((c: any) => c && c.pos))) } catch { return false }
+}
+async function layoutHasEls($: any, proj: string): Promise<boolean> {
+  try { const ly = JSON.parse(String(await $.fs.read(proj + '/layout.json'))); return !!(ly && !Array.isArray(ly) && Array.isArray(ly.els) && ly.els.length) } catch { return false }
 }
 async function scriptKnows($: any, proj: string, rend: string[], re: RegExp): Promise<boolean> {
   const script = rend.find(a => /\.(py|js|mjs|sh|ps1)$/i.test(a))
@@ -2133,6 +2180,53 @@ async function applyAuto($: any, raw: string) {
     } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，字幕位置没写进去' })
   }
 
+  // ---- 2h. 大字：面板画面上拖的大字组 → layout.json 的 big[i]，照 id 只改 x、y、s，其他栏位不动 ----
+  if (Array.isArray(P.big) && P.big.length) {
+    if (LY && !Array.isArray(LY) && Array.isArray((lyOut || LY).big)) {
+      const baseLy = lyOut || LY
+      const c = (v: any, a: number, b: number) => { const k = Number(v); return Number.isFinite(k) ? Math.round(Math.max(a, Math.min(b, k)) * 10000) / 10000 : null }
+      let ch = false
+      const nb = baseLy.big.map((b: any) => {
+        const e = b && b.id != null && P.big.find((q: any) => q && String(q.id) === String(b.id))
+        if (!e) return b
+        const x = c(e.x, 0, 1), y = c(e.y, 0, 1), s2 = c(e.s, 0.3, 3)
+        if (x == null || y == null || s2 == null) return b
+        if (b.x === x && b.y === y && b.s === s2) return b
+        ch = true; return { ...b, x, y, s: s2 }
+      })
+      if (ch) lyOut = { ...baseLy, big: nb }
+    } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 没有 big，大字位置没写进去' })
+  }
+
+  // ---- 2i. 画面元素：面板上摆好、按「一键修改」送来的 → layout.json 的 els，照 id 改 x、y、s、r、hide；复制的照原本那个加一组新的 ----
+  if (Array.isArray(P.els) && P.els.length) {
+    const baseLy = lyOut || LY
+    if (baseLy && !Array.isArray(baseLy) && Array.isArray(baseLy.els)) {
+      const c = (v: any, a: number, b: number) => { const k = Number(v); return Number.isFinite(k) ? Math.round(Math.max(a, Math.min(b, k)) * 10000) / 10000 : null }
+      let ch = false
+      const ne: any[] = baseLy.els.map((b: any) => {
+        const e = b && b.id != null && P.els.find((q: any) => q && !q.from && String(q.id) === String(b.id))
+        if (!e) return b
+        const o: any = { ...b }
+        const x = c(e.x, -0.5, 1.5), y = c(e.y, -0.5, 1.5), s2 = c(e.s, 0.1, 5), r = c(e.r, -360, 360)
+        if (x != null) o.x = x; if (y != null) o.y = y; if (s2 != null) o.s = s2; if (r != null) o.r = r
+        if (e.hide === true) o.hide = true; else if (e.hide === false) delete o.hide
+        if (JSON.stringify(o) !== JSON.stringify(b)) ch = true
+        return o
+      })
+      for (const e of P.els) {
+        if (!e || !e.from || !e.id) continue
+        const src = ne.find((b: any) => b && String(b.id) === String(e.from))
+        if (!src || ne.some((b: any) => b && String(b.id) === String(e.id))) continue
+        const x = c(e.x, -0.5, 1.5), y = c(e.y, -0.5, 1.5), s2 = c(e.s, 0.1, 5), r = c(e.r, -360, 360)
+        const o: any = { ...src, id: String(e.id).slice(0, 60), x: x ?? src.x, y: y ?? src.y, s: s2 ?? src.s ?? 1, r: r ?? src.r ?? 0 }
+        delete o.hide; if (e.hide === true) o.hide = true
+        ne.push(o); ch = true
+      }
+      if (ch) lyOut = { ...baseLy, els: ne }
+    } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 没有 els（画面元素图层），元素位置没写进去：请 AI 先把出片程序改成每个元素各存一张图层' })
+  }
+
   // ---- 3. 音效：移动、删除照做；新增的照名字在音效资料夹里找，找不到留给 AI ----
   let evOut: any = null
   const sfxFiles: string[] = []
@@ -2306,6 +2400,7 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
     if (ok) { try { await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', 'preview_draft.mp4', '-c', 'copy', '.longge_clean.mp4'], { cwd: proj, timeoutMs: 120000 }) } catch {} }   // 没打码的版本：跟踪、智能选用
     if (ok) gradeNote += await blurApply($, proj, rend, 'preview_draft.mp4', false)
     if (ok && (await layoutHasFont($, proj)) && !(await scriptKnows($, proj, rend, /capFont/))) { gradeNote += ' · 字体已存好，但这个项目的出片程序还不会换字体'; emit($, { type: 'cappos_nosupport', seq, what: 'font' }) }
+    if (ok && (await layoutHasEls($, proj)) && !(await scriptKnows($, proj, rend, /\bels\b/))) { gradeNote += ' · 元素位置已存好，但这个项目的出片程序还不会照 els 叠图层'; emit($, { type: 'cappos_nosupport', seq, what: 'els' }) }
     if (ok && (await layoutHasPos($, proj)) && !(await scriptKnows($, proj, rend, /capPos/))) { gradeNote += ' · 字幕位置已存好，但这个项目的出片程序还不会照位置出字幕'; emit($, { type: 'cappos_nosupport', seq }) }
     if (!ok) why = String(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 200)
   } catch (err) { why = String(err).slice(0, 200) }
