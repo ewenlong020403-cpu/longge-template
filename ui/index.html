@@ -662,6 +662,7 @@ body:has(.tour.on:not(.vid)) .frame video{filter:brightness(.4)}
     <div class="modesw" id="modesw" title="简单模式只留最常用的东西"><span data-m="simple">简单</span><span data-m="pro">专业</span></div>
     <div class="again" id="again">↻ 重看剪辑过程</div>
     <div class="newjob" id="newjob" title="加素材、选模板，交给 AI 开始剪">＋ 新建影片</div>
+    <div class="newjob jyx" id="jyexp" title="做成剪映草稿：底片、画面元素、字幕、音效都分好轨，打开剪映就能接着改">✂ 导出剪映草稿</div>
     <div class="export"><i class="fill" id="exf"></i><span id="ext">⬇ 导出成片</span></div>
   </header>
   <main>
@@ -5651,6 +5652,33 @@ body:has(.frame.lvon) .rawtag{display:none!important}
         ADDS=ADDS.filter(a=>!ELS.some(x=>x.id===a.id))}}
     return _h(ev)};
   window.__ELS=()=>({ELS,PEND,ADDS,SENT,SEL,n:nChg(),go,dup,del,undo,put});   // 测试用
+})();
+</script>
+
+<!-- ================= 导出剪映草稿 ================= -->
+<style>.expop td:first-child{white-space:nowrap}.newjob.jyx.run{opacity:.75;pointer-events:none}.newjob.jyx.ok{color:#7ee2a8;border-color:rgba(126,226,168,.6)}</style>
+<script>
+(function(){const b=document.getElementById('jyexp');if(!b)return;let SEQ=0,T0=0,TM=0;const lab=t=>{b.textContent=t};
+  async function go(){if(b.classList.contains('run'))return;
+    if(!BRIDGE){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return}
+    /* 还没套用的改动先套用，草稿才会是最新的 */
+    if((typeof AUTO_INFLIGHT!='undefined'&&AUTO_INFLIGHT)||EDITS.some(x=>!x.sent&&!x.left)){lab('先套用改动…');b.classList.add('run');if(typeof AUTO_ON!='undefined'&&AUTO_ON)autoKick();
+      for(let i=0;i<300&&((typeof AUTO_INFLIGHT!='undefined'&&AUTO_INFLIGHT)||EDITS.some(x=>!x.sent&&!x.left));i++)await new Promise(r=>setTimeout(r,400));
+      b.classList.remove('run');lab('✂ 导出剪映草稿');if(EDITS.some(x=>!x.sent&&!x.left)){toast('改动还没套用：先按一键修改');return}}
+    SEQ=Date.now()%1e9;T0=performance.now();b.classList.add('run');lab('做剪映草稿中…');clearInterval(TM);
+    TM=setInterval(()=>{if(b.classList.contains('run'))lab('做剪映草稿中 '+Math.round((performance.now()-T0)/1000)+' 秒')},500);
+    try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({jianying:true,seq:SEQ})});if(!r.ok)throw 0}
+    catch(e){clearInterval(TM);b.classList.remove('run');lab('✂ 导出剪映草稿');toast('连不上插件')}}
+  b.addEventListener('click',e=>{e.stopPropagation();go()});
+  const _hJY=handle;handle=function(ev){if(ev.type!='jianying')return _hJY(ev);const mine=SEQ&&ev.seq===SEQ;
+    if(ev.state=='run'){if(mine&&ev.msg&&/安装/.test(ev.msg))toast(ev.msg);return}
+    clearInterval(TM);b.classList.remove('run');
+    if(ev.state=='fail'){lab('✂ 导出剪映草稿');if(mine)exModal(`<h3>剪映草稿没做成</h3><p>${esc(ev.msg||'')}</p><div class="exb"><span data-x="close">关掉</span></div>`);return}
+    if(ev.state=='done'){b.classList.add('ok');lab('✓ 已导出剪映草稿');setTimeout(()=>{b.classList.remove('ok');lab('✂ 导出剪映草稿')},8000);
+      if(!mine)return;snd.done&&snd.done();const i=ev.info||{},m=Math.floor((i.dur||0)/60),s=((i.dur||0)%60).toFixed(1);
+      const miss=(i.miss&&i.miss.length?`<tr><td>没放进去</td><td>${esc(i.miss.join('、'))}（找不到图层图片）</td></tr>`:'')+(i.nosfx&&i.nosfx.length?`<tr><td>找不到音效</td><td>${esc(i.nosfx.join('、'))}</td></tr>`:'');
+      exModal(`<h3>✓ ${esc(ev.app||'剪映')}草稿做好了</h3><p class="exn">${esc(ev.name)}</p><table><tr><td>长度</td><td>${m?m+' 分 ':''}${s} 秒</td></tr><tr><td>底片</td><td>${i.segs||0} 段</td></tr><tr><td>画面元素</td><td>${i.els||0} 个（位置、大小、角度照工作台）</td></tr><tr><td>字幕</td><td>${i.caps||0} 句（剪映里可以直接改字）</td></tr><tr><td>音效</td><td>${i.sfx||0} 个</td></tr>${miss}</table><p style="opacity:.75;font-size:12.5px;margin-top:8px">打开${esc(ev.app||'剪映')}，在首页草稿列表最前面就会看到。剪映如果本来就开着，要回到首页才会刷新。</p><div class="exb"><em data-x="jyopen">打开${esc(ev.app||'剪映')}</em><span data-x="close">关掉</span></div>`);
+      const o=document.querySelector('[data-x="jyopen"]');o&&o.addEventListener('click',()=>{fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({jianying:'open'})}).catch(()=>{});exp.classList.remove('on')});}};
 })();
 </script>
 </body>

@@ -1284,6 +1284,7 @@ async function onEdits($: any, raw: string) {
   if (/^\s*\{\s*"vision"/.test(raw)) return visionOp($, raw)
   if (/^\s*\{\s*"proxy"/.test(raw)) return makeProxy($, raw)
   if (/^\s*\{\s*"open"/.test(raw)) return openExported($, raw)
+  if (/^\s*\{\s*"jianying"/.test(raw)) return jianyingExport($, raw)
   if (/^\s*\{\s*"projop"/.test(raw)) return projOp($, raw)
   if (/^\s*\{\s*"export"/.test(raw)) {
     // 导出跟自动改用同一个出片程序：排在正在出的草稿后面，导出时新的改动先排队
@@ -2357,6 +2358,169 @@ async function openExported($: any, raw: string) {
   const win = await isWin($)
   const argv = win ? (P.reveal ? ['explorer.exe', '/select,' + p] : ['cmd', '/c', 'start', '""', p]) : (P.reveal ? ['open', '-R', p] : ['open', p])
   await $.process.run(argv, { timeoutMs: 15000 }).catch(() => {})
+}
+
+
+/* ================= 导出剪映草稿：照剪辑表做一个剪映（或 CapCut）草稿，底片、元素图层、字幕、音效都在，打开剪映就能接着改 ================= */
+const JY_PY = String.raw`# 龙哥AI剪辑器：把剪好的片导成剪映（或 CapCut）草稿。只读剪辑表，不动原素材。
+# 底片照 timeline 剪；layout.els 每个元素（字卡、贴纸、标题、大字…）一张图层，位置、大小、角度照面板摆的；
+# 字幕变成剪映文字（可改字、拖位置）；events 音效照名字在「音效」资料夹找。
+# 用法：python jianying_export.py <项目资料夹> <草稿名> <剪映草稿资料夹>
+import os, sys, json, glob, struct
+import pyJianYingDraft as jy
+from pyJianYingDraft import trange, TrackType, TrackSpec
+try: sys.stdout.reconfigure(encoding='utf-8')
+except Exception: pass
+PROJ, NAME, DRAFTS = sys.argv[1], sys.argv[2], sys.argv[3]
+os.chdir(PROJ)
+rd = lambda f, d: json.load(open(f, encoding='utf-8')) if os.path.exists(f) else d
+TL = sorted(rd('timeline.json', []), key=lambda s: s['t0'])
+LY = rd('layout.json', {})
+if isinstance(LY, list): LY = {'caps': LY}
+EV = rd('events.json', [])
+if isinstance(EV, dict): EV = EV.get('events') or EV.get('sfx') or []
+W, H = 1080, 1920
+
+def src_path(p):
+    if os.path.isabs(p): return p
+    for c in (os.path.join(PROJ, '素材', p), os.path.join(PROJ, p)):
+        if os.path.exists(c): return os.path.realpath(c)
+    return os.path.realpath(os.path.join(PROJ, '素材', p))
+
+def png_size(p):
+    with open(p, 'rb') as f:
+        h = f.read(24)
+    return struct.unpack('>II', h[16:24]) if h[:8] == b'\x89PNG\r\n\x1a\n' else (0, 0)
+
+F = jy.DraftFolder(DRAFTS)
+S = F.create_draft(NAME, W, H, 30)
+# 1. 底片：原素材照剪点接起来（带原本的人声）
+vt = S.append_track(TrackSpec(TrackType.video, '底片'))
+us = lambda x: int(round(float(x) * 1e6))   # 剪映用微秒；一律用整数，接缝才不会因为小数误差重叠
+tu = 0; nseg = 0
+for s in TL:
+    du = us(s['src_out']) - us(s['src_in'])
+    if du < 20000: continue
+    S.add_segment(jy.VideoSegment(src_path(s['src']), trange(tu, du), source_timerange=trange(us(s['src_in']), du)), vt)
+    tu += du; nseg += 1
+DUR = tu / 1e6
+def lane_for(L, a, b):   # 找一条这段时间没东西的轨（L 是每条轨已经放的 [开始,结束] 微秒）
+    for i, iv in enumerate(L):
+        if all(b <= x or a >= y for x, y in iv): iv.append((a, b)); return i
+    L.append([(a, b)]); return len(L) - 1
+# 2. 画面元素图层（els）：照面板摆的位置、大小、角度；重叠的放不同轨
+lanes, refs, nel, miss = [], [], 0, []
+for e in sorted([e for e in LY.get('els', []) if not e.get('hide')], key=lambda e: float(e.get('t0', 0))):
+    png = os.path.join(PROJ, e.get('png') or '')
+    if not e.get('png') or not os.path.exists(png): miss.append(e.get('label') or e.get('id')); continue
+    a, b = max(0.0, float(e['t0'])), min(DUR, float(e['t1']))
+    if b - a < 0.04: continue
+    pw, ph = png_size(png)
+    if not pw: miss.append(e.get('label') or e.get('id')); continue
+    fit = min(W / pw, H / ph)                         # 剪映会把图片放大到贴满画面：先缩回原大小
+    s = float(e.get('s', 1)); want = float(e['w']) * s * W
+    k = want / (pw * fit)
+    cs = jy.ClipSettings(scale_x=k, scale_y=k, rotation=float(e.get('r', 0)),
+                         transform_x=(float(e['x']) - 0.5) * 2, transform_y=-(float(e['y']) - 0.5) * 2)
+    li = lane_for(lanes, us(a), us(b))
+    if li >= len(refs): refs.append(S.append_track(TrackSpec(TrackType.video, f"元素{len(refs) + 1}")))
+    seg = jy.VideoSegment(png, trange(us(a), us(b) - us(a)), clip_settings=cs)
+    an = (e.get('anim') or '').lower()
+    try:
+        if an in ('pop',): seg.add_animation(jy.IntroType.放大)
+        elif an in ('fade', 'slide'): seg.add_animation(jy.IntroType.渐显)
+    except Exception: pass
+    S.add_segment(seg, refs[li]); nel += 1
+# 3. 字幕：剪映文字，可直接改
+caps = LY.get('caps') or LY.get('captions') or []
+cp = LY.get('capPos') or {}
+tlanes, trefs, ncap = [], [], 0
+for c in sorted([c for c in caps if isinstance(c, dict) and not c.get('hide')], key=lambda c: float(c.get('s', 0))):
+    a, b = max(0.0, float(c.get('s', 0))), min(DUR, float(c.get('e', 0)))
+    txt = str(c.get('t') or c.get('text') or '').strip()
+    if b - a < 0.04 or not txt: continue
+    p = c.get('pos') or cp
+    sz = 9 * float(p.get('s', 1)) if p else 9
+    li = lane_for(tlanes, us(a), us(b))
+    if li >= len(trefs): trefs.append(S.append_track(TrackSpec(TrackType.text, '字幕' + ('' if not trefs else str(len(trefs) + 1)))))
+    S.add_segment(jy.TextSegment(txt, trange(us(a), us(b) - us(a)),
+        style=jy.TextStyle(size=sz, bold=True, color=(1, 1, 1), align=1),
+        border=jy.TextBorder(color=(0, 0, 0), width=40),
+        clip_settings=jy.ClipSettings(transform_x=(float(p.get('x', 0.5)) - 0.5) * 2 if p else 0, transform_y=-(float(p.get('y', 0.75)) - 0.5) * 2 if p else -0.5)), trefs[li])
+    ncap += 1
+# 4. 音效：照名字在「音效」资料夹找
+alanes, arefs, nsfx, nosfx = [], [], 0, []
+for e in sorted([e for e in EV if isinstance(e, dict)], key=lambda e: float(e.get('start', 0))):
+    st = float(e.get('start', 0))
+    if st >= DUR: continue
+    f = (glob.glob(os.path.join(glob.escape(os.path.join(PROJ, '音效')), glob.escape(str(e.get('name', ''))) + '.*')) or [''])[0]
+    if not f: nosfx.append(e.get('name')); continue
+    m = jy.AudioMaterial(f); d = min(m.duration / 1e6, DUR - st)
+    if d < 0.04: continue
+    li = lane_for(alanes, us(st), us(st) + us(d))
+    if li >= len(arefs): arefs.append(S.append_track(TrackSpec(TrackType.audio, f'音效{len(arefs) + 1}')))
+    S.add_segment(jy.AudioSegment(m, trange(us(st), us(d)), volume=float(e.get('vol', 0.5))), arefs[li])
+    nsfx += 1
+S.save()
+print(json.dumps({'ok': True, 'name': NAME, 'dir': os.path.join(DRAFTS, NAME), 'dur': round(DUR, 2), 'segs': nseg, 'els': nel, 'caps': ncap, 'sfx': nsfx, 'miss': miss, 'nosfx': nosfx}, ensure_ascii=False))
+`
+let jyBusy = false
+async function jyDraftDir($: any): Promise<{ dir: string, app: string } | null> {
+  const win = await isWin($)
+  const h = (await home($)).replace(/[\\/]\.longge-live$/, '')
+  const la = win ? ((await $.env.get('LOCALAPPDATA')) || h + '/AppData/Local') : ''
+  const cands = win
+    ? [{ dir: la + '/JianyingPro/User Data/Projects/com.lveditor.draft', app: '剪映' }, { dir: la + '/CapCut/User Data/Projects/com.lveditor.draft', app: 'CapCut' }]
+    : [{ dir: h + '/Movies/JianyingPro/User Data/Projects/com.lveditor.draft', app: '剪映' }, { dir: h + '/Movies/CapCut/User Data/Projects/com.lveditor.draft', app: 'CapCut' }]
+  for (const c of cands) if (await $.fs.stat(c.dir).then((x: any) => x.kind === 'dir').catch(() => false)) return c
+  return null
+}
+async function jianyingExport($: any, raw: string) {
+  let P: any = {}
+  try { P = JSON.parse(raw) } catch {}
+  const seq = Number(P.seq) || 0
+  const say = async (o: any) => { emit($, { type: 'jianying', seq, ...o }); await flush($) }
+  if (P.jianying === 'open') {   // 打开剪映
+    const win = await isWin($), d = await jyDraftDir($)
+    const argv = win ? ['cmd', '/c', 'start', '""', d && d.app === 'CapCut' ? 'capcut:' : 'jianyingpro:'] : ['open', '-a', d && d.app === 'CapCut' ? 'CapCut' : 'VideoFusion-macOS']
+    await $.process.run(argv, { timeoutMs: 15000 }).catch(() => {})
+    return
+  }
+  if (jyBusy) return say({ state: 'fail', msg: '正在导出剪映草稿，等一下' })
+  const proj = [...projects][0]
+  if (!proj) return say({ state: 'fail', msg: '还没有项目' })
+  const d = await jyDraftDir($)
+  if (!d) return say({ state: 'fail', msg: '这台电脑没找到剪映或 CapCut 的草稿资料夹：先安装剪映专业版、打开过一次再按' })
+  jyBusy = true
+  try {
+    await say({ state: 'run', msg: '做剪映草稿中' })
+    const script = (await home($)) + '/jianying_export.py'
+    await $.fs.write(script, JY_PY)
+    const dt = new Date(), pad = (n: number) => String(n).padStart(2, '0')
+    const stem = base(proj).replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) + '_' + dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate())
+    let name = stem
+    for (let k = 2; k < 100 && await $.fs.stat(d.dir + '/' + name).then(() => true).catch(() => false); k++) name = stem + '_' + k
+    const args = [script, proj, name, d.dir]
+    const win = await isWin($)
+    const tries: string[][] = [['uv', 'run', '-q', '--with', 'pyJianYingDraft', 'python', ...args], [win ? 'python' : 'python3', ...args]]
+    let r: any = null, last = ''
+    for (const argv of tries) {
+      r = await runLong($, argv, { cwd: proj, timeoutMs: 900000 }).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
+      if (r.exitCode === 0) break
+      last = String(r.stderr || r.stdout || '')
+      if (/No module named .?pyJianYingDraft/.test(last) && argv[0] !== 'uv') {   // 没有导出工具：自动装一次
+        await say({ state: 'run', msg: '第一次用：安装剪映导出工具' })
+        await runLong($, [argv[0], '-m', 'pip', 'install', '--user', '-q', 'pyJianYingDraft'], { timeoutMs: 900000 }).catch(() => null)
+        r = await runLong($, argv, { cwd: proj, timeoutMs: 900000 }).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
+        if (r.exitCode === 0) break
+        last = String(r.stderr || r.stdout || '')
+      }
+    }
+    if (!r || r.exitCode !== 0) return say({ state: 'fail', msg: '剪映草稿没做成：' + last.trim().split('\n').slice(-2).join(' ').slice(0, 220) })
+    let info: any = {}
+    try { info = JSON.parse(String(r.stdout).trim().split('\n').pop() || '{}') } catch {}
+    await say({ state: 'done', name, app: d.app, dir: d.dir + '/' + name, info, msg: d.app + '草稿做好了' })
+  } finally { jyBusy = false }
 }
 
 /* 出草稿（不出新版本号，盖掉 preview_draft.mp4）+ 剪辑表整份重读 */
