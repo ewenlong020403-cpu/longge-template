@@ -554,7 +554,7 @@ canvas.scope{height:56px}
 /* 专业模式顶栏东西多：让长的项目缩短，不要把整页撑宽、把「导出成片」挤出画面 */
 header{min-width:0;overflow:hidden}header .flow{min-width:0;overflow:hidden}
 header .status{flex-shrink:1;min-width:120px;text-overflow:ellipsis}
-header .flow{flex-shrink:6}header .status{flex-shrink:.3}
+header .flow{flex-shrink:6}header .status{flex-shrink:.3}header .status{min-width:190px}/* 顶栏按钮多了：状态字（「预览已出 · 等你看」）至少放得下 */
 /* ===== 工作台为主：跟 AI 讲话 + 叫停 ===== */
 .aibar{display:flex;gap:8px;align-items:flex-end;margin:0 0 10px}
 .aibar textarea{flex:1;min-height:40px;max-height:120px;resize:none;border-radius:12px;border:1px solid #2c3845;background:#0d1218;color:#fff;padding:9px 11px;font:inherit;font-size:13.5px;line-height:1.45;outline:none}
@@ -662,7 +662,7 @@ body:has(.tour.on:not(.vid)) .frame video{filter:brightness(.4)}
     <div class="modesw" id="modesw" title="简单模式只留最常用的东西"><span data-m="simple">简单</span><span data-m="pro">专业</span></div>
     <div class="again" id="again">↻ 重看剪辑过程</div>
     <div class="newjob" id="newjob" title="加素材、选模板，交给 AI 开始剪">＋ 新建影片</div>
-    <div class="newjob jyx" id="jyexp" title="做成剪映草稿：底片、画面元素、字幕、音效都分好轨，打开剪映就能接着改">✂ 导出剪映草稿</div>
+    <div class="newjob jyx" id="jyexp" title="做成剪映草稿：底片、画面元素、字幕、音效都分好轨，打开剪映就能接着改">✂ 剪映</div>
     <div class="export"><i class="fill" id="exf"></i><span id="ext">⬇ 导出成片</span></div>
   </header>
   <main>
@@ -5664,21 +5664,125 @@ body:has(.frame.lvon) .rawtag{display:none!important}
     /* 还没套用的改动先套用，草稿才会是最新的 */
     if((typeof AUTO_INFLIGHT!='undefined'&&AUTO_INFLIGHT)||EDITS.some(x=>!x.sent&&!x.left)){lab('先套用改动…');b.classList.add('run');if(typeof AUTO_ON!='undefined'&&AUTO_ON)autoKick();
       for(let i=0;i<300&&((typeof AUTO_INFLIGHT!='undefined'&&AUTO_INFLIGHT)||EDITS.some(x=>!x.sent&&!x.left));i++)await new Promise(r=>setTimeout(r,400));
-      b.classList.remove('run');lab('✂ 导出剪映草稿');if(EDITS.some(x=>!x.sent&&!x.left)){toast('改动还没套用：先按一键修改');return}}
+      b.classList.remove('run');lab('✂ 剪映');if(EDITS.some(x=>!x.sent&&!x.left)){toast('改动还没套用：先按一键修改');return}}
     SEQ=Date.now()%1e9;T0=performance.now();b.classList.add('run');lab('做剪映草稿中…');clearInterval(TM);
     TM=setInterval(()=>{if(b.classList.contains('run'))lab('做剪映草稿中 '+Math.round((performance.now()-T0)/1000)+' 秒')},500);
     try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({jianying:true,seq:SEQ})});if(!r.ok)throw 0}
-    catch(e){clearInterval(TM);b.classList.remove('run');lab('✂ 导出剪映草稿');toast('连不上插件')}}
+    catch(e){clearInterval(TM);b.classList.remove('run');lab('✂ 剪映');toast('连不上插件')}}
   b.addEventListener('click',e=>{e.stopPropagation();go()});
   const _hJY=handle;handle=function(ev){if(ev.type!='jianying')return _hJY(ev);const mine=SEQ&&ev.seq===SEQ;
     if(ev.state=='run'){if(mine&&ev.msg&&/安装/.test(ev.msg))toast(ev.msg);return}
     clearInterval(TM);b.classList.remove('run');
-    if(ev.state=='fail'){lab('✂ 导出剪映草稿');if(mine)exModal(`<h3>剪映草稿没做成</h3><p>${esc(ev.msg||'')}</p><div class="exb"><span data-x="close">关掉</span></div>`);return}
-    if(ev.state=='done'){b.classList.add('ok');lab('✓ 已导出剪映草稿');setTimeout(()=>{b.classList.remove('ok');lab('✂ 导出剪映草稿')},8000);
+    if(ev.state=='fail'){lab('✂ 剪映');if(mine)exModal(`<h3>剪映草稿没做成</h3><p>${esc(ev.msg||'')}</p><div class="exb"><span data-x="close">关掉</span></div>`);return}
+    if(ev.state=='done'){b.classList.add('ok');lab('✓ 已导出');setTimeout(()=>{b.classList.remove('ok');lab('✂ 剪映')},8000);
       if(!mine)return;snd.done&&snd.done();const i=ev.info||{},m=Math.floor((i.dur||0)/60),s=((i.dur||0)%60).toFixed(1);
       const miss=(i.miss&&i.miss.length?`<tr><td>没放进去</td><td>${esc(i.miss.join('、'))}（找不到图层图片）</td></tr>`:'')+(i.nosfx&&i.nosfx.length?`<tr><td>找不到音效</td><td>${esc(i.nosfx.join('、'))}</td></tr>`:'');
       exModal(`<h3>✓ ${esc(ev.app||'剪映')}草稿做好了</h3><p class="exn">${esc(ev.name)}</p><table><tr><td>长度</td><td>${m?m+' 分 ':''}${s} 秒</td></tr><tr><td>底片</td><td>${i.segs||0} 段</td></tr><tr><td>画面元素</td><td>${i.els||0} 个（位置、大小、角度照工作台）</td></tr><tr><td>字幕</td><td>${i.caps||0} 句（剪映里可以直接改字）</td></tr><tr><td>音效</td><td>${i.sfx||0} 个</td></tr>${miss}</table><p style="opacity:.75;font-size:12.5px;margin-top:8px">打开${esc(ev.app||'剪映')}，在首页草稿列表最前面就会看到。剪映如果本来就开着，要回到首页才会刷新。</p><div class="exb"><em data-x="jyopen">打开${esc(ev.app||'剪映')}</em><span data-x="close">关掉</span></div>`);
       const o=document.querySelector('[data-x="jyopen"]');o&&o.addEventListener('click',()=>{fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({jianying:'open'})}).catch(()=>{});exp.classList.remove('on')});}};
+})();
+</script>
+
+<!-- ================= 重看剪辑过程：照剪辑表一步一步演出来（放素材 → 切 → 上轨道 → 字幕 → 画面元素 → 音效 → 播成片） ================= -->
+<style>
+.it.rph{opacity:0!important;transform:scale(.6)!important}
+.it.rpin{animation:rpin .45s cubic-bezier(.3,1.6,.5,1)}
+@keyframes rpin{0%{transform:scale(.4);filter:brightness(2.2)}100%{transform:none;filter:none}}
+body.rp1 .capov,body.rp1 .elov,body.rp2 .elov{visibility:hidden!important}
+.bin .rpsrc,.rpsrc{outline:2px solid #f5c451;outline-offset:2px;box-shadow:0 0 18px rgba(245,196,81,.55)}
+.rpghost{position:fixed;z-index:9999;pointer-events:none;border-radius:6px;overflow:hidden;border:2px solid #f5c451;box-shadow:0 8px 30px rgba(0,0,0,.6);background:#111 center/cover}
+.rptag{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:30;display:none;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:rgba(10,12,16,.86);border:1px solid rgba(245,196,81,.55);color:#fff;font:600 12.5px/1.3 "PingFang SC","Microsoft YaHei",sans-serif;white-space:nowrap;max-width:92%;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.rptag b{color:#f5c451}.rptag.on{display:flex}
+.rpcut{position:absolute;inset:0;z-index:29;pointer-events:none;background:linear-gradient(90deg,transparent 49.6%,#ff4d4d 49.6%,#ff4d4d 50.4%,transparent 50.4%);opacity:0}
+.rpcut.go{animation:rpcut .35s ease-out}@keyframes rpcut{0%{opacity:1;transform:scaleY(.2)}60%{opacity:1;transform:none}100%{opacity:0}}
+.rpring{position:absolute;z-index:28;pointer-events:none;border:2px solid #f5c451;border-radius:10px;box-shadow:0 0 24px rgba(245,196,81,.7);animation:rpring .7s ease-out forwards}
+@keyframes rpring{0%{opacity:0;transform:scale(1.4)}35%{opacity:1;transform:none}100%{opacity:0}}
+.again.rpon{border-color:#f5c451;color:#f5c451}
+</style>
+<script>
+(function(){
+  const fr=$('frame'),host=document.querySelector('.fzin')||fr,btn=$('again');if(!fr||!btn)return;
+  const tag=document.createElement('div');tag.className='rptag';fr.appendChild(tag);
+  const cut=document.createElement('div');cut.className='rpcut';host.appendChild(cut);
+  let RUN=0;   // 这一次重看的编号：按停 / 再按一次就换号，旧的那一轮自己停
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  const nm=p=>String(p||'').split(/[\\/]/).pop();
+  const say=h=>{tag.innerHTML=h;tag.classList.add('on')};
+  const S=x=>(Math.round(x*10)/10).toFixed(1);
+  function binOf(it){const n=nm(it.src||(it.o&&it.o.src));const i=binSeen[n];return i!=null?$('b'+i):null}
+  function fly(fromEl,toEl,ms,img){if(!fromEl||!toEl)return;const a=fromEl.getBoundingClientRect(),b=toEl.getBoundingClientRect();if(!a.width||!b.width)return;
+    const g=document.createElement('div');g.className='rpghost';if(img)g.style.backgroundImage='url("'+img+'")';document.body.appendChild(g);
+    g.animate([{left:a.left+'px',top:a.top+'px',width:a.width+'px',height:a.height+'px',opacity:.95},{left:(a.left+b.left)/2+'px',top:Math.min(a.top,b.top)-40+'px',width:Math.max(40,(a.width+b.width)/2)+'px',height:Math.max(24,(a.height+b.height)/2)+'px',opacity:1,offset:.45},{left:b.left+'px',top:b.top+'px',width:b.width+'px',height:b.height+'px',opacity:.2}],{duration:ms,easing:'cubic-bezier(.5,0,.3,1)'}).onfinish=()=>g.remove()}
+  function show(it){it.el.classList.remove('rph');it.el.classList.remove('rpin');void it.el.offsetWidth;it.el.classList.add('rpin')}
+  function ring(e){const f=host.getBoundingClientRect(),r=document.createElement('div');r.className='rpring';const w=(e.w||.3)*(e.s||1),h=(e.h||.1)*(e.s||1);
+    r.style.cssText+=`left:${((e.x||.5)-w/2)*100}%;top:${((e.y||.5)-h/2)*100}%;width:${w*100}%;height:${h*100}%`;host.appendChild(r);setTimeout(()=>r.remove(),800)}
+  const seek=t=>{t=Math.max(0,t);try{v.currentTime=t}catch(e){}try{$('ph').style.left=X(t)+'px';$('tc').textContent=tc(t)}catch(e){}};   /* 播放头、时间码跟着跳 */
+  let Z0=null;
+  async function toDraft(){if(typeof hasVideo=='undefined'||!hasVideo)return false;if(window.__lv&&__lv.on){try{v.pause();__lv.set(false)}catch(e){return false}await wait(400)}return !(window.__lv&&__lv.on)}
+  function finish(id,playIt){if(id!==RUN)return;RUN++;document.querySelectorAll('.it.rph').forEach(e=>e.classList.remove('rph'));
+    document.querySelectorAll('.rpsrc').forEach(e=>e.classList.remove('rpsrc'));document.body.classList.remove('rp1','rp2');btn.classList.remove('rpon');btn.innerHTML='↻ 重看剪辑过程';
+    if(Z0!=null){try{setZoom(Z0)}catch(e){}Z0=null}
+    if(!/剪好了/.test(tag.textContent))tag.classList.remove('on')}
+  async function go(){
+    if(btn.classList.contains('rpon')){finish(RUN,false);return}   // 正在重看：再按一次就停
+    const segs=ALL.filter(a=>a.lane=='lv'&&a.kind=='seg'&&a.el.isConnected).sort((a,b)=>a.s-b.s);
+    if(!segs.length){return replay0()}                              // 还没有剪辑表：照旧重播过程记录
+    try{ac();AC.resume()}catch(e){}
+    const id=++RUN,alive=()=>id===RUN;
+    const caps=ALL.filter(a=>a.lane=='lc'&&a.el.isConnected);
+    const mos=ALL.filter(a=>a.lane=='lm'&&a.el.isConnected);
+    const sfs=ALL.filter(a=>a.lane=='ls'&&a.el.isConnected);
+    const els=(window.__ELS?__ELS().ELS:[]).filter(e=>!e.hide);
+    /* 边播边放：播放头走到哪一样东西的开头，那一样就在那一刻放上去（片段从素材库飞到轨道、字幕打上去、特效和音效落到轨道） */
+    const items=[...segs.map(it=>({it,k:'seg'})),...caps.map(it=>({it,k:'cap'})),...mos.map(it=>({it,k:'mo'})),...sfs.map(it=>({it,k:'sf'}))].sort((a,b)=>a.it.s-b.it.s);
+    btn.classList.add('rpon');btn.innerHTML='■ 停止重看';
+    try{v.pause()}catch(e){}
+    let DR0=await toDraft();
+    if(DR0){const RS=()=>{try{return Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'readyState').get.call(v)}catch(e){return 4}};   /* 成片还在载入：等它载好才开始，不然画面会卡在第一格 */
+      for(let i=0;i<100&&RS()<3&&alive();i++){if(i==2)say('载入剪好的成片…');if(i==20)try{v.load()}catch(e){}await wait(250)}
+      if(RS()<2)DR0=false}
+    if(!alive())return;
+    if(!DR0&&window.__lv&&!__lv.on)try{__lv.set(true)}catch(e){}   /* 播剪好的成片；还没出过成片（或载不进来）才用即时画面 */
+    if(ZOOM>1.01){Z0=ZOOM;try{setZoom(1)}catch(e){}}
+    items.forEach(x=>{x.it.el.classList.add('rph');x.on=false});
+    const ef=els.map(e=>({e,on:false}));
+    say('<b>▶</b> 从头播，边播边把东西放上去');
+    seek(0);await wait(250);if(!alive())return;
+    v.play().catch(()=>{});
+    let stT=-1,stAt=performance.now();
+    const LEAD=.35;let lastT0=0,lastT=0,lastSeg=null,endAt=0;
+    const nmS=it=>nm(it.src||(it.o&&it.o.src)).replace(/\.[^.]+$/,'')||((it.o&&it.o.t)||'');
+    const D0=Math.max(...items.map(x=>x.it.e),1),VD=+v.duration||0,D=VD>1?Math.min(D0,VD):D0;
+    const LOOP=v.loop;v.loop=false;   /* 成片播完不要绕回开头：播完就是剪好了 */
+    await new Promise(res=>{
+      function tick(){if(!alive())return res();
+        const t=+v.currentTime||0;
+        if(t<lastT-.3){items.forEach(x=>{if(x.on&&x.it.s>t+LEAD){x.on=false;x.it.el.classList.add('rph')}});ef.forEach(x=>{if(x.e.t0>t)x.on=false})}   // 往回拉：后面的再藏起来
+        if(Math.abs(t-stT)>.01){stT=t;stAt=performance.now()}
+        else if(!v.paused&&performance.now()-stAt>1800){stAt=performance.now();try{v.currentTime=t+.01;v.play().catch(()=>{})}catch(e){}}   // 成片卡住没在走：推一下
+        lastT=t;let said=null;
+        for(const x of items){if(x.on||x.it.s>t+LEAD)continue;x.on=true;
+          if(x.k=='seg'){const b=binOf(x.it);fly(b||fr,x.it.el,LEAD*1000,b&&b.querySelector('img')&&b.querySelector('img').src);setTimeout(()=>{if(alive()&&x.on)show(x.it)},LEAD*1000);
+            said=said||`<b>✂ 放素材</b> ${esc(nmS(x.it).slice(0,16))}`;try{snd.whoosh(.2,.12)}catch(e){}}
+          else{show(x.it);
+            if(x.k=='cap')said=`<b>字</b> ${esc(String(x.it.el.textContent||'').slice(0,20))}`;
+            else if(x.k=='mo')said=said||`<b>✦ 特效</b> ${esc(String(x.it.el.textContent||'').slice(0,18))}`;
+            else said=said||`<b>♪ 音效</b> ${esc(String(x.it.el.textContent||'').slice(0,18))}`}}
+        for(const x of ef){if(!x.on&&x.e.t0<=t){x.on=true;ring(x.e);said=`<b>✦</b> ${esc(x.e.label||x.e.kind||x.e.id)}`}}
+        const cur=segs.find(a=>t>=a.s&&t<a.e);if(cur!==lastSeg){lastSeg=cur;document.querySelectorAll('.rpsrc').forEach(e=>e.classList.remove('rpsrc'));const b=cur&&binOf(cur);if(b){b.classList.add('rpsrc');try{b.scrollIntoView({block:'nearest'})}catch(e){}}}
+        if(said)say(said);
+        try{$('ph').style.left=X(t)+'px';$('tc').textContent=tc(t)}catch(e){}
+        if(t<lastT0-5&&lastT0>=D-1.2)return res();   // 播到尾巴又绕回开头：当作播完
+        lastT0=t;
+        if(t>=D-.15||v.ended){if(!endAt)endAt=performance.now();if(performance.now()-endAt>600)return res()}
+        requestAnimationFrame(tick)}
+      requestAnimationFrame(tick)});
+    v.loop=LOOP;
+    if(alive()){try{v.pause()}catch(x){}try{snd.done()}catch(x){}say('<b>✓</b> 剪好了');setTimeout(()=>{if(!btn.classList.contains('rpon'))tag.classList.remove('on')},2500)}
+    finish(id,false);
+  }
+  const replay0=replay;
+  replay=go;
+  window.__RP={get on(){return btn.classList.contains('rpon')},stop:()=>finish(RUN,false)};
 })();
 </script>
 </body>
