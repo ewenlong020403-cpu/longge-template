@@ -139,6 +139,76 @@ function status($: any, text?: string) {
 
 // 出片时暂时改写的剪辑表（拿掉字幕出纯画面、换成抠像档）：改写期间不要读，不然面板会显示暂时版本、放回原样后又不重读
 const HOLD = new Set<string>()
+
+// ================= 人在前面改、AI 在后面跑（像剪映）=================
+// 你在面板改的（拖、剪短、改字…）插件写进剪辑表时，记下「改之前 base」和「你改好的 human」。
+// AI 之后要是拿旧内容整份重写（程序里记着旧的、没重读），就做三方合并：AI 没动的地方用你的，AI 真的改了的用 AI 的。
+// AI 写出来的版本已经包含你的改动 → 表示它看过了，就不用再护。
+const GUARD = new Map<string, { base: any; human: any; at: number }>()
+const SNAP = new Map<string, any>()          // 每个剪辑表上次读到的内容（算 AI 这次改了哪里，面板闪给你看）
+const HUMAN = new Map<string, string>()      // 面板自动改 / 撤销刚写进去的原字：认得出是人改的，不是 AI
+const guardDirty = new Set<string>()          // 这一轮有护住你的改动的项目：AI 做完这一轮重出一次草稿
+const jeq = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b)
+const isObj = (x: any) => x != null && typeof x === 'object' && !Array.isArray(x)
+const idOf = (x: any): string | null => isObj(x) && x.id != null ? String(x.id) : null
+export function merge3(b: any, h: any, a: any, n: { k: number }): any {
+  if (jeq(h, b) || jeq(a, h)) return a          // 你没改这里 / AI 已经跟你一样
+  if (jeq(a, b)) { n.k++; return h }             // AI 用的是旧的：保留你的
+  if (isObj(b) && isObj(h) && isObj(a)) {
+    const o: any = { ...a }
+    for (const k of new Set([...Object.keys(b), ...Object.keys(h)])) {
+      const v = merge3(b[k], h[k], a[k], n)
+      if (v === undefined) delete o[k]; else o[k] = v
+    }
+    return o
+  }
+  if (Array.isArray(b) && Array.isArray(h) && Array.isArray(a)) {
+    if ((b.length || h.length) && [b, h, a].every(l => l.every((x: any) => idOf(x) != null))) {
+      // 有 id 的（片段、画面元素）：照 id 一个个合
+      const B = new Map(b.map((x: any) => [idOf(x)!, x])), Hm = new Map(h.map((x: any) => [idOf(x)!, x])), A = new Map(a.map((x: any) => [idOf(x)!, x]))
+      const sameOrder = jeq(a.map(idOf).filter((i: any) => B.has(i)), b.map(idOf).filter((i: any) => A.has(i)))
+      const order: string[] = sameOrder
+        ? [...h.map(idOf) as string[], ...(a.map(idOf) as string[]).filter(i => !B.has(i) && !Hm.has(i))]
+        : [...a.map(idOf) as string[], ...(h.map(idOf) as string[]).filter(i => !B.has(i) && !A.has(i))]
+      if (sameOrder && !jeq(h.map(idOf), b.map(idOf).filter((i: any) => Hm.has(i)))) n.k++   // 你改了顺序
+      const out: any[] = []
+      for (const id of order) {
+        const bx = B.get(id), hx = Hm.get(id), ax = A.get(id)
+        if (bx !== undefined && hx === undefined) { if (ax === undefined) continue; if (jeq(ax, bx)) { n.k++; continue } out.push(ax); continue }  // 你删掉的
+        if (bx === undefined && hx !== undefined) { if (ax === undefined) { n.k++; out.push(hx) } else out.push(ax); continue }                // 你新增的
+        if (bx === undefined) { out.push(ax); continue }                                                                                     // AI 新增的
+        if (ax === undefined) continue                                                                                                       // AI 删掉的：照 AI
+        out.push(merge3(bx, hx, ax, n))
+      }
+      return out
+    }
+    if (b.length === h.length && h.length === a.length) return a.map((x: any, i: number) => merge3(b[i], h[i], x, n))   // 字幕、音效：一条一条合
+  }
+  return a      // 两边都改了同一个地方：照 AI 的
+}
+function setGuard(p: string, before: any, after: any) {
+  const g = GUARD.get(p)
+  GUARD.set(p, { base: g ? g.base : before, human: after, at: Date.now() })
+  HUMAN.set(p, JSON.stringify(after, null, 1))
+}
+// AI 改了哪里：跟上次读到的比，片段 / 字幕 / 元素 / 音效一个个列出来，面板闪给你看
+function aiDiff(name: string, prev: any, cur: any) {
+  const L = (d: any, ks: string[]) => Array.isArray(d) ? d : (d && ks.map(k => d[k]).find(Array.isArray)) || []
+  const byIdx = (p: any[], c: any[]) => c.map((x, i) => jeq(x, p[i]) ? -1 : i).filter(i => i >= 0)
+  if (name === 'timeline.json') {
+    const P = new Map(L(prev, ['segs', 'segments']).map((s: any) => [String(s && s.id), s]))
+    return { segs: L(cur, ['segs', 'segments']).filter((s: any) => s && !jeq(P.get(String(s.id)), s)).map((s: any) => String(s.id)) }
+  }
+  if (name === 'layout.json' || name === 'captions.json') {
+    const PE = new Map(L(prev && prev.els, []).map((e: any) => [String(e && e.id), e]))
+    const els = (cur && Array.isArray(cur.els) ? cur.els : []).filter((e: any) => e && !jeq(PE.get(String(e.id)), e)).map((e: any) => String(e.id))
+    return { caps: byIdx(L(prev, ['caps', 'captions']), L(cur, ['caps', 'captions'])), els, pos: !!(prev && cur && !jeq(prev.capPos, cur.capPos)) }
+  }
+  if (name === 'events.json' || name === 'sfx.json') return { sfs: byIdx(L(prev, ['sfx', 'events']), L(cur, ['sfx', 'events'])) }
+  return {}
+}
+const pendingAiChg: any[] = []
+const TBL_NAME: any = { 'timeline.json': '片段', 'layout.json': '字幕和画面元素', 'captions.json': '字幕', 'events.json': '音效', 'sfx.json': '音效' }
 // 出抠像 / 字在人后草稿时会「暂时改写」剪辑表或字幕表。改之前先把原档存到项目的 .longge_restore/；
 // 万一中途 Claude 被关掉、没来得及放回，下次打开这个项目会自动放回原档（字幕、剪辑不会不见）
 let swapping = 0
@@ -170,10 +240,37 @@ async function recoverSwaps($: any, proj: string) {
 async function readTable($: any, path: string) {
   let data: any
   if (HOLD.has(path)) return
-  try { data = JSON.parse(await $.fs.read(path)) } catch { return }
+  let raw = ''
+  try { raw = String(await $.fs.read(path)); data = JSON.parse(raw) } catch { return }
   const name = base(path).toLowerCase()
   const proj = dirOf(path)
   if (!(await okProject($, proj))) return
+  // 不是面板刚写的 → 是 AI（或它的程序）写的：先护住你在面板改的，再算它改了哪里
+  const byHuman = HUMAN.get(path) === raw
+  const g = GUARD.get(path)
+  if (g && !byHuman) {
+    if (Date.now() - g.at > 3 * 3600e3) GUARD.delete(path)
+    else {
+      const n = { k: 0 }
+      const m = merge3(g.base, g.human, data, n)
+      if (n.k && !jeq(m, data)) {
+        const out = JSON.stringify(m, null, 1)
+        try {
+          await $.fs.write(path, out)
+          const st = await $.fs.stat(path).catch(() => null); if (st) mtimes.set(path, st.mtimeMs)
+          data = m; guardDirty.add(proj)
+          emit($, { type: 'guard', file: name, n: n.k, msg: `AI 用旧的${TBL_NAME[name] || '剪辑表'}整份重写，你在面板改的 ${n.k} 处已经保留` })
+          status($, `AI 重写了 ${name}：你在面板改的 ${n.k} 处已保留`)
+        } catch {}
+      } else if (!n.k && !jeq(data, g.human)) GUARD.delete(path)      // AI 的版本已经有你的改动（又加了它自己的）：它看过了
+    }
+  }
+  const prev = SNAP.get(path)
+  SNAP.set(path, data)
+  if (prev !== undefined && !byHuman && !jeq(prev, data)) {
+    const d: any = aiDiff(name, prev, data)
+    if (Object.values(d).some((v: any) => Array.isArray(v) ? v.length : v)) pendingAiChg.push({ type: 'aichg', file: name, ...d, t: Date.now() })
+  }
   useProject(proj)
   // 抠像出片时会暂时把素材换成 .longge_key 里的抠像档，出完马上换回来：这个暂时版本不要显示（不然缩图和源时间会跳、轨道会被清空）
   if (name === 'timeline.json') { const l0: any[] = Array.isArray(data) ? data : (data && (data.segs || data.segments)) || []; if (l0.some(x => x && /[\\/]\.longge_key[\\/]/.test(String(x.src ?? '')))) return }
@@ -242,6 +339,7 @@ async function readTable($: any, path: string) {
     if (list.length) setStep($, 5)
   }
   } finally { rereading = false }
+  for (const ev of pendingAiChg.splice(0)) emit($, ev)   // 轨道换新以后再闪：AI 改了哪几样
   status($)
 }
 
@@ -1331,7 +1429,7 @@ async function undoAuto($: any, raw: string) {
   }
   emit($, { type: 'auto', state: 'apply', seq, msg: '撤销中', undo: true }); await flush($)
   for (const f of ['timeline.json', 'layout.json', 'events.json']) {
-    try { const d = String(await $.fs.read(H + '/' + pick + '/' + f)); await $.fs.write(proj + '/' + f, d) } catch {}
+    try { const d = String(await $.fs.read(H + '/' + pick + '/' + f)); GUARD.delete(proj + '/' + f); HUMAN.set(proj + '/' + f, d); await $.fs.write(proj + '/' + f, d) } catch {}
   }
   await $.fs.write(H + '/' + pick + '/undone', new Date().toISOString())
   if (rend) await draftAndReload($, proj, rend, seq, [], [], '已撤销 · 草稿好了')
@@ -2280,10 +2378,11 @@ async function applyAuto($: any, raw: string) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const hb = proj + '/.longge_history/' + stamp
   for (const [f, d] of [['timeline.json', TL], ['layout.json', LY], ['events.json', EV]] as [string, any][]) if (d) { let raw = ''; try { raw = String(await $.fs.read(proj + '/' + f)) } catch { raw = JSON.stringify(d, null, 1) } await $.fs.write(hb + '/' + f, raw) }  // 原字备份，撤销后一字不差
-  const wr = async (f: string, d: any) => { await $.fs.write(proj + '/' + f, JSON.stringify(d, null, 1)) }
-  if (segsOut) await wr('timeline.json', Array.isArray(TL) ? segsOut : { ...TL, [TL.segs ? 'segs' : 'segments']: segsOut })
-  if (lyOut) await wr('layout.json', lyOut)
-  if (evOut) await wr('events.json', evOut)
+  // 你改的先记下来（改之前 / 改之后）：AI 之后拿旧内容重写，也会把你改的放回去
+  const wr = async (f: string, before: any, d: any) => { setGuard(proj + '/' + f, before, d); await $.fs.write(proj + '/' + f, JSON.stringify(d, null, 1)) }
+  if (segsOut) await wr('timeline.json', TL, Array.isArray(TL) ? segsOut : { ...TL, [TL.segs ? 'segs' : 'segments']: segsOut })
+  if (lyOut) await wr('layout.json', LY, lyOut)
+  if (evOut) await wr('events.json', EV, evOut)
   await draftAndReload($, proj, rend, seq, applied, left, '草稿好了', hb)
 }
 
@@ -2648,7 +2747,9 @@ export async function liveCompose($: any, e: any, next: any) {
     if (!gate().ok) return r
     const names = gate().templates.map(t => `「${t.name}」（代号 ${t.id}）`).join('、')
     const only = `\n【工作台只给授权模板用】这位用户开通的模板是 ${names}。工作台只显示用这些模板剪的项目：剪片前一定先用 mcp__longge-template__rules 取这个模板的规则，再在项目资料夹建剪辑表，工作台才会显示。用户要剪不是这些模板的片时，告诉他工作台只能用在他开通的模板，不要替他建剪辑表或 .longge_template 记号来绕过。`
-    return { sections: [...r.sections, { id: 'longge-live:rule', text: RULE + only, scope: 'session' as const }] }
+    const gl = [...GUARD.keys()].filter(p => projects.has(dirOf(p))).map(base)
+    const gn = gl.length ? `\n【用户正在面板上一起改】用户刚在工作台面板改了 ${gl.join('、')}，已经写进档案。你要改剪辑表时，先重新读档案再改，不要拿你之前记着的旧内容整份重写；就算你重写了，插件也会把用户改的放回去（你没改的地方用用户的）。用户要你改的就照改。` : ''
+    return { sections: [...r.sections, { id: 'longge-live:rule', text: RULE + only + gn, scope: 'session' as const }] }
 }
 
   // 用户讲的话 → 「龙哥的指令」；剪贴板里有界面存的标记 → 自动附在这句话后面交给 AI
@@ -2687,7 +2788,12 @@ export async function liveToolCall($: any, e: any, next: any) {
     const tool = String(e.tool)
     try { const fl = flowOf(tool, e); emit($, { type: 'flow', ...fl, f: fl.f ? String(fl.f).slice(0, 60) : '', t: Date.now() }) } catch {}
     // 做之前：先让代理去「做」
+    if ((tool === 'Write' || tool === 'Edit') && typeof e.file_path === 'string' && WATCH.test(e.file_path)) {
+      const nm = base(e.file_path).toLowerCase()
+      emit($, { type: 'aiwork', file: nm, msg: 'AI 正在改' + (TBL_NAME[nm] || '剪辑表') }); await flush($)
+    }
     if (tool === 'Bash' && typeof e.command === 'string') {
+      if (/(timeline|layout|events|captions|sfx)\.json/.test(e.command) && !/\b(cat|head|less|type|Get-Content)\b/.test(e.command)) { emit($, { type: 'aiwork', file: '', msg: 'AI 正在改剪辑表' }); await flush($) }
       const ev = classifyBash(e.command)
       if (ev) { emit($, ev); status($, String(ev.job)) }
     } else if (tool === 'Read' && typeof e.file_path === 'string') {
@@ -2745,7 +2851,15 @@ export async function liveTurn($: any, e: any, phase: 'start' | 'end') {
   if (!gate().ok || e.agentId !== undefined) return       // 只管主对话，不管子代理
   await ensureBoot($)
   if (phase === 'start') { turnId = e.turnId; aiBusy = true; emit($, { type: 'ai', state: 'busy' }, 'ai') }
-  else if (!e.turnId || e.turnId === turnId) { aiBusy = false; turnId = undefined; emit($, { type: 'ai', state: e.isAborted ? 'stopped' : 'idle' }, 'ai') }
+  else if (!e.turnId || e.turnId === turnId) {
+    aiBusy = false; turnId = undefined; emit($, { type: 'ai', state: e.isAborted ? 'stopped' : 'idle' }, 'ai')
+    for (const proj of [...guardDirty]) {
+      guardDirty.delete(proj)
+      if (!projects.has(proj)) continue
+      const rend = await findRenderer($, proj).catch(() => null)
+      if (rend) void draftAndReload($, proj, rend, 0, [], [], '已保留你在面板的改动 · 草稿重出好了').catch(() => {})
+    }
+  }
 }
 async function aiControl($: any, raw: string) {
   let P: any = {}

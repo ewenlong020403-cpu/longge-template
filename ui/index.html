@@ -4474,7 +4474,10 @@ body:has(.rcm.on) .kwbar{visibility:hidden!important}   /* 右键菜单开着时
     if(hasVideo&&v.paused&&v.readyState>0&&!scrub){const t=nowT();if(t<LOOP.s-.35||t>LOOP.e+.6){stop('跳到循环范围外面，已停止循环');return}}
     if(hasVideo&&!v.paused&&v.readyState>0){const t=nowT();   // 用时间轴的时间（有还没交出去的改动时，影片本身的时间跟时间轴不一样）
       const nearEnd=lastT>=LOOP.e-.45&&lastT<=LOOP.e+.05;   // 刚播到这段尾巴就被「跳过删掉的部分」带走 → 当成播完，绕回开头
-      if((t<LOOP.s-.35||t>LOOP.e+.6)&&!(nearEnd&&t>LOOP.e)){stop('跳到循环范围外面，已停止循环');return}   // 自己跳走了 → 不硬拉回来
+      /* 循环范围里有删掉还没送出的空档：播完前一段会直接跳过空档、落到范围外面 → 只要从这里到循环尾巴已经没有别的画面，也当成播完 */
+      let gapEnd=false;
+      if(!nearEnd&&lastT>=LOOP.s-.05&&lastT<LOOP.e&&t>LOOP.e){try{const L=segLive(),cur=L.find(a=>lastT>=a.s-.01&&lastT<a.e),ce=cur?cur.e:lastT;gapEnd=!L.some(a=>a!==cur&&a.s>=ce-.01&&a.s<LOOP.e-.05)}catch(e){}}
+      if((t<LOOP.s-.35||t>LOOP.e+.6)&&!((nearEnd||gapEnd)&&t>LOOP.e)){stop('跳到循环范围外面，已停止循环');return}   // 自己跳走了 → 不硬拉回来
       if(t>=LOOP.e-.08){seekTo(LOOP.s);lastT=LOOP.s}else lastT=t}
     raf=requestAnimationFrame(tick)}
   function start(it){if(!it){toast('先点一段画面或一句字幕，再按 R 循环播放');return}
@@ -5783,6 +5786,42 @@ body.rp1 .capov,body.rp1 .elov,body.rp2 .elov{visibility:hidden!important}
   const replay0=replay;
   replay=go;
   window.__RP={get on(){return btn.classList.contains('rpon')},stop:()=>finish(RUN,false)};
+})();
+</script>
+<script>
+/* ---------- 人在前面改、AI 在后面跑：AI 改了哪里就闪给你看；你改的被 AI 旧内容盖到会自动放回 ---------- */
+(function(){
+  const st=document.createElement('style');
+  st.textContent=`.aichg{outline:2px solid #b48cff!important;outline-offset:1px;animation:aichgP .7s ease-in-out 5 alternate;position:relative}
+  .aichg::after{content:'AI 改';position:absolute;top:-9px;right:-2px;font:600 9px/12px system-ui;background:#b48cff;color:#140a2a;padding:0 4px;border-radius:6px;pointer-events:none;z-index:5}
+  @keyframes aichgP{from{box-shadow:0 0 0 0 rgba(180,140,255,.0)}to{box-shadow:0 0 12px 3px rgba(180,140,255,.75)}}
+  #aiwk{position:fixed;left:62%;top:58px;transform:translateX(-50%) translateY(-8px);opacity:0;transition:.25s;z-index:9999;pointer-events:none;
+    background:rgba(40,22,80,.92);color:#e9ddff;border:1px solid #b48cff;border-radius:999px;padding:5px 14px;font:600 12px system-ui;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+  #aiwk.on{opacity:1;transform:translateX(-50%) translateY(0)}
+  #aiwk i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#b48cff;margin-right:7px;animation:aichgP .6s infinite alternate}`;
+  document.head.appendChild(st);
+  const pill=document.createElement('div');pill.id='aiwk';document.body.appendChild(pill);
+  let pt=0;
+  const showPill=(t,ms)=>{pill.innerHTML='<i></i>'+t;pill.classList.add('on');clearTimeout(pt);pt=setTimeout(()=>pill.classList.remove('on'),ms||8000)};
+  let MARK=[],until=0;
+  function find(c){const out=[];
+    (c.segs||[]).forEach(id=>document.querySelectorAll('#lv .it.seg').forEach(el=>{const sp=el.querySelector('span');if(sp&&sp.textContent===String(id))out.push(el)}));
+    if(c.caps&&c.caps.length){const L=[...document.querySelectorAll('#lc .it')];c.caps.forEach(i=>L[i]&&out.push(L[i]))}
+    if(c.sfs&&c.sfs.length){const L=[...document.querySelectorAll('#ls .it')];c.sfs.forEach(i=>L[i]&&out.push(L[i]))}
+    (c.els||[]).forEach(id=>document.querySelectorAll('.elx').forEach(el=>{if(el.dataset.id===String(id))out.push(el)}));
+    return out}
+  function paint(){if(performance.now()>until){document.querySelectorAll('.aichg').forEach(e=>e.classList.remove('aichg'));MARK=[];return}
+    for(const c of MARK)find(c).forEach(el=>el.classList.add('aichg'));setTimeout(paint,400)}
+  const _hAI=handle;handle=function(ev){const r=_hAI(ev);
+    if(ev.type=='aiwork'){if(!QUICKLOAD)showPill(esc(ev.msg||'AI 正在改剪辑表')+'…')}
+    else if(ev.type=='aichg'&&!QUICKLOAD){
+      const n=(ev.segs||[]).length+(ev.caps||[]).length+(ev.els||[]).length+(ev.sfs||[]).length;
+      const what=[(ev.segs||[]).length&&`${ev.segs.length} 段片段`,(ev.caps||[]).length&&`${ev.caps.length} 句字幕`,(ev.els||[]).length&&`${ev.els.length} 个画面元素`,(ev.sfs||[]).length&&`${ev.sfs.length} 个音效`,ev.pos&&'字幕位置'].filter(Boolean).join('、');
+      if(n||ev.pos){showPill('AI 改好了：'+what+'（紫色框）',4500);try{log(`<b style="color:#b48cff">AI 改</b> ${what}`)}catch(e){}}
+      MARK.push(ev);until=performance.now()+4500;setTimeout(paint,60)}
+    else if(ev.type=='guard'&&!QUICKLOAD){toast('🛡 '+(ev.msg||'你在面板改的已保留'));try{log(`<b style="color:#5ee6ff">保留你的改动</b> ${esc(ev.msg||'')}`)}catch(e){}}
+    return r};
+  window.__AICHG={get marks(){return MARK.length}};
 })();
 </script>
 </body>
