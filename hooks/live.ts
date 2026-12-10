@@ -208,6 +208,30 @@ function aiDiff(name: string, prev: any, cur: any) {
   return {}
 }
 const pendingAiChg: any[] = []
+// 即时画面要自己播音效、背景音乐：照名字在项目的音效 / 音乐资料夹找档（10 秒内用快取）
+const AUD_DIRS = ['音效', 'sfx', 'SFX', 'sounds', '音乐', 'music', 'bgm', '素材']
+const audIdx = new Map<string, { at: number; m: Map<string, string> }>()
+async function audioIndex($: any, proj: string): Promise<Map<string, string>> {
+  const c = audIdx.get(proj); if (c && Date.now() - c.at < 10000) return c.m
+  const m = new Map<string, string>()
+  for (const sub of AUD_DIRS) {
+    try { for (const f of await $.fs.list(proj + '/' + sub)) if (f.kind !== 'dir' && /\.(mp3|wav|m4a|aac|ogg)$/i.test(f.name)) { const k = f.name.replace(/\.[^.]+$/, '').toLowerCase(); if (!m.has(k)) m.set(k, proj + '/' + sub + '/' + f.name); if (!m.has(f.name.toLowerCase())) m.set(f.name.toLowerCase(), proj + '/' + sub + '/' + f.name) } } catch {}
+  }
+  audIdx.set(proj, { at: Date.now(), m }); return m
+}
+async function audioUrl($: any, proj: string, ...names: any[]): Promise<string> {
+  for (const n0 of names) {
+    const n = String(n0 || '').trim(); if (!n) continue
+    if (/[\\/]/.test(n) || /\.(mp3|wav|m4a|aac|ogg)$/i.test(n)) {      // 写成路径的：照路径找
+      const p = /^([a-zA-Z]:|\/)/.test(n) ? n : proj + '/' + n
+      if (await $.fs.stat(p).then(() => true).catch(() => false)) return fileUrl(p)
+    }
+    const m = await audioIndex($, proj), k = n.split(/[\\/]/).pop()!.toLowerCase()
+    const hit = m.get(k) || m.get(k.replace(/\.[^.]+$/, ''))
+    if (hit) return fileUrl(hit)
+  }
+  return ''
+}
 const TBL_NAME: any = { 'timeline.json': '片段', 'layout.json': '字幕和画面元素', 'captions.json': '字幕', 'events.json': '音效', 'sfx.json': '音效' }
 // 出抠像 / 字在人后草稿时会「暂时改写」剪辑表或字幕表。改之前先把原档存到项目的 .longge_restore/；
 // 万一中途 Claude 被关掉、没来得及放回，下次打开这个项目会自动放回原档（字幕、剪辑不会不见）
@@ -326,6 +350,21 @@ async function readTable($: any, path: string) {
     if (!Array.isArray(data)) emit($, { type: 'capfont', f: (data && data.capFont && fontRef(proj, data.capFont)) || null }, pk + 'capfont')
     if (!Array.isArray(data)) emit($, { type: 'cappos', p: (data && data.capPos && normPos(data.capPos)) || null }, pk + 'cappos')
     emit($, { type: 'big', list: Array.isArray(data) ? [] : normBig(data && data.big) }, pk + 'big')
+    if (!Array.isArray(data)) {
+      const mus: any[] = data && data.music ? (Array.isArray(data.music) ? data.music : [data.music]) : []
+      const out: any[] = []
+      for (const m of mus) {
+        if (!m) continue
+        const file = typeof m === 'string' ? m : (m.file || m.path || m.src || m.name)
+        const url = await audioUrl($, proj, file)
+        const st = Number(m.s ?? m.start ?? 0) || 0, en = Number(m.e ?? m.end ?? (data.dur || 0)) || 0
+        const vol = Number(m.vol ?? m.volume); const db = Number(m.db ?? m.gain)
+        out.push({ file: String(file || ''), url, s: r2(st), e: en > st ? r2(en) : 0, off: Number(m.off ?? m.in ?? 0) || 0, vol: Number.isFinite(vol) ? vol : Number.isFinite(db) ? Math.pow(10, db / 20) : 0.25, fadeIn: Number(m.fadeIn ?? 0) || 0, fadeOut: Number(m.fadeOut ?? 0) || 0 })
+      }
+      emit($, { type: 'music', list: out }, pk + 'music')
+      const cs = data && data.capStyle
+      emit($, { type: 'capstyle', st: cs && typeof cs === 'object' ? cs : null }, pk + 'capstyle')
+    }
     emit($, { type: 'els', list: Array.isArray(data) ? [] : await elsWithUrl($, proj, normEls(data && data.els)) }, pk + 'els')
     if (data && data.grade) setStep($, 6)
     if (caps.length) setStep($, 3)
@@ -334,7 +373,9 @@ async function readTable($: any, path: string) {
     const list: any[] = Array.isArray(data) ? data : data.sfx || data.events || []
     for (const f of list) {
       if (f == null || f.start == null) continue
-      emit($, { type: 'sf', s: r2(f.start), name: String(f.name || f.sfx || '音效'), what: String(f.what || '') }, pk + 'sf' + (f.what || '') + f.start)
+      const url = await audioUrl($, proj, f.file, f.path, f.src, f.name, f.sfx)
+      const vol = Number(f.vol ?? f.volume); const db = Number(f.db ?? f.gain)
+      emit($, { type: 'sf', s: r2(f.start), name: String(f.name || f.sfx || '音效'), what: String(f.what || ''), ...(url ? { url } : {}), ...(Number.isFinite(vol) ? { vol } : Number.isFinite(db) ? { vol: Math.pow(10, db / 20) } : {}) }, pk + 'sf' + (f.what || '') + f.start)
     }
     if (list.length) setStep($, 5)
   }
@@ -970,6 +1011,7 @@ const RULE = `【龙哥AI剪辑器 · 实时面板】这台电脑开着「龙哥
 - timeline.json：[{"id":"S1","src":"素材名","src_in":0,"src_out":3.2,"t0":0,"t1":3.2}, …] 成片的每个片段
 - layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要出现 grade 这个字；没处理的话插件会在出片后对整支片补套，连字幕也会被调到。字幕位置也是用户在面板画面上拖的（由插件写，你不要改、不要删）：layout.capPos={"x":0.5,"y":0.75,"s":1} 是全部字幕的位置，某一句可以有自己的 caps[i].pos（同样格式，优先用它）；x、y 是字幕中心在画面宽、高的比例，s 是字大小的倍数（1 = 原本大小）。出片程序要照这个位置和大小出字幕（例如 ASS 用 \\an5\\pos(x*宽,y*高) 和字号×s），程序里要出现 capPos 这个字；没有 capPos 也没有 pos 时照模板原本的位置。字体也是用户在面板选的：layout.capFont={"name":"字体名","file":"字体/档名.ttf"} 是全部字幕的字体，某一句可以有 caps[i].font（同样格式，优先用它）；字体档在项目的「字体」资料夹，出片程序要用这个字体名出字幕（ASS 的 Fontname 或 \\fn字体名，ffmpeg 的 ass 滤镜加 fontsdir=字体），程序里要出现 capFont 这个字。layout.capBehind / caps[i].behind 是「字在人后」，由插件在出片后自己做（会暂时拿掉字幕再出一版纯画面、算人像盖回去，存在 .longge_behind），你不要改、不要删，出片程序也不用处理。layout.blur=[{"s":开始,"e":结束,"x":0.1,"y":0.2,"w":0.3,"h":0.1,"mode":"blur 或 mosaic"}] 是用户在面板画面上拉的打码框（x、y、w、h 是画面比例），由插件写、插件在出片后自己套上，你不要改、不要删，出片程序也不用处理。layout.key=[{"s":开始,"e":结束,"bg":"blur / color / media","color":"#色码","media":"素材路径"}] 是用户在面板按的「抠像换背景」（不用绿幕），由插件写、插件在出片前自己把那几段素材抠好换背景，你不要改、不要删，出片程序也不用处理；出片程序读素材时要照 timeline 的 src 找档（src 可能是绝对路径或 ../.longge_key/ 开头的相对路径，用 os.path.join 之类接上「素材」资料夹就好），不要只认得档名
 - 画面元素一律做成可以移动的图层（像剪映）：字卡、贴纸、标题、大字、图片、留言框、动画特效……凡是叠在画面上的东西，都在 layout.json 的 els 记一笔 {"id":"E1","kind":"字卡/贴纸/标题/大字/图片/特效","label":"名字","t0":出现,"t1":消失,"x":0.5,"y":0.3,"w":宽,"h":高,"s":1,"r":0,"png":"元素/E1.png","anim":"pop/fade/slide/none"}，x、y 是元素中心在画面宽、高的比例，w、h 是 s=1 时占画面宽、高的比例，s 是大小倍数，r 是旋转角度。出片程序要把每个元素各画成一张透明 PNG 存到 png 那个位置（画面原尺寸比例，只裁元素本身），再照 x、y、w×s、h×s、r 叠到画面上（ffmpeg overlay，用 enable 控制 t0–t1，进场动画照 anim），程序里要出现 els 这个字；hide 是 true 的不要画。用户会在面板画面上直接拖、缩放、转、删、复制这些图层（复制出来的那组 png 跟原本同一张），按「一键修改」后插件改 els 再叫出片程序重出，所以位置、大小、角度一定要照 els 来，不要写死在程序里。元素的动画在 PNG 里只放一张定格样子（面板拖的时候看），真正的动画由出片程序照 anim 做
+- 背景音乐和字幕样式也写进 layout.json，工作台的「即时画面」才播得出、画得像：layout.music=[{"file":"音乐/歌名.mp3","s":开始,"e":结束,"vol":0.2,"off":从歌的第几秒开始}]（音量 0–1；出片程序也照这个混音）；layout.capStyle={"fill":"#FFFFFF","stroke":"#000000","strokeW":0.06,"key":"#F5C451","bg":"","font":"字体名","size":1,"weight":800} 照你用的模板字幕样式填（fill 字色、stroke 描边色、strokeW 描边粗细占字高、key 重点字颜色、bg 字幕底色，没有就空字串）。events.json 每个音效可以加 "file":"音效/档名.mp3" 和 "vol"，即时画面会照这个播
 - events.json：[{"start":1.2,"name":"音效名","what":"用在哪里"}]
 - 用到的素材放在项目的「素材」子资料夹（可用捷径，不要动原档）
 - 每出一版预览，存成项目根目录的 .mp4（例如 preview_v1.mp4、preview_v2.mp4），一律用 H.264（libx264）加 -pix_fmt yuv420p：手机的 HDR / 10 位元素材不转的话，有的电脑的工作台会播不出来

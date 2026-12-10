@@ -4334,7 +4334,7 @@ body:has(.dfp.on) .toast2{position:fixed;z-index:9991}
     const pv=PREV&&PREV!==CURP&&LIST.find(p=>p.dir===PREV);bk.classList.toggle('on',!!pv);if(pv)bk.textContent='↩ 回到上一支：'+pv.name}
   function open(why){box.classList.add('on');btn.classList.add('on');dfb.classList.add('on');say(why||'',false,true);if(!linked())say(NOLINK,true);draw();ASKT=Date.now();send({projop:'list'});setTimeout(()=>{if(box.classList.contains('on')&&!q.value)q.blur()},0)}
   function close(){box.classList.remove('on');btn.classList.remove('on');dfb.classList.remove('on')}
-  async function go(dir){if(!dir||dir===CURP||WANT)return;WANT=dir;WT=Date.now();draw();
+  async function go(dir){if(!dir||dir===CURP||WANT)return;WANT=dir;go.asked=dir;WT=Date.now();draw();
     if(AIST=='busy')toast('AI 还在剪现在这支，不会停；换回来就看得到进度');
     if(!(await send({projop:'switch',dir}))){WANT='';draw();return}
     setTimeout(()=>{if(WANT===dir&&Date.now()-WT>=19000){WANT='';draw();toast('换不过去，等一下再试一次')}},20000)}
@@ -4348,7 +4348,7 @@ body:has(.dfp.on) .toast2{position:fixed;z-index:9991}
   function clearBin(){const bn=document.getElementById('bin');if(!bn)return;bn.querySelectorAll('.m').forEach(m=>m.remove());for(const k of Object.keys(binSeen))delete binSeen[k];if(typeof MEDIA=='object')for(const k of Object.keys(MEDIA))delete MEDIA[k];const n=document.getElementById('binN');if(n)n.textContent='0 个'}
   const _L=window.__LIVE;window.__LIVE=d=>{const p=d.proj||'';
     if(p&&p!==CURP){if(CURP){PREV=CURP;clearBin();try{setZoom(1);lanes.scrollLeft=0}catch(e){}}CURP=p;btn.querySelector('b').textContent=nm(p);btn.title='现在在剪：'+nm(p)+' · 点一下打开草稿，换到别支';
-      if(WANT===p){WANT='';close();toast('换到「'+nm(p)+'」了')}else if(box.classList.contains('on')&&AUTOOPEN)close();draw()}
+      if(WANT===p||go.asked===p){WANT='';go.asked='';close();toast('换到「'+nm(p)+'」了')}else if(box.classList.contains('on')&&AUTOOPEN)close();draw()}
     for(const e of d.events||[]){if(e.type=='ai')AIST=e.state;if(e.type=='projects'&&e.t&&e.t>LT){LT=e.t;LIST=e.list||[];
       if(e.wait)say(e.wait);else if(msg.classList.contains('on')&&!msg.classList.contains('bad')&&!STICKY)say('');
       if(e.fail){WANT='';toast(e.fail);say(e.fail,true)}draw()}}
@@ -5392,7 +5392,7 @@ body:has(.frame.lvon) .rawtag{display:none!important}
   function setMode(live){WANT=live;localStorage.setItem('lg_view',live?'live':'draft');paint();
     if(!live&&!v.getAttribute('src'))toast('还没有出好的草稿影片：AI 出第一版后才看得到「成片草稿」');
     else if(live&&!segs().length)toast('还没有剪辑表：AI 开始剪以后，即时画面会马上出现');
-    else toast(live?'即时画面：改字、拖字、剪短、删段马上看到':'成片草稿：看出片程序出好的版本（有特效、音效）')}
+    else toast(live?'即时画面：改字、拖字、剪短、删段马上看到，音效、音乐也照剪辑表播':'成片草稿：看出片程序出好的版本（真正的特效样子）')}
   function paint(){sw.querySelectorAll('b').forEach(b=>b.classList.toggle('on',(b.dataset.m=='live')===WANT))}
   sw.addEventListener('click',e=>{const b=e.target.closest('b');if(!b)return;e.stopPropagation();setMode(b.dataset.m=='live')});
   paint();
@@ -5822,6 +5822,87 @@ body.rp1 .capov,body.rp1 .elov,body.rp2 .elov{visibility:hidden!important}
     else if(ev.type=='guard'&&!QUICKLOAD){toast('🛡 '+(ev.msg||'你在面板改的已保留'));try{log(`<b style="color:#5ee6ff">保留你的改动</b> ${esc(ev.msg||'')}`)}catch(e){}}
     return r};
   window.__AICHG={get marks(){return MARK.length}};
+})();
+</script>
+<script>
+/* ---------- 即时画面也有声音和动效：照剪辑表直接播音效、背景音乐，到点做动效，字幕照模板的颜色描边画 ---------- */
+(function(){
+  const fr=$('frame');if(!fr||!window.__lv)return;
+  const host=document.querySelector('.fzin')||fr;
+  const st=document.createElement('style');
+  st.textContent=`.frame.lvon.lcs .cbx.has{color:var(--lcf,#fff);-webkit-text-stroke:var(--lcsw,.06em) var(--lcs,#000);background:var(--lcb,none);font-weight:var(--lcw,800)}
+  .frame.lvon.lcs .cbx.has b{color:var(--lck,#F5C451)}
+  .lvfx{position:absolute;inset:0;z-index:9;pointer-events:none}
+  .lvfx.flash{background:#fff;animation:lvFl .35s ease-out forwards}
+  .lvfx.dim{background:#000;animation:lvFl .6s ease-out forwards}
+  @keyframes lvFl{from{opacity:.85}to{opacity:0}}
+  .frame.lvon .lvv.punch{animation:lvPu .55s cubic-bezier(.2,1.4,.4,1)}
+  @keyframes lvPu{0%{transform:scale(1)}35%{transform:scale(1.14)}100%{transform:scale(1)}}
+  .frame.lvon .lvv.shake{animation:lvSh .4s linear}
+  @keyframes lvSh{0%,100%{transform:translate(0,0)}20%{transform:translate(-2%,1%)}40%{transform:translate(2%,-1%)}60%{transform:translate(-1.5%,-1%)}80%{transform:translate(1.5%,1%)}}
+  .frame.lvon .lvv.blurp{animation:lvBl .6s ease-out}
+  @keyframes lvBl{0%{filter:blur(0)}30%{filter:blur(6px)}100%{filter:blur(0)}}
+  .lvchip{position:absolute;left:10px;top:auto;right:auto;bottom:12%;height:auto;width:auto;margin:0;z-index:12;pointer-events:none;padding:4px 10px;border-radius:999px;background:rgba(244,114,182,.9);color:#2a0a1c;font:700 11px/1.3 "PingFang SC","Microsoft YaHei",sans-serif;animation:lvCh 1.4s ease-out forwards;white-space:nowrap;max-width:70%;overflow:hidden;text-overflow:ellipsis}
+  .lvchip.lvsnd{background:rgba(94,230,255,.92);color:#04212a;bottom:calc(12% + 26px)}
+  @keyframes lvCh{0%{opacity:0;transform:translateY(6px)}12%{opacity:1;transform:none}75%{opacity:1}100%{opacity:0}}
+  .it.mu{background:linear-gradient(90deg,rgba(167,139,250,.35),rgba(167,139,250,.15));border:1px solid #a78bfa;color:#e3dcff;pointer-events:none}`;
+  document.head.appendChild(st);
+  /* ---- 音效：同一个档可以叠着播 ---- */
+  const POOL={};
+  function aud(url){const L=POOL[url]||(POOL[url]=[]);let a=L.find(x=>x.paused||x.ended);if(!a&&L.length<4){a=new Audio();a.preload='auto';a.src=url;L.push(a)}return a||L[0]}
+  function vol(){return v.muted?0:Math.max(0,Math.min(1,+v.volume||0))}
+  function playSf(it){if(!it.url)return;const a=aud(it.url);try{a.currentTime=0;a.volume=Math.max(0,Math.min(1,vol()*(it.vol==null?1:it.vol)));a.playbackRate=v.playbackRate||1;a.play().catch(()=>{})}catch(e){}
+    chip('♪ '+(it.o&&it.o.t||'音效'),'lvsnd')}
+  function chip(t,c){const d=document.createElement('div');d.className='lvchip'+(c?' '+c:'');d.textContent=t;fr.appendChild(d);setTimeout(()=>d.remove(),1500)}
+  /* ---- 动效：照名字挑一个接近的样子做出来，左下角写动效名（真的样子看「成片草稿」）---- */
+  function cur(){return host.querySelector('.lvv.on')}
+  function cls(el,c,ms){if(!el)return;el.classList.remove(c);void el.offsetWidth;el.classList.add(c);setTimeout(()=>el.classList.remove(c),ms)}
+  function fx(label){const L=String(label||'');const el=cur();
+    if(/放大|推近|特写|zoom|punch|弹|冲/i.test(L))cls(el,'punch',600);
+    else if(/震|抖|shake|晃/i.test(L))cls(el,'shake',450);
+    else if(/模糊|blur/i.test(L))cls(el,'blurp',650);
+    else if(/闪|flash|白|亮/i.test(L)){const d=document.createElement('div');d.className='lvfx flash';host.appendChild(d);setTimeout(()=>d.remove(),400)}
+    else if(/黑|淡|fade|转场/i.test(L)){const d=document.createElement('div');d.className='lvfx dim';host.appendChild(d);setTimeout(()=>d.remove(),650)}
+    chip('✦ '+(L||'动效'))}
+  /* ---- 背景音乐 ---- */
+  let MUS=[];
+  function setMusic(list){MUS.forEach(m=>{try{m.a.pause()}catch(e){}if(m.it&&m.it.el.isConnected){m.it.el.remove();const k=ALL.indexOf(m.it);k>=0&&ALL.splice(k,1)}});
+    MUS=(list||[]).filter(m=>m&&m.url).map(m=>{const a=new Audio();a.preload='auto';a.src=m.url;a.loop=false;const e=m.e||Math.max(DUR/1.04,m.s+1);
+      let it=null;try{const el=mk('lb','mu',m.s,e,'♫ '+(String(m.file||'').split(/[\\/]/).pop()||'背景音乐'));it=ALL[ALL.length-1];it.music=true;it.lane='lb';it.kind='mu';it.o={s:m.s,e,t:String(m.file||'')}}catch(x){}
+      return {...m,e,a,it}});
+    try{document.querySelectorAll('#lb .lnhint,#lb .empty').forEach(x=>x.style.display=MUS.length?'none':'')}catch(e){}}
+  function syncMusic(T,playing){for(const m of MUS){const inR=T>=m.s&&T<m.e;
+    if(playing&&inR){const want=(T-m.s)+m.off;let g=m.vol;if(m.fadeIn&&T-m.s<m.fadeIn)g*=(T-m.s)/m.fadeIn;if(m.fadeOut&&m.e-T<m.fadeOut)g*=(m.e-T)/m.fadeOut;
+      m.a.volume=Math.max(0,Math.min(1,vol()*g));m.a.playbackRate=v.playbackRate||1;
+      if(m.a.readyState>=1&&(m.a.duration||0)>0&&want>=m.a.duration){if(!m.a.paused)m.a.pause();continue}
+      if(m.a.readyState>=1&&Math.abs(m.a.currentTime-want)>.3)try{m.a.currentTime=want}catch(e){}
+      if(m.a.paused)m.a.play().catch(()=>{})}
+    else if(!m.a.paused)m.a.pause()}}
+  /* ---- 字幕样式 ---- */
+  function setStyle(cs){const c=cs||{};const on=!!cs;fr.classList.toggle('lcs',on);
+    const set=(k,v)=>{if(v==null||v==='')fr.style.removeProperty(k);else fr.style.setProperty(k,v)};
+    set('--lcf',c.fill||c.color);set('--lcs',c.stroke);set('--lcsw',c.strokeW!=null?(+c.strokeW)+'em':null);set('--lck',c.key||c.keyColor);set('--lcb',c.bg||null);set('--lcw',c.weight!=null?String(c.weight):null)}
+  /* ---- 播放时照时间点放 ---- */
+  let lastT=-1,wasOn=false;
+  function edDel(it){return EDITS.some(x=>x.it===it&&!x.sent&&x.del)}
+  (function loop(){requestAnimationFrame(loop);try{
+    const on=!!(__lv.on),playing=on&&!v.paused,T=on?v.currentTime:0;
+    if(on&&playing){
+      if(lastT>=0&&T>lastT&&T-lastT<.6){
+        for(const it of ALL){if(!it.el.isConnected||edDel(it))continue;
+          if(it.kind=='sf'&&it.s>lastT&&it.s<=T)playSf(it);
+          else if(it.kind=='mo'){const at=it.s+.4;if(at>lastT&&at<=T)fx(it.o&&it.o.t||it.el.textContent)}}}
+      lastT=T}else lastT=on?T:-1;
+    syncMusic(T,playing);wasOn=on}catch(e){}})();
+  const _hLA=handle;handle=function(ev){const r=_hLA(ev);
+    if(ev.type=='sf'){const it=ALL.filter(a=>a.lane=='ls').pop();if(it){it.url=ev.url||'';it.vol=ev.vol;if(it.url)aud(it.url)}}
+    else if(ev.type=='music')setMusic(ev.list);
+    else if(ev.type=='capstyle')setStyle(ev.st);
+    else if(ev.type=='reset'&&(ev.lanes||[]).includes('lc')){/* 字幕表重读：音乐会跟着 music 事件重建 */}
+    return r};
+  /* 即时画面的说明改一下：音效、音乐、动效现在也有 */
+  const tg=fr.querySelector('.lvtag span');if(tg)tg.textContent='改了马上看到 · 有音效、音乐、动效提示';
+  window.__LA={get music(){return MUS.map(m=>({s:m.s,e:m.e,url:!!m.url,playing:!m.a.paused,t:+m.a.currentTime.toFixed(2)}))},get pool(){return Object.keys(POOL).length},fx,playSf};
 })();
 </script>
 </body>
