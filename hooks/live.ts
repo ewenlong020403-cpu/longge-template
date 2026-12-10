@@ -301,6 +301,10 @@ async function readTable($: any, path: string) {
   const pk = proj + '|'
   const lanes = name === 'timeline.json' ? ['lv'] : (name === 'layout.json' || name === 'captions.json') ? ['lc', 'lm'] : (name === 'events.json' || name === 'sfx.json') ? ['ls'] : []
   const had = [...seen.keys()].some(k => k.startsWith(pk))
+  // 先把每段要用的档案都找好，再「清空 + 全部片段」一次送出：不然面板会在只收到前几段时就以为影片只有那么长（按播放会跳回开头）
+  const PRE = new Map<any, string>()
+  if (name === 'timeline.json') { const l0: any[] = Array.isArray(data) ? data : (data && (data.segs || data.segments)) || []; for (const s of l0) if (s && s.t0 != null) PRE.set(s, await segFile($, proj, String(s.src ?? ''))) }
+  else if (name === 'events.json' || name === 'sfx.json') { const l0: any[] = Array.isArray(data) ? data : (data && (data.sfx || data.events)) || []; for (const f of l0) if (f && f.start != null) PRE.set(f, await audioUrl($, proj, f.file, f.path, f.src, f.name, f.sfx)) }
   if (lanes.length && had) emit($, { type: 'reset', lanes })
   rereading = had
   try {
@@ -312,7 +316,7 @@ async function readTable($: any, path: string) {
       dur = Math.max(dur, t1)
       const sp = String(s.src ?? '')   // 素材写成路径（不在「素材」资料夹里）也要有波形
       if (/[\\/]/.test(sp)) { const ap = /^([a-zA-Z]:|\/)/.test(sp) ? sp : proj + '/' + sp; void ensureWave($, ap); void ensureStrip($, ap) }
-      const fp = await segFile($, proj, sp)   // 即时画面：面板直接播这个原素材
+      const fp = PRE.has(s) ? PRE.get(s)! : await segFile($, proj, sp)   // 即时画面：面板直接播这个原素材
       emit($, { type: 'seg', id: String(s.id ?? ''), src: s.src ?? '', si: r2(s.src_in ?? 0), so: r2(s.src_out ?? 0), t0: r2(s.t0), t1: r2(t1), ...(fp ? { fp, url: fileUrl(fp) } : {}) }, pk + 'seg' + (s.id ?? s.t0))
     }
     if (list.length) setStep($, 2)
@@ -373,7 +377,7 @@ async function readTable($: any, path: string) {
     const list: any[] = Array.isArray(data) ? data : data.sfx || data.events || []
     for (const f of list) {
       if (f == null || f.start == null) continue
-      const url = await audioUrl($, proj, f.file, f.path, f.src, f.name, f.sfx)
+      const url = PRE.has(f) ? PRE.get(f)! : await audioUrl($, proj, f.file, f.path, f.src, f.name, f.sfx)
       const vol = Number(f.vol ?? f.volume); const db = Number(f.db ?? f.gain)
       emit($, { type: 'sf', s: r2(f.start), name: String(f.name || f.sfx || '音效'), what: String(f.what || ''), ...(url ? { url } : {}), ...(Number.isFinite(vol) ? { vol } : Number.isFinite(db) ? { vol: Math.pow(10, db / 20) } : {}) }, pk + 'sf' + (f.what || '') + f.start)
     }

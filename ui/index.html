@@ -5295,7 +5295,7 @@ body:has(.frame.lvon) .rawtag{display:none!important}
     muted:{get:()=>MUTED,set:x=>{MUTED=!!x;A.muted=B.muted=MUTED;fire('volumechange')}},
     volume:{get:()=>VOL,set:x=>{VOL=Math.max(0,Math.min(1,+x||0));A.volume=B.volume=VOL;fire('volumechange')}},
     playbackRate:{get:()=>RATE,set:x=>{RATE=+x||1;A.playbackRate=B.playbackRate=RATE;fire('ratechange')}},
-    play:{value:()=>{if(!PLAY){if(T>=dur()-.04)T=0;PLAY=true;last=performance.now();fire('play');fire('playing')}return Promise.resolve()}},
+    play:{value:()=>{if(!PLAY){if(T>=dur()-.04&&performance.now()-(window.__lvLoadT||0)>2500)T=0;   /* 片段刚重新载入（还没收齐）时不要以为播完了而跳回开头 */PLAY=true;last=performance.now();fire('play');fire('playing')}return Promise.resolve()}},
     pause:{value:()=>{if(PLAY){PLAY=false;A.pause();B.pause();fire('pause')}}},
     requestVideoFrameCallback:{value:cb=>requestAnimationFrame(n=>cb(n,{mediaTime:T,presentedFrames:0,width:v.videoWidth,height:v.videoHeight}))}};
   function seek(t){T=Math.max(0,Math.min(t,Math.max(dur(),(DUR||0)/1.04)));   /* 片段还在载入时 dur 会暂时变短：不要因此把跳的位置夹回去 */show(false);fire('seeking');fire('timeupdate');setTimeout(()=>fire('seeked'),0)}
@@ -5366,7 +5366,7 @@ body:has(.frame.lvon) .rawtag{display:none!important}
       if(!it){const nx=L.find(a=>a.s>T);if(nx)T=nx.s}   /* 剪短后中间空出来的地方：出好的草稿会自动接起来，所以这里直接跳过，不播黑画面 */
       const D=dur();
       if(T>=D&&D>0){const crossed=T-dt*RATE-.08<D;
-        if(!crossed&&now-(tick.hold||(tick.hold=now))<1500){T-=dt*RATE}   /* 片段重新载入时暂时变短：先停在原地等一下，不要绕回开头 */
+        if((!crossed&&now-(tick.hold||(tick.hold=now))<1500)||now-(window.__lvLoadT||0)<2500){T-=dt*RATE}   /* 片段重新载入时暂时变短：先停在原地等一下，不要绕回开头 */
         else{tick.hold=0;if(v.loop){T=0}else{T=D;PLAY=false;A.pause();B.pause();fire('pause');fire('ended')}}}
       else tick.hold=0;
       if(now-lastTU>90){lastTU=now;fire('timeupdate')}}
@@ -5388,6 +5388,7 @@ body:has(.frame.lvon) .rawtag{display:none!important}
     if(ev.type=='seg'){const it=ALL.filter(a=>a.lane=='lv').pop();if(it){it.url=ev.url||'';it.fp=ev.fp||''}}
     if(ev.type=='liveproxy'&&ev.path&&ev.url){PROXY[ev.path]=ev.url;for(const k in BAD)if(BAD[k]==2)delete BAD[k];actSeg=null}
     if(ev.type=='reset'&&ON)actSeg=null;
+    if((ev.type=='reset'&&(ev.lanes||[]).includes('lv'))||ev.type=='seg')window.__lvLoadT=performance.now();
     return r};
   function setMode(live){WANT=live;localStorage.setItem('lg_view',live?'live':'draft');paint();
     if(!live&&!v.getAttribute('src'))toast('还没有出好的草稿影片：AI 出第一版后才看得到「成片草稿」');
