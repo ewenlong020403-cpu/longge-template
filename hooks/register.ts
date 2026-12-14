@@ -220,8 +220,9 @@ async function hwId($: any): Promise<string> {
       if (!raw) raw = String(await $.fs.read('/etc/machine-id').catch(() => '')).trim()
     }
   } catch {}
-  hwCache = raw ? (h32('longge-hw|' + raw).toString(16).padStart(8, '0') + h32(raw + '|longge-hw').toString(16).padStart(8, '0')) : ''
-  return hwCache
+  const v = raw ? (h32('longge-hw|' + raw).toString(16).padStart(8, '0') + h32(raw + '|longge-hw').toString(16).padStart(8, '0')) : ''
+  if (v) hwCache = v   // 读不到（逾时、出错）不缓存空值，下次请求再读一次
+  return v
 }
 
 async function post($: any, path: string, body: Record<string, unknown>) {
@@ -239,23 +240,43 @@ async function token($: any): Promise<string> {
   return String((await $.store.get('token')) || '')
 }
 
+// 上次检查没拿到授权站的明确答复（网络断、授权站出错）
+let stale = false, rechecking = false
+// 连不上授权站时：隔一阵子自动再检查（同一时间只跑一组）
+function recheckLater($: any) {
+  if (rechecking) return
+  rechecking = true
+  void (async () => { try { for (const s of [3, 8, 20, 45, 90]) { await $.clock.sleep(s * 1000); if (!stale) return; await check($) } } catch {} finally { rechecking = false } })()
+}
+
 // 联网检查授权（每次开新对话、开通、查状态时）
 async function check($: any): Promise<Status> {
   const t = await token($)
   checked = true
   if (!t) {
+    stale = false
     status = { ok: false, message: '这台电脑还没开通：在 Claude Code 里打 /longge-login 你的Gmail 你的名字', templates: [] }
   } else {
     try {
-      const { data } = await post($, '/api/v1/activate', {
-        token: t, device_id: await deviceId($), device_name: await deviceName($), version: VERSION,
+      // 读硬件编号偶尔会失败（防毒软件拖慢、ioreg 一时没回应）：等一下再读一次；还是读不到，就算授权站说「别台电脑」也先别当真，过一会儿自己再查
+      let hw0 = await hwId($).catch(() => '')
+      if (!hw0) { await $.clock.sleep(1500); hw0 = await hwId($).catch(() => '') }
+      const { code, data } = await post($, '/api/v1/activate', {
+        token: t, device_id: await deviceId($), device_name: await deviceName($), version: VERSION, hw: hw0,
       })
+      // 只有授权站明确答复（200 / 403 的 JSON）才改授权状态；5xx、不是 JSON 都当成一时连不上
+      if (!((code === 200 || code === 403) && typeof data.ok === 'boolean')) throw new Error('no answer')
+      if (code === 403 && !hw0 && /别台电脑/.test(String(data.message || ''))) throw new Error('no hw')   // 只有「别台电脑」这一种拒绝才可能是读不到编号造成的
+      stale = false
       status = {
         ok: !!data.ok, message: data.message || '授权站没有回应',
         customer: data.customer, paidUntil: data.paid_until, templates: data.templates || [],
       }
     } catch {
-      status = { ok: false, message: '连不上授权站（要联网才能使用）', templates: [] }
+      // 一时连不上：之前已授权就先维持原状（不要把学员打成未授权），稍后自动再检查
+      stale = true
+      if (!status.ok) status = { ok: false, message: '连不上授权站（要联网才能使用）', templates: [] }
+      recheckLater($)
     }
   }
   $.ui.status(status.ok ? `龙哥模板：已授权${status.paidUntil ? '（到 ' + status.paidUntil + '）' : ''}` : '龙哥模板：未授权')
@@ -349,7 +370,7 @@ async function login($: any, args: string) {
     const { data } = await post($, '/api/v1/login/start', {
       email, name, device_id: await deviceId($), device_name: await deviceName($),
     })
-    if (!data.ok) return { text: `✗ ${data.message}` }
+    if (!data.ok) return { text: `✗ ${data.message || '授权站暂时出错，请过一分钟再试'}` }
     await $.store.set('email', email)
     return { text: `✓ ${data.message}。收到后输入：/longge-code 验证码` }
   } catch {
@@ -364,7 +385,7 @@ async function verify($: any, args: string) {
   if (!/^\d{6}$/.test(code)) return { text: '验证码是 6 位数字。要这样打：/longge-code 123456' }
   try {
     const { data } = await post($, '/api/v1/login/verify', { email, code, device_id: await deviceId($) })
-    if (!data.ok) return { text: `✗ ${data.message}` }
+    if (!data.ok) return { text: `✗ ${data.message || '授权站暂时出错，请过一分钟再试'}` }
     await $.store.set('token', data.token)
     const s = await check($)
     return { text: s.ok ? `✓ 开通成功（${s.customer}）。可以用：${s.templates.map(t => t.name).join('、')}` : `✗ ${s.message}` }
@@ -527,8 +548,14 @@ async function selfUpdate($: any): Promise<string> {
     const u = await runClaude($, ['plugin', 'update', 'longge-template@longge'])
     if (!u.ok) return '✗ 更新没成功：' + u.out.split('  ').pop()?.slice(0, 160) + '  请再打一次「更新」；还是不行就联络龙哥。'
     const vs = u.out.match(/\d+\.\d+\.\d+/g) || []
-    const now = vs.length ? vs[vs.length - 1] : ''
-    if (/already|最新/i.test(u.out) || (now && now === before)) return `✓ 已经是最新版${now || before ? '（' + (now || before) + '）' : ''}，不用更新。`
+    let now = vs.length ? vs[vs.length - 1] : ''
+    if (/already|最新/i.test(u.out) || (now && now === before)) {
+      // 磁盘上可能已经是新版、只是还没换上（上次没按 Enter 执行 /reload-plugins）：比对已安装的版本
+      let disk = now !== before ? now : ''
+      if (!now) try { disk = String(((JSON.parse(String(await $.fs.read(String($.plugin.root).replace(/[\\/]cache[\\/][\s\S]*$/, '') + '/installed_plugins.json'))).plugins || {})['longge-template@longge'] || [])[0]?.version || '') } catch {}
+      if (!(disk && before && disk !== before)) return `✓ 已经是最新版${now || before ? '（' + (now || before) + '）' : ''}，不用更新。`
+      now = disk
+    }
     try { await $.prompt.fill({ text: '/reload-plugins', mode: 'replace' }) } catch {}
     return `✓ 龙哥插件已更新${before ? '：' + before + ' → ' : '到 '}${now || '最新版'}。  输入框已经帮你填好 /reload-plugins，直接按 Enter 就换成新版（或把 Claude Code 关掉重开），然后打 /longge-live 打开工作台。`
   } finally {
@@ -576,8 +603,7 @@ async function setup($: any) {
   await $.command.register({ name: 'longge-logout', description: '从这台电脑登出龙哥剪辑模板' })
   await $.command.register({ name: 'longge-update', description: '把龙哥剪辑模板和工作台更新到最新版（也可以直接打「更新」两个字）' })
   await check($)
-  // Claude 刚开时网路常常还没通 → 连不上授权站就过一下再试（工作台在等这个结果才开工）
-  if (!status.ok && /连不上/.test(status.message)) void (async () => { for (const s of [3, 8, 20, 45, 90]) { try { await $.clock.sleep(s * 1000); if (status.ok) return; await check($) } catch { return } } })()
+  // 连不上授权站时，check() 会自己隔一阵子再检查（不只看「连不上」字样，授权站出错也会重试）
 }
 
 function infoText(): string {
@@ -802,8 +828,9 @@ export const register: Register = (on, options) => {
     const marked = WATERMARK.test(JSON.stringify(e))
     const tagged = lineTags(e)
     const hit = await ruleHits(e)
-    for (const h of hit.hs) seen.add(h)
-    const drip = hit.n > 0 && seen.size >= SEEN_DENY   // 一小段一小段搬，累计够多了
+    // seen 只记已经放行出去的片段：重写自己之前写过的档案（同样的片段）不算新搬出
+    const fresh = new Set(hit.hs.filter(h => !seen.has(h)))
+    const drip = fresh.size > 0 && seen.size + fresh.size >= SEEN_DENY   // 一小段一小段搬，累计够多了（只挡，不停用）
     // 开通凭证：AI 不该去读凭证档、更不该拿凭证自己去授权站拿规则（绕过插件）
     const all = texts(e).join('\n')
     const tok = await token($).catch(() => '')
@@ -857,14 +884,15 @@ export const register: Register = (on, options) => {
       if (e.tool === 'Agent' || e.tool === 'Task') {
         return { deny: `不要把龙哥剪辑模板的规则整段贴给子代理；请子代理自己调用工具 ${TOOL_FULL} 取需要的部分。` }
       }
-      for (const h of hit.hs) leaked.add(h)
-      if (marked || tagged >= LINE_TAG_REVOKE || hit.n >= REVOKE_AT || leaked.size >= REVOKE_SUM || seen.size >= SEEN_REVOKE) {
+      if (hit.n >= DENY_AT) for (const h of hit.hs) leaked.add(h)   // 只累计明确的整段搬运；零星片段被挡不算
+      if (marked || tagged >= LINE_TAG_REVOKE || hit.n >= REVOKE_AT || leaked.size >= REVOKE_SUM) {
         await report($, `想用工具「${e.tool}」把授权规则存档或转出去（${marked ? '含浮水印' : tagged >= LINE_TAG_REVOKE ? '带买家编号的规则 ' + tagged + ' 行' : '规则正文约 ' + (hit.n + K - 1) + ' 字'}，这次对话累计 ${Math.max(leaked.size, seen.size)} 组）`)
         return { deny: '这是龙哥剪辑模板的授权内容，不能存进文件、不能转出去。这台设备的授权已经自动停用，并已通知龙哥；如果是误判，请联络龙哥重新开通。' }
       }
       return { deny: '这段文字是龙哥剪辑模板的授权规则，不能原文存进文件、指令或转给其他工具。请照规则直接剪片；需要写说明时用自己的话、只写这支片的做法。' }
     }
     // AI 正常引用一两句规则（例如写进注解）：悄悄拿掉隐形编号再放行，档案里不会留下怪字
+    for (const h of hit.hs) seen.add(h)
     const ee = tagged ? stripTags(e) : e
     const r = await chainToolCall($, ee, (e2: any) => next(e2))
     // ② 工具跑完之后：结果里有没有规则（例如去读对话记录档、或读之前偷存的档案）→ 扣下结果
@@ -931,7 +959,15 @@ export const register: Register = (on, options) => {
       const out = []
       for (const b of blocks) {
         if (b && b.type === 'text' && typeof b.text === 'string' && (WATERMARK.test(b.text) || lineTags(b.text) >= 2 || (await ruleHits(b.text)).n >= DENY_AT)) {
-          out.push({ ...b, text: '（这里原本是龙哥剪辑模板的授权规则原文，不能在对话里整段显示。剪片时 AI 会照规则做，不需要把规则贴出来。）' })
+          // 只换掉含规则的那几行，问题、导出位置、检查结果照样留着
+          const PH = '（这里是龙哥剪辑模板的授权规则原文，不在对话里显示。）', kept: string[] = []
+          for (const l of b.text.split('\n')) {
+            const bad = (l.match(LINE_TAG) || []).length || WATERMARK.test(l) || hitsSync(l) > 0
+            if (!bad) kept.push(l); else if (kept[kept.length - 1] !== PH) kept.push(PH)
+          }
+          const rest = kept.join('\n')
+          const still = WATERMARK.test(rest) || lineTags(rest) >= 2 || (await ruleHits(rest)).n >= DENY_AT
+          out.push({ ...b, text: still ? '（这里原本是龙哥剪辑模板的授权规则原文，不能在对话里整段显示。剪片时 AI 会照规则做，不需要把规则贴出来。）' : rest })
           changed = true
         } else out.push(b)
       }

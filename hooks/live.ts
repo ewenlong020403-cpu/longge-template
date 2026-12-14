@@ -232,6 +232,16 @@ export function merge3(b: any, h: any, a: any, n: { k: number; lost?: number }):
       }
       return out
     }
+    // 你改了顺序或删/加了几条（面板移动、删片段后字幕音效会重排时间）：不能按位置合，照文字把你的每一条配回原来那条再合，顺序照你的
+    const sig = (x: any) => JSON.stringify(x, (_k, v) => typeof v === 'number' ? 0 : v)
+    const kept = (l: any[]) => l.length === b.length && l.every((x: any, i: number) => sig(x) === sig(b[i]) || !b.some((y: any, j: number) => j !== i && sig(y) === sig(x)))
+    if (kept(a) && !kept(h)) {
+      const used = new Set<number>(), out: any[] = []
+      n.k++
+      for (const x of h) { const j = b.findIndex((y: any, k: number) => !used.has(k) && sig(y) === sig(x)); if (j < 0) { out.push(x); continue } used.add(j); out.push(merge3(b[j], x, a[j], n)) }
+      b.forEach((y: any, j: number) => { if (!used.has(j) && !jeq(a[j], y)) n.lost = (n.lost || 0) + 1 })   // 你删掉、AI 又改过的：照你的删掉（不要用旧时间复活），提醒一声请检查
+      return out
+    }
     if (b.length === h.length && h.length === a.length) return a.map((x: any, i: number) => merge3(b[i], h[i], x, n))   // 字幕、音效：一条一条合
     // 条数不同（AI 加/删了几条）：你改过的那几条，到 AI 的版本里找原样那条换回你的；找不到就记成「可能被盖掉」
     const out = [...a], used = new Set<number>()
@@ -325,7 +335,7 @@ async function recoverSwaps($: any, proj: string) {
   }
 }
 // ---------- 读剪辑表，把里面每个决定变成事件 ----------
-async function readTable($: any, path: string) {
+async function readTable($: any, path: string, byEdit = false) {
   let data: any
   if (HOLD.has(path)) return
   let raw = ''
@@ -336,7 +346,8 @@ async function readTable($: any, path: string) {
   // 不是面板刚写的 → 是 AI（或它的程序）写的：先护住你在面板改的，再算它改了哪里
   const byHuman = HUMAN.get(path) === raw
   const g = GUARD.get(path)
-  if (g && !byHuman) {
+  if (g && !byHuman && byEdit) GUARD.delete(path)   // AI 用 Edit 改的：是在最新的档上改（连你改的一起看过），它改回原样也是故意的，不要再放回你的
+  else if (g && !byHuman) {
     if (Date.now() - g.at > 3 * 3600e3) GUARD.delete(path)
     else {
       const n: { k: number; lost?: number } = { k: 0 }
@@ -934,8 +945,23 @@ function hashStr(s: string) { let h = 5381; for (let i = 0; i < s.length; i++) h
 // 真实声音波形：用 ffmpeg 从原素材抽「每 20 毫秒的音量」（原素材只有人声，没有音乐音效，停顿最准）
 // 存成 ~/.longge-live/waves/<编号>.js，面板照剪辑表对上时间线；同一个档（路径+修改时间+大小）只算一次
 const waveBusy = new Set<string>()
+// 同时最多 2 个波形 / 缩图条在算（一支片切成上百段都用同一个素材时，不会一口气开几百个 ffmpeg 把电脑卡死）
+let mediaRun = 0
+const mediaQ: (() => void)[] = []
+async function mediaSlot() { if (mediaRun < 2) { mediaRun++; return } await new Promise<void>(r => mediaQ.push(r)) }
+function mediaFree() { const f = mediaQ.shift(); if (f) f(); else mediaRun-- }
+const mediaPend = new Set<string>(), mediaAgain = new Set<string>()
+// 同一个档正在查 / 算：别的呼叫不再另开，只记「算完再看一次」（档案中途换新版也会重算，没换就直接通知面板）
+async function mediaOnce(k: string, job: () => Promise<void>) {
+  if (mediaPend.has(k)) { mediaAgain.add(k); return }
+  mediaPend.add(k)
+  try { do { mediaAgain.delete(k); await job() } while (mediaAgain.has(k)) } finally { mediaPend.delete(k) }
+}
 async function ensureWave($: any, p: string) {
   if (!/\.(mp4|mov|m4v|mkv|avi|webm|mp3|wav|m4a|aac)$/i.test(p)) return
+  return mediaOnce('w|' + p, () => waveJob($, p))
+}
+async function waveJob($: any, p: string) {
   const st = await $.fs.stat(p).catch(() => null)
   if (!st) return
   const id = hashStr(p + '|' + st.mtimeMs + '|' + st.size)
@@ -944,6 +970,7 @@ async function ensureWave($: any, p: string) {
   if (waveBusy.has(id)) return   // 正在算：等它写完自己会通知面板（不然面板会读到写一半的档）
   if (await $.fs.stat(js).catch(() => null)) { done(); return }
   waveBusy.add(id)
+  await mediaSlot()
   try {
     const raw = dir + '/' + id + '.raw'
     await $.fs.write(dir + '/.keep', '')
@@ -955,7 +982,7 @@ async function ensureWave($: any, p: string) {
     try { await $.fs.write(js + '.tmp', wtxt); await $.fs.rename(js + '.tmp', js) } catch { await $.fs.write(js, wtxt) }
     try { await $.fs.remove(raw) } catch {}
     done(); await flush($)
-  } catch {} finally { waveBusy.delete(id) }
+  } catch {} finally { waveBusy.delete(id); mediaFree() }
 }
 
 // 音量表：用 ffmpeg 的 ebur128（广播 / 平台用的响度标准）量整支预览的「整体响度 LUFS」和「最高峰」，面板告诉新手声音大小合不合适
@@ -981,6 +1008,9 @@ const loudPk = new Map<string, number>()
 const stripBusy = new Set<string>()
 async function ensureStrip($: any, p: string) {
   if (!/\.(mp4|mov|m4v|mkv|avi|webm)$/i.test(p)) return
+  return mediaOnce('s|' + p, () => stripJob($, p))
+}
+async function stripJob($: any, p: string) {
   const st = await $.fs.stat(p).catch(() => null)
   if (!st) return
   const id = hashStr('strip|' + p + '|' + st.mtimeMs + '|' + st.size)
@@ -989,6 +1019,7 @@ async function ensureStrip($: any, p: string) {
   if (stripBusy.has(id)) return
   try { const m = JSON.parse(await $.fs.read(meta)); if (m && m.n && await $.fs.stat(jpg).catch(() => null)) { done(m); return } } catch {}
   stripBusy.add(id)
+  await mediaSlot()
   try {
     await $.fs.write(dir + '/.keep', '')
     const pr = await $.process.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', p], { timeoutMs: 30000 })
@@ -1005,7 +1036,7 @@ async function ensureStrip($: any, p: string) {
     try { await $.fs.rename(jpg + '.tmp.jpg', jpg) } catch { return }
     await $.fs.write(meta, JSON.stringify(m))
     done(m); await flush($)
-  } catch {} finally { stripBusy.delete(id) }
+  } catch {} finally { stripBusy.delete(id); mediaFree() }
 }
 
 // 用 ffmpeg 截一张缩图（Windows 浏览器播不了手机的 HEVC，缩图一定看得到）；没有 ffmpeg 就算了
@@ -1524,6 +1555,9 @@ function startBridge($: any) {
 
 // Claude Code 的 process.run 最多只能等 10 分钟（超过会直接拒绝、程序根本没跑）。
 // 出成片、字在人后、抠像、打码可能更久 → 超过 10 分钟的改用 spawn 自己等，自己计时。
+// Windows 上「python」叫不起来（没装、或只有商店的假 python）才值得改用 py 再试：一下子就失败、也没有 Python 的错误讯息。
+// 跑了很久（超时）或 Python 真的跑起来出错，用 py 重跑只会再等一次、再错一次
+function noPython(r: any, ms: number) { return ms < 30000 && !/Traceback \(most recent call last\)/.test(String(r.stderr || '') + String(r.stdout || '')) }
 async function runLong($: any, argv: string[], init: any = {}): Promise<any> {
   const ms = Math.round(Number(init.timeoutMs) || 30000)
   if (ms <= 600000) return $.process.run(argv, { ...init, timeoutMs: Math.max(1, Math.min(600000, ms)) })
@@ -1562,9 +1596,16 @@ async function onEdits($: any, raw: string) {
   if (/^\s*\{\s*"(motion|card)"/.test(raw)) return makeClip($, raw)
   if (/^\s*\{\s*"vision"/.test(raw)) return visionOp($, raw)
   if (/^\s*\{\s*"proxy"/.test(raw)) return makeProxy($, raw)
+  if (/^\s*\{\s*"projop"/.test(raw)) return projOp($, raw)
+  // 打开导出档、剪映、导出、撤销、自动改：一定要带面板的钥匙（bk），免得别的网页偷偷改学员的项目或叫它出片
+  let bk = '', sq0 = 0
+  try { const q = JSON.parse(raw); bk = String(q.bk || ''); sq0 = Number(q.seq) || 0 } catch {}
+  if (bk !== BKEY) {
+    if (!bk && sq0) { emit($, { type: 'auto', state: 'fail', final: true, seq: sq0, msg: '工作台是旧版画面：请关掉工作台重新打开，再改一次' }); await flush($) }
+    return
+  }
   if (/^\s*\{\s*"open"/.test(raw)) return openExported($, raw)
   if (/^\s*\{\s*"jianying"/.test(raw)) return jianyingExport($, raw)
-  if (/^\s*\{\s*"projop"/.test(raw)) return projOp($, raw)
   if (/^\s*\{\s*"export"/.test(raw)) {
     // 导出跟自动改用同一个出片程序：排在正在出的草稿后面，导出时新的改动先排队
     while (autoBusy) await $.clock.sleep(300)
@@ -1594,6 +1635,7 @@ async function undoAuto($: any, raw: string) {
   const proj = [...projects][0]
   const fail = async (msg: string) => { emit($, { type: 'auto', state: 'fail', final: true, seq, msg, undo: true }); await flush($) }
   if (!proj) return fail('还没有项目')
+  if (P.pj && String(P.pj).replace(/\\/g, '/').toLowerCase() !== proj.replace(/\\/g, '/').toLowerCase()) return fail('项目已经换了：请在工作台确认是哪个项目，再按一次')   // 面板在旧项目按的，不要套到新项目
   const rend = await findRenderer($, proj)
   const H = proj + '/.longge_history'
   let names: string[] = []
@@ -1806,8 +1848,9 @@ async function behindApply($: any, proj: string, rend: string[], file: string, f
       await swapBegin($, lp, raw)
       HOLD.add(lp)
       await $.fs.write(lp, tmpTxt)   // 暂时拿掉全部字幕，出一版纯画面
+      const tB = Date.now()
       r = await runLong($, rend, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
-      if (r.exitCode !== 0 && rend[0] === 'python') r = await runLong($, ['py', ...rend.slice(1)], { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+      if (r.exitCode !== 0 && rend[0] === 'python' && noPython(r, Date.now() - tB)) r = await runLong($, ['py', ...rend.slice(1)], { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
     } finally {
       try {   // 放回原样，面板不重读；出片中途有人改过字幕表，就保留新修改，只把被暂时拿掉的字幕补回去
         const cur = String(await $.fs.read(lp).catch(() => '')), same = !cur.trim() || cur === tmpTxt
@@ -2256,6 +2299,9 @@ async function applyAuto($: any, raw: string) {
   const proj = [...projects][0]
   if (!proj) return
   const seq = Number(P.seq) || 0
+  // 这批是在别的项目改的（排队等出片时 AI 换了项目）：片段、字幕的编号对不上，不能套到现在这个项目
+  const nk = (k: string) => k.replace(/\\/g, '/').toLowerCase()
+  if ([...(Array.isArray(P.segs) ? P.segs : []), ...(Array.isArray(P.items) ? P.items : [])].some((x: any) => x && x.key && String(x.key).includes('|') && !nk(String(x.key)).startsWith(nk(proj + '|'))) || (P.pj && nk(String(P.pj)) !== nk(proj))) { emit($, { type: 'auto', state: 'fail', final: true, seq, msg: '项目已经换了，这批改动没有套用' }); await flush($); return }
   const rend = await findRenderer($, proj)
   if (!rend) { emit($, { type: 'auto', state: 'none', final: true, seq, msg: '这个项目没有出片程序（render.py），改动等按一键改交给 AI' }); await flush($); return }
   emit($, { type: 'auto', state: 'apply', seq, msg: '照你的改动改剪辑表' }); await flush($)
@@ -2655,6 +2701,8 @@ async function applyAuto($: any, raw: string) {
   if (segsOut) await wr('timeline.json', TL, Array.isArray(TL) ? segsOut : { ...TL, [TL.segs ? 'segs' : 'segments']: segsOut })
   if (lyOut) await wr('layout.json', LY, lyOut)
   if (evOut) await wr('events.json', EV, evOut)
+  // 先记一份改完的样子（撤销比对用）：出草稿中途关掉 Claude 也还能撤销；出完会再更新
+  { const o: any = {}; for (const f of ['timeline.json', 'layout.json', 'events.json']) { try { o[f] = String(await $.fs.read(proj + '/' + f)) } catch {} } await $.fs.write(hb + '/after.json', JSON.stringify(o)) }
   await draftAndReload($, proj, rend, seq, applied, left, '草稿好了', hb)
 }
 
@@ -2667,6 +2715,7 @@ async function exportFinal($: any, raw: string) {
   const proj = [...projects][0]
   const fail = async (msg: string) => { emit($, { type: 'export', state: 'fail', seq, msg }); await flush($) }
   if (!proj) return fail('还没有项目')
+  if (P.pj && String(P.pj).replace(/\\/g, '/').toLowerCase() !== proj.replace(/\\/g, '/').toLowerCase()) return fail('项目已经换了：请在工作台确认是哪个项目，再按一次')   // 面板在旧项目按的，不要套到新项目
   const rend = await findRenderer($, proj)
   if (!rend) return fail('项目里没有出片程序（render.py）')
   const d = new Date(), pad = (n: number) => String(n).padStart(2, '0')
@@ -2692,8 +2741,9 @@ async function exportFinal($: any, raw: string) {
   let r: any, bNote = ''
   try {
     lab = '出成片中'
+    const tE = Date.now()
     r = await tryRun(rend)
-    if (r.exitCode !== 0 && rend[0] === 'python') r = await tryRun(['py', ...rend.slice(1)])
+    if (r.exitCode !== 0 && rend[0] === 'python' && noPython(r, Date.now() - tE)) r = await tryRun(['py', ...rend.slice(1)])   // 只有「找不到 python」才改用 py；超时或程序出错不白跑第二次
     if (r.exitCode === 0 && await $.fs.stat(proj + sep + file).then((x: any) => x.size > 0).catch(() => false)) bNote = await behindApply($, proj, rend, file, true)
   } finally { stopTick(); if (kp) await kp.restore() }
   // 出片程序顺手整理过剪辑表（例如重排 t0）：面板跟着重读
@@ -2950,7 +3000,8 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
   const pre = await snap()
   const t0 = Date.now()
   let ok = false, why = '', gradeNote = ''
-  const tryRun = async (argv: string[]) => $.process.run(argv, { cwd: proj, env: { LONGGE_DRAFT: '1', LONGGE_OUT: 'preview_draft.mp4', PYTHONIOENCODING: 'utf-8' }, timeoutMs: 600000 })
+  // 长片在慢电脑上 10 分钟出不完：照片长放宽（每秒片长给 3 秒，最少 10 分钟、最多 1 小时）
+  const tryRun = async (argv: string[]) => runLong($, argv, { cwd: proj, env: { LONGGE_DRAFT: '1', LONGGE_OUT: 'preview_draft.mp4', PYTHONIOENCODING: 'utf-8' }, timeoutMs: Math.min(3600000, Math.max(600000, (Number(dur) || 0) * 3000)) })
   // 出草稿期间每 15 秒送一次心跳（只送阶段字，秒数由面板自己数，免得出现两个秒数）
   let lab = '出草稿中'
   const stopTick = renderTicker($, () => { emit($, { type: 'auto', state: 'render', seq, bg, msg: lab }); void flush($) })
@@ -2962,8 +3013,9 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
     try {
       lab = '出草稿中'
       if (kp) { emit($, { type: 'auto', state: 'render', seq, msg: '出草稿中' }); await flush($) }
+      const tRun = Date.now()
       r = await tryRun(rend).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
-      if (r.exitCode !== 0 && rend[0] === 'python') r = await tryRun(['py', ...rend.slice(1)]).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
+      if (r.exitCode !== 0 && rend[0] === 'python' && noPython(r, Date.now() - tRun)) r = await tryRun(['py', ...rend.slice(1)]).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))   // 只有「找不到 python」才改用 py；超时或程序出错重跑也一样
       if (r.exitCode === 0) bNote = await behindApply($, proj, rend, 'preview_draft.mp4', false)
     } finally { if (kp) await kp.restore() }
     ok = r.exitCode === 0
@@ -3145,7 +3197,7 @@ export async function liveToolCall($: any, e: any, next: any) {
         // 被拒绝、改失败（档案没动）不算
         const own = projects.has(dirOf(e.file_path)) && !(ran && (ran.deny || ran.error)) && !!st && st.mtimeMs >= t0
         if (own) { takeOver = true; touched.add(dirOf(e.file_path)) }
-        await readTable($, e.file_path)
+        await readTable($, e.file_path, tool === 'Edit' && !(ran && (ran.deny || ran.error)))
         if (own) await flush($)
       } else if (tool === 'Bash') {
         if (typeof e.command === 'string') {
