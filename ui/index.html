@@ -1543,7 +1543,38 @@ const kb=document.createElement('span');kb.className='undob';kb.textContent='?';
 function applying(){return AUTO_INFLIGHT&&chipState=='apply'&&!UNDO_WAIT}
 /* 醒目的红色提示：这次操作被挡掉了，学员一定要看到 */
 let LOUD_T=0;function loudToast(m){toast(m);const t=$('toast2');if(!t)return;t.classList.add('loud');clearTimeout(LOUD_T);LOUD_T=setTimeout(()=>t.classList.remove('loud'),4600);try{snd.tick&&snd.tick(.6,.4)}catch(e){}}
-window.addEventListener('pointerdown',e=>{if(applying()&&e.target.closest&&e.target.closest('#lanes')&&!e.target.closest('#ruler')){e.stopPropagation();e.preventDefault();loudToast('插件正在套用上一个改动（约 1–3 秒），这次没拖动，请再拖一次')}},true);
+/* 套用中按下去的拖动：先记下来（抓哪一段、放到哪一段的哪个位置），插件一写完就照新轨道自动补做，不用学员再拖一次。
+   只在「一定认得准」时补做：认不准（同名的好几个、多选、按着 Shift/Alt、字幕位置变太多）就照旧红字请学员再拖一次，宁可多拖一次也不改错 */
+{const _spc=lanes.setPointerCapture.bind(lanes);lanes.setPointerCapture=id=>{try{_spc(id)}catch(_){}}}   // 补做时滑鼠已放开，抓不到指标也不要报错
+let PEND=null,ANYDOWN=0;
+addEventListener('pointerdown',e=>{if(e.isTrusted)ANYDOWN++},true);['pointerup','pointercancel'].forEach(t=>addEventListener(t,e=>{if(e.isTrusted)ANYDOWN=0},true));addEventListener('blur',()=>{ANYDOWN=0});
+function pendSame(a,lane,kind,t){return a.kind===kind&&a.lane===lane&&a.el.isConnected&&(a.o?a.o.t:a.el.textContent)===t}
+function pendAt(x,y){const el=document.elementsFromPoint(x,y).find(d=>d.classList&&d.classList.contains('it'));const it=el&&ALL.find(a=>a.el===el);if(!it||!it.kind)return null;
+  const t=it.o?it.o.t:it.el.textContent;if(!t||ALL.filter(a=>pendSame(a,it.lane,it.kind,t)).length!==1)return false;   // 同名的不只一个（例如刚切开的两半）：认不准
+  const r=el.getBoundingClientRect();return {lane:it.lane,kind:it.kind,t,s:it.s,f:(x-r.left)/Math.max(1,r.width),z:zoneOf(it,x)}}
+function pendFind(q){const c=ALL.filter(a=>pendSame(a,q.lane,q.kind,q.t));if(c.length!==1)return null;const it=c[0];
+  if(q.kind!='seg'&&Math.abs(it.s-q.s)>.5)return null;return it}   // 字幕、音效：时间差太多就当认不准
+function pendEv(type,el,x,y,down){el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,pointerId:9999,pointerType:'mouse',isPrimary:true,button:0,buttons:down?1:0}))}   // 用不存在的指标号：不会抢走学员手上真的拖动
+function pendGiveUp(m){PEND=null;loudToast(m||'插件刚改过轨道，你刚刚那一下没补做，请再拖一次')}
+function pendReplay(){const P=PEND;PEND=null;if(document.querySelector('#lanes .msel'))return pendGiveUp();const it=pendFind(P.a);if(!it)return pendGiveUp();
+  const r=it.el.getBoundingClientRect(),y=r.top+r.height/2,z=P.a.z,x0=z=='l'?r.left+2:z=='r'?r.right-2:Math.min(r.right-10,Math.max(r.left+10,r.left+P.a.f*r.width));
+  let x1=x0+(P.x1-P.x0)/P.pps*(RR().width/DUR);   // 拖的距离按「秒」换算：插件写完后时间轴比例变了也拖一样的秒数
+  if(P.b&&!(P.b.lane===P.a.lane&&P.b.t===P.a.t)){const t=pendFind(P.b);if(!t)return pendGiveUp();const q=t.el.getBoundingClientRect();x1=q.left+P.b.f*q.width}
+  pendEv('pointerdown',it.el,x0,y,true);if(!ed||ed.it!==it||ed.mode!==z){if(ed)pendEv('pointerup',lanes,x0,y,false);return pendGiveUp()}   // 按下被挡掉（轨道锁住等）或抓到的地方不一样：不要报假的成功
+  const N=12;for(let i=1;i<=N;i++)pendEv('pointermove',lanes,x0+(x1-x0)*i/N,y,true);pendEv('pointerup',lanes,x1,y,false);
+  toast('插件写好了，已经帮你补做刚刚那一下拖动')}
+function pendWait(){const t0=performance.now();const iv=setInterval(()=>{if(!PEND){clearInterval(iv);return}
+  if(performance.now()-t0>8000){clearInterval(iv);pendGiveUp('插件套用比较久，这次没拖动，请等它好了再拖一次');return}
+  if(applying()||PEND.held||ANYDOWN||ed||bd)return;   // 还在写、还按着、或学员正在做别的拖动：继续等
+  clearInterval(iv);if(PEND.up)pendReplay();else pendGiveUp()},80)}
+window.addEventListener('pointerdown',e=>{if(applying()&&e.target.closest&&e.target.closest('#lanes')&&!e.target.closest('#ruler')){e.stopPropagation();e.preventDefault();
+  if(PEND){loudToast('上一下拖动还在等插件写完，这一下没记到，请等写完再拖');return}
+  const a=e.button===0&&!(e.shiftKey||e.altKey||e.metaKey||e.ctrlKey)&&!document.querySelector('#lanes .msel')&&!e.target.closest('.pin,.capin')&&pendAt(e.clientX,e.clientY);
+  if(!a){loudToast('插件正在套用上一个改动（约 1–3 秒），这次没拖动，请再拖一次');return}
+  PEND={a,b:null,x0:e.clientX,x1:e.clientX,pps:RR().width/DUR,held:true,up:false};toast('插件正在写入上一个改动，你这一下拖动先记着，放开后写完就帮你补做');pendWait()}},true);
+window.addEventListener('pointermove',e=>{if(PEND&&PEND.held&&e.isTrusted&&e.buttons===0)PEND.held=false},true);   // 在面板外放开、没收到放开：当成取消
+['pointerup','pointercancel'].forEach(t=>window.addEventListener(t,e=>{if(PEND&&PEND.held&&e.isTrusted){PEND.held=false;if(t=='pointerup'){if(e.altKey||e.shiftKey||e.metaKey||e.ctrlKey)return pendGiveUp();PEND.up=true;PEND.x1=e.clientX;const b=pendAt(e.clientX,e.clientY);PEND.b=b||null;if(b===false)pendGiveUp()}}},true));
+addEventListener('blur',()=>{if(PEND&&PEND.held)PEND.held=false});
 window.addEventListener('keydown',e=>{if(applying()&&!/TEXTAREA|INPUT/.test(e.target.tagName)&&['s','S','Delete','Backspace'].includes(e.key)){e.stopImmediatePropagation();e.preventDefault();toast('正在套用改动，等一下下再改')}},true);
 
 /* ================= 第九批：真实声音波形 + 停顿标示（点一下剪掉，前后各留 0.1 秒） ================= */
