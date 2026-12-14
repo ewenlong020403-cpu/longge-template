@@ -1159,6 +1159,11 @@ const _h3=handle;handle=function(ev){if(ev.type=='media')MEDIA[ev.name]={path:ev
 function dropNew(it){it.el.remove();const k=ALL.indexOf(it);k>=0&&ALL.splice(k,1);EDITS=EDITS.filter(x=>x.it!==it);if(SEL===it)SEL=null;listMarks();updCount()}
 /* Delete 新增的东西 = 直接拿掉 */
 addEventListener('keydown',e=>{if(/TEXTAREA|INPUT/.test(e.target.tagName))return;if((e.key=='Delete'||e.key=='Backspace')&&SEL&&SEL.isNew&&SEL.el.isConnected){e.preventDefault();e.stopImmediatePropagation();dropNew(SEL);snd.pop(.8);toast('新增的已拿掉')}},true);
+/* 右键选单、属性卡的「删除」：只删这一个（跟按 Delete 同一套做法，但不模拟按键，免得被多选或打码框接走） */
+function delOne(it){if(!it||!it.el||!it.el.isConnected)return;if(typeof applying=='function'&&applying()){toast('正在套用改动，等一下下再改');return}
+  const ln=it.el.closest('.lane');if(window.__trackLocked&&ln&&__trackLocked(ln.id)){toast('这条轨道锁住了：点左边的锁打开才能改');return}
+  if(SEL!==it)select(it);if(it.isNew){dropNew(it);snd.pop(.8);toast('新增的已拿掉');return}
+  const x=getEdit(it);x.del=!x.del;dropIfSame(x);refreshEdit(it);listMarks();updCount();snd.pop(.8);toast(x.del?`${edLabel(it)} 标成删除 · 再按 Delete 改回来`:'已改回来')}
 
 /* ---------- 空白处点两下：新增字幕 / 动效 / 音效 ---------- */
 let lastEmpty={t:0,x:0,lane:''};
@@ -1274,8 +1279,8 @@ const _h4=handle;handle=function(ev){
   if(ev.type=='auto'){const mine=!ev.seq||ev.seq==AUTO_INFLIGHT;if(AUTO_INFLIGHT&&mine)inflightAt=performance.now();   // 这批还有消息：不算卡住
     if(ev.final!==undefined)FINAL_SEEN=true;
     const fin=ev.final!==undefined?!!ev.final:!FINAL_SEEN;   // 新版插件只有带 final 的 done/fail 才是整批结束；旧版没有 final 栏位照旧
-    if(ev.state=='warn'||(ev.state=='done'||ev.state=='fail')&&!fin&&mine&&AUTO_INFLIGHT){if(ev.msg)toast('⚠ '+ev.msg);return}   // 中途的部分失败：提示就好，不解锁、不改小标签
-    chipState=ev.state;chipMsg=ev.msg||'';if(ev.state=='none')AUTO_OK=false;
+    if(ev.state=='warn'||(ev.state=='done'||ev.state=='fail')&&!fin&&mine&&AUTO_INFLIGHT){if(ev.msg)toast('⚠ '+noErrPre(ev.msg));return}   // 中途的部分失败：提示就好，不解锁、不改小标签
+    chipState=ev.state;chipMsg=noErrPre(ev.msg);if(ev.state=='none')AUTO_OK=false;
     if((ev.state=='none'||['done','fail'].includes(ev.state)&&fin)&&mine)AUTO_INFLIGHT=0;
     drawChip();if(ev.state=='done'&&!QUICKLOAD){snd.done&&snd.done()}if(ev.state=='done'||ev.state=='fail')setTimeout(()=>{if(chipState==ev.state){chipMsg=ev.state=='done'?chipMsg:'';drawChip()}},6000);return}
   if(ev.type=='applied'){const ids=ev.ids||[],left=ev.left||[],ap=Array.isArray(ev.applied)?ev.applied:null;
@@ -1726,6 +1731,8 @@ const exp=document.createElement('div');exp.className='expop';document.body.appe
 function exText(t,cls){$('ext').textContent=t;exb.classList.remove('run','ok','bad');cls&&exb.classList.add(cls)}
 function fmtSize(b){return b>1e9?(b/1e9).toFixed(2)+' GB':(b/1e6).toFixed(1)+' MB'}
 function exModal(html){exp.innerHTML='<div>'+html+'</div>';exp.classList.add('on')}
+/* 插件转来的错误开头带英文「Error: 」：去掉（插件那边会转成中文，这里只做保底） */
+function noErrPre(m){return String(m||'').replace(/(^|：|\n)[ \t]*(?:Error:[ \t]*)+/g,'$1')}
 exp.addEventListener('click',e=>{const b=e.target.closest('[data-x]');if(e.target===exp||(b&&b.dataset.x=='close')){exp.classList.remove('on');return}if(!b)return;e.stopPropagation();
   if(b.dataset.x=='go'){exp.classList.remove('on');exportSend()}
   if(b.dataset.x=='loudfix'){loudFix();return}
@@ -1750,19 +1757,28 @@ async function exportStart(){if(exb.classList.contains('run')){toast('正在导�
   const W=exWorries();
   if(W.length){exModal(`<h3>导出前提醒</h3><ul>${W.map(w=>'<li>'+esc(w)+'</li>').join('')}</ul><div class="exb">${window.__loudJudge&&__loudJudge()?'<em data-x="loudfix">先叫 AI 调好声音</em><em class="ghost" data-x="go">照样导出</em>':'<em data-x="go">照样导出</em>'}<span data-x="close">先不要</span></div>`);return}
   exportSend()}
+/* 导出防卡死：插件出片时每 15 秒送一次 run；超过 60 秒什么都没收到、或钥匙换了（对话关掉、重新载入、别的对话接手），done 就永远不会来 → 放开按钮。
+   只是小通道重开换了端口不算：同一个插件还在出片，之后照样会回报 */
+let EXLIVE=0,EXBR=0,EXBK='',EXWD=0;
+function exWatch(){if(!exb.classList.contains('run')){clearInterval(EXWD);EXWD=0;return}
+  if(performance.now()-EXLIVE<60000&&(window.__LGKEY||'')===EXBK)return;
+  clearInterval(EXWD);EXWD=0;clearInterval(EXTIMER);exText('⬇ 导出成片');   // EXSEQ 不清：之后真的出好了，照样跳「成片好了」
+  exModal(`<h3>导出被中断了</h3><p>可能是 Claude 对话关掉、重新载入或换到另一个对话。先看「成片」资料夹有没有新档，没有就再按一次导出</p><div class="exb"><span data-x="close">关掉</span></div>`)}
 async function exportSend(){EXSEQ=Date.now()%1e9;EXT0=performance.now();exText('导出中','run');clearInterval(EXTIMER);
+  EXLIVE=EXT0;EXBR=BRIDGE;EXBK=window.__LGKEY||'';clearInterval(EXWD);EXWD=0;
   EXTIMER=setInterval(()=>{if(exb.classList.contains('run'))$('ext').textContent='导出中 '+Math.round((performance.now()-EXT0)/1000)+' 秒'},500);
-  try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({export:true,seq:EXSEQ,bk:window.__LGKEY||'',pj:typeof PROJ!='undefined'?PROJ:''})});if(!r.ok)throw 0;snd.tick&&snd.tick(1.5,.4)}
+  try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({export:true,seq:EXSEQ,bk:window.__LGKEY||'',pj:typeof PROJ!='undefined'?PROJ:''})});if(!r.ok)throw 0;snd.tick&&snd.tick(1.5,.4);
+    if(exb.classList.contains('run'))EXWD=setInterval(exWatch,3000)}
   catch(e){clearInterval(EXTIMER);exText('⬇ 导出成片');toast('连不上插件')}}
 exb.addEventListener('click',e=>{e.stopPropagation();exportStart()});
-const _hX=handle;handle=function(ev){if(ev.type!='export')return _hX(ev);
+const _hX=handle;handle=function(ev){if(ev.type!='export')return _hX(ev);EXLIVE=performance.now();   // 收到任何导出消息：插件还活着
   const mine=EXSEQ&&(ev.seq===EXSEQ||ev.seq==null&&ev.state=='fail'&&exb.classList.contains('run'));   // 插件出错时的失败事件没带 seq，也算这次导出
   if(ev.state=='run'){if(mine&&!EXTIMER)exText('导出中','run');return}   // 计时器在数秒时不要每 15 秒的心跳把秒数盖掉（会闪一下）
   clearInterval(EXTIMER);
   if(ev.state=='done'){EXLAST=ev;exText('✓ 已导出','ok');setTimeout(()=>{if(exb.classList.contains('ok'))exText('⬇ 导出成片')},8000);
     if(mine){snd.done&&snd.done();const m=Math.floor(ev.dur/60),s=(ev.dur%60).toFixed(1);
       exModal(`<h3>✓ 成片好了</h3><p class="exn">${esc(ev.name)}</p><table><tr><td>长度</td><td>${m?m+' 分 ':''}${s} 秒</td></tr>${ev.wh?`<tr><td>画面</td><td>${ev.wh}</td></tr>`:''}<tr><td>大小</td><td>${fmtSize(ev.size)}</td></tr><tr><td>用时</td><td>${ev.secs} 秒</td></tr><tr><td>位置</td><td class="exp2">${esc(ev.path)}</td></tr></table><div class="exb"><em data-x="open">打开影片</em><em data-x="reveal" class="ghost">在资料夹里显示</em><span data-x="close">关掉</span></div><div class="nxt"><b>这支剪好了，要剪下一支吗？</b><div><em class="pri" data-x="newv">＋ 新建影片</em><em data-x="drafts">打开其他草稿</em></div></div>`)}return}
-  if(ev.state=='fail'){exText('导出失败','bad');setTimeout(()=>{if(exb.classList.contains('bad'))exText('⬇ 导出成片')},8000);if(mine)exModal(`<h3>导出没成功</h3><p>${esc(ev.msg||'')}</p><div class="exb"><span data-x="close">关掉</span></div>`);return}};
+  if(ev.state=='fail'){exText('导出失败','bad');setTimeout(()=>{if(exb.classList.contains('bad'))exText('⬇ 导出成片')},8000);if(mine)exModal(`<h3>导出没成功</h3><p>${esc(noErrPre(ev.msg))}</p><div class="exb"><span data-x="close">关掉</span></div>`);return}};
 
 /* ================= 第十二批：点字设重点字（选中字幕 → 上方逐字排开，点一下或拖过几个字 → 金色重点字） ================= */
 function capK(it){const x=EDITS.find(y=>y.it===it&&!y.sent);return x&&x.n.k!=null?x.n.k:((it.o&&it.o.k)||'')}
@@ -1858,6 +1874,8 @@ function marksSwap(p){try{const o=localStorage.getItem(MKEY+'-proj');if(o===p)re
 const _LIVE6=window.__LIVE;window.__LIVE=d=>{const p=d.proj||'';if(p!==PROJ){
     if(PROJ){pendSave();if(SEL){SEL.el.classList.remove('sel');SEL=null}EDITS=[];LAST_EIDS=[];UNDO=[];REDO=[];BASE=null;BASESIG='';updCount();drawUndo()}
     PROJ=p;PEND_READY=false;if(p)marksSwap(p)}return _LIVE6(d)};
+/* 画面元素、大字、调色、打码、抠像各自在换项目时放弃上一支没出片的摆放；同一次换项目只提示一次 */
+function projDropToast(){const n=Date.now();if(n-(projDropToast.t||0)<3000)return;projDropToast.t=n;toast('换项目了，上一支还没出片的摆放已经放弃')}
 const _soft6=softReset;softReset=function(){PEND_READY=false;return _soft6()};
 const _replay6=replay;replay=async function(){PEND_READY=false;return _replay6()};
 const oKey=it=>JSON.stringify([it.lane,it.key,it.o]);
@@ -1963,6 +1981,12 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
   ['dragenter','dragover'].forEach(k=>bs.addEventListener(k,e=>{if(![...e.dataTransfer.types].includes('Files'))return;e.preventDefault();bs.classList.add('hot')}));
   bs.addEventListener('dragleave',e=>{if(!bs.contains(e.relatedTarget))bs.classList.remove('hot')});
   bs.addEventListener('drop',e=>{if(!e.dataTransfer.files.length)return;e.preventDefault();bs.classList.remove('hot');if(!BRIDGE||!BKEY){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return}open();dropFiles(e.dataTransfer.files)});
+  /* 全页保护：档案没对准上面两个拖放区就放开，浏览器会整页换成那个档案（独立窗口没有返回键，工作台就不见了）→ 一律挡下；是影片、录音就照样收进素材 */
+  addEventListener('dragover',e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files'))e.preventDefault()});
+  addEventListener('drop',e=>{if(!e.dataTransfer||!e.dataTransfer.files.length||(e.target.closest&&e.target.closest('#njdrop,.njbin')))return;e.preventDefault();bs.classList.remove('hot');
+    const ok=[...e.dataTransfer.files].some(f=>/\.(mp4|mov|m4v|mkv|avi|webm|mts|mxf|mp3|wav|m4a|aac)$/i.test(f.name));
+    if(!BRIDGE||!BKEY){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return}
+    if(!ok){toast('拖进来的不是影片或录音 · 影片请拖到左边「素材」框，或「新建影片」的虚线框里');return}open();dropFiles(e.dataTransfer.files)});
   bs.addEventListener('click',async e=>{if(e.target.closest('.m,.genbtn'))return;if(!BRIDGE||!BKEY){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return}open();WAITSEQ=Date.now()%1e9;toast('选档案的视窗打开了（可能在别的视窗后面）');if(!await send({pick:true,seq:WAITSEQ}))WAITSEQ=0});
   box.addEventListener('click',async e=>{if(e.target===box){box.classList.remove('on');return}
     const b=e.target.closest('[data-x]');if(!b)return;const x=b.dataset.x;
@@ -2058,6 +2082,8 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
       <span class="njbtn" data-x="again">再画一张</span></div></div><div class="njgo"><u data-x="close">关掉</u></div>`;
     else body=`<p style="color:#ff9b9b;margin:10px 0">${E(MSG)}</p><div class="njgo"><b data-x="back">← 回去再试</b><u data-x="close">关掉</u></div>`;
     box.innerHTML=`<div><h3>🎨 用 ChatGPT 生成图</h3><div class="sub">封面、证明卡背景、补画面、小图标。画好的图会放进素材。</div>${body}</div>`;
+    const im=box.querySelector('.res img');if(im)im.addEventListener('error',()=>{const raw=im.getAttribute('src')||'';   // 浏览器不给直接读档：改走插件的小通道（跟播放器一样）
+      if(!im.dataset.vb&&raw.startsWith('file://')&&typeof window.__viaBridge=='function'){im.dataset.vb=1;const b=window.__viaBridge(raw);if(b&&b!==raw)im.src=b}});
     const ta=box.querySelector('#gndesc');if(ta){ta.addEventListener('input',()=>{DESC=ta.value;box.querySelector('[data-x=next]').classList.toggle('off',!DESC.trim())});ta.focus()}
   }
   const open=()=>{if(!BRIDGE||typeof BKEY==='undefined'){}draw();box.classList.add('on')};
@@ -2078,7 +2104,7 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
   const _L=window.__LIVE;window.__LIVE=d=>{window.__LGKEY=d.bkey||'';return _L(d)};
   const _h=handle;handle=function(ev){if(ev.type!='gen')return _h(ev);if(!SEQ||ev.seq!==SEQ)return;
     if(ev.state=='run')return;clearInterval(TM);
-    if(ev.state=='done'){RES={name:ev.name+(ev.size?'（'+ev.size+'）':''),url:'file://'+encodeURI(ev.path)};STAGE='done';toast('🎨 ChatGPT 画好了：'+ev.name);snd.done&&snd.done()}
+    if(ev.state=='done'){RES={name:ev.name+(ev.size?'（'+ev.size+'）':''),url:ev.url||'file://'+encodeURI(ev.path)};/* 插件给的 url 已处理 Windows 反斜线 */STAGE='done';toast('🎨 ChatGPT 画好了：'+ev.name);snd.done&&snd.done()}
     else{STAGE='fail';MSG=ev.msg||'没画成功'}
     SEQ=0;draw();box.classList.add('on')};
 })();
@@ -2248,6 +2274,9 @@ window.__gradeApply=()=>{try{apply()}catch(e){}};
     if(ev.type=='auto'&&GSEQ&&ev.seq==GSEQ&&ev.state=='fail'){GDIRTY=true;GSEQ=0;apply()}
     if(ev.type=='auto'&&GSEQ&&ev.seq==GSEQ&&ev.state=='done'){GSEQ=0;setTimeout(apply,0)}
     return _hg(ev)};
+  /* 换项目：上一支还没套用的调色放弃，改回剪辑表里的颜色（新项目的 grade 事件随后会再套一次） */
+  let GPJ='';const _LVg=window.__LIVE;window.__LIVE=d=>{const p=(d&&d.proj)||'';
+    if(p&&GPJ&&p!==GPJ){if(GDIRTY)projDropToast();GDIRTY=false;GSEQ=0;DRAG=false;G=cp(LYG);draw();apply()}if(p)GPJ=p;return _LVg(d)};
   /* 新影片载入：出片程序已经把剪辑表里的调色做进去了 → 面板只模拟差额 */
   let lastSrc='';
   v.addEventListener('loadeddata',()=>{const s=v.currentSrc||v.src;if(s!==lastSrc){lastSrc=s;LOADED=true;B=cp(LYG);apply()}});
@@ -2341,7 +2370,7 @@ let AISTATE='idle';
   const ZH={'轻快':'upbeat','开心':'happy','快乐':'happy','商务':'corporate','放松 lofi':'lofi','放松':'chill','钢琴':'piano','大片感':'cinematic','电影感':'cinematic','木吉他':'acoustic guitar','吉他':'guitar','悲伤':'sad','紧张':'tension','可爱':'cute','科技':'technology','节奏':'beat','鼓':'drums',
     '嗖一声':'whoosh','嗖':'whoosh','啵':'pop','点击':'click','滑鼠':'mouse click','鼠标':'mouse click','叮':'ding','刷过去':'swoosh','转场':'transition whoosh','拍照快门':'camera shutter','快门':'camera shutter','拍照':'camera shutter','打字声':'typing','打字':'typing','键盘':'keyboard typing','收银机':'cash register','钱':'cash register','金币':'coin','掌声':'applause','笑声':'laugh','爆炸':'explosion','心跳':'heartbeat','通知':'notification','错误':'error buzzer','答对':'correct answer','答错':'wrong answer','鼓声':'drum roll','鸟叫':'birds','下雨':'rain','雷':'thunder','门铃':'doorbell','电话':'phone ring','脚步':'footsteps','玻璃':'glass','水':'water splash','风':'wind'};
   const toEn=q=>{const t=String(q||'').trim();if(TAB=='video'||!/[\u4e00-\u9fff]/.test(t))return t;if(ZH[t])return ZH[t];let o=t;Object.keys(ZH).sort((a,b)=>b.length-a.length).forEach(k=>{o=o.split(k).join(' '+ZH[k]+' ')});return o.replace(/\s+/g,' ').trim()};
-  let TAB=(['video','music','sfx','card','motion'].includes(localStorage.getItem('lg_libtab'))?localStorage.getItem('lg_libtab'):'sfx'),SRC='pexels',Q={video:'',music:'',sfx:''},RES={},PAGE={},MORE={},SEQ=0,LOADING=false,MSG='',HAS={pexels:false,pixabay:false},GOT={},PEND={},GSQ={};
+  let TAB=(['video','music','sfx','card','motion'].includes(localStorage.getItem('lg_libtab'))?localStorage.getItem('lg_libtab'):'sfx'),SRC='pexels',Q={video:'',music:'',sfx:''},RES={},PAGE={},MORE={},SEQ=0,LOADING=false,MSG='',HAS={pexels:false,pixabay:false},GOT={},PEND={},GSQ={},RK={};   // RK：1=自己按了「换钥匙」（旧钥匙还能用，可以回去搜）；2=插件说钥匙不对
   let CARD={style:'title',text:'',sub:'',sec:3,color:'f5c451'},CLIP=null,CSEQ=0,CKIND='',CBUSY=false,MIMG='',MST='in',MSEC=4;
   const resKey=()=>TAB=='video'?'video:'+SRC:TAB;
   const at=()=>{const t=nowT();return Math.round(t*10)/10};
@@ -2356,7 +2385,7 @@ let AISTATE='idle';
   function bodySearch(){
     const k=resKey(),list=RES[k]||[];
     if(TAB=='video'&&!HAS[SRC])return keyForm();
-    let h=`<div class="srow">${TAB=='video'?`<span class="seg"><i data-x="src" data-v="pexels" class="${SRC=='pexels'?'on':''}">Pexels</i><i data-x="src" data-v="pixabay" class="${SRC=='pixabay'?'on':''}">Pixabay</i></span>`:''}
+    let h=`<div class="srow">${TAB=='video'?`<span class="seg"><i data-x="src" data-v="pexels" class="${SRC=='pexels'?'on':''}">Pexels</i><i data-x="src" data-v="pixabay" class="${SRC=='pixabay'?'on':''}">Pixabay</i></span><u data-x="rekey" title="钥匙贴错了、搜不到，或想换一把" style="align-self:center;font-size:12px;color:var(--tx3);cursor:pointer;white-space:nowrap">换钥匙</u>`:''}
       <input id="libq" placeholder="${TAB=='video'?'要什么画面？中文、英文都可以，例如：咖啡店、typing':'打中文就可以，例如：'+(TAB=='music'?'轻快、钢琴、放松':'嗖一声、叮、打字声')}" value="${E(Q[TAB])}"><span class="bt" data-x="search">🔍 搜</span></div>
       <div class="chips">${IDEA[TAB].map(w=>`<i data-x="idea" data-v="${E(w)}">${E(w)}</i>`).join('')}</div>`;
     if(MSG)h+=`<div class="empty">${E(MSG)}</div>`;
@@ -2371,11 +2400,11 @@ let AISTATE='idle';
     const place=TAB=='video'?'📍 放在这里':TAB=='music'?'🎵 当背景音乐':'🔊 加在这里';
     return `<span data-x="get" class="${g?'ok':''}">${g?'✓ 已下载':'⬇ 下载'}</span><span class="p" data-x="place" title="${TAB=='music'?'下载好交给 AI 当整支片的背景音乐':'下载好交给 AI 放在播放头 '+fmtT(at())}">${place}</span>`}
   function keyForm(){const P=SRC=='pexels';return `<div class="srow"><span class="seg"><i data-x="src" data-v="pexels" class="${P?'on':''}">Pexels</i><i data-x="src" data-v="pixabay" class="${!P?'on':''}">Pixabay</i></span></div>
-    <div class="keybox"><h4>第一次用 ${P?'Pexels':'Pixabay'}：贴上免费的「钥匙」（只要做一次）</h4>
+    <div class="keybox"><h4>${RK[SRC]==2?'钥匙不对，重新贴':RK[SRC]?'换一把':'第一次用'} ${P?'Pexels':'Pixabay'}：贴上免费的「钥匙」${RK[SRC]?'':'（只要做一次）'}</h4>
     ${P?'<ol><li>打开 <a href="https://www.pexels.com/api/" target="_blank">pexels.com/api</a>，免费注册登入</li><li>按「Your API Key」，复制那一串英文数字</li><li>贴在下面，按「存起来」</li></ol>'
       :'<ol><li>打开 <a href="https://pixabay.com/api/docs/" target="_blank">pixabay.com/api/docs</a>，免费注册登入</li><li>页面上「Parameters」那里的 key（绿色那串）就是你的钥匙，复制</li><li>贴在下面，按「存起来」</li></ol>'}
     <div class="fld"><input id="libkey" placeholder="贴上 ${P?'Pexels':'Pixabay'} 钥匙" autocomplete="off"><span class="bt" data-x="savekey">存起来</span></div>
-    <small style="color:var(--tx3)">钥匙只存在你这台电脑（~/.longge-live/keys.json），不会传给龙哥或别人。免费方案每小时可以搜几百次，够用。</small>${MSG?`<div style="color:#ffb4b4;margin-top:8px">${E(MSG)}</div>`:''}</div>`}
+    <small style="color:var(--tx3)">钥匙只存在你这台电脑（~/.longge-live/keys.json），不会传给龙哥或别人。免费方案每小时可以搜几百次，够用。</small>${RK[SRC]==1?'<div style="margin-top:8px"><u data-x="keyback" style="cursor:pointer;color:var(--tx3);font-size:12px">← 先不换，回去搜</u></div>':''}${MSG?`<div style="color:#ffb4b4;margin-top:8px">${E(MSG)}</div>`:''}</div>`}
   const CST=[['title','标题卡','大标题 + 金色底线'],['key','重点字卡','整条色块，字压在上面'],['num','数字卡','数字从 0 跳到你写的数']];
   const COLS=['f5c451','ff5a5a','4ade80','5ee6ff','a78bfa','ffffff'];
   function clipPrev(){return CLIP?`<video src="${E(CLIP.url)}" autoplay loop muted playsinline></video>`:`<div class="cph">${CBUSY?'做影片中…':'做好会在这里播放'}</div>`}
@@ -2426,10 +2455,12 @@ let AISTATE='idle';
     if(x=='close')return close();
     if(x=='tab'){TAB=v;try{localStorage.setItem('lg_libtab',v)}catch(_){}MSG='';stopAudio();draw();return}
     if(x=='src'){SRC=v;MSG='';draw();return}
+    if(x=='rekey'){RK[SRC]=1;HAS[SRC]=false;MSG='';draw();return}
+    if(x=='keyback'){RK[SRC]=0;HAS[SRC]=true;MSG='';draw();return}
     if(x=='idea'){Q[TAB]=v;search();return}
     if(x=='search')return search();
     if(x=='more')return more();
-    if(x=='savekey'){const k=($('libkey').value||'').trim();if(k.length<10){toast('钥匙看起来不对，再复制一次');return}MSG='';LGPOST({lib:'keys',seq:Date.now()%1e9,[SRC]:k}).then(ok=>ok&&toast('存好了，可以搜了'));return}
+    if(x=='savekey'){const k=($('libkey').value||'').trim();if(k.length<10){toast('钥匙看起来不对，再复制一次');return}MSG='';const s0=SRC;LGPOST({lib:'keys',seq:Date.now()%1e9,[s0]:k}).then(ok=>{if(!ok)return;HAS[s0]=true;RK[s0]=0;MSG='';toast('存好了，可以搜了');if(box.classList.contains('on'))draw()});return}   // 存好就回到搜寻（插件的 keys 消息内容没变时不会再送）
     if(x=='play'){const it=itemOf(b);if(!it)return;if(PLAYING==it.id){stopAudio();draw();return}audio.src=it.preview;audio.play().then(()=>{PLAYING=it.id;draw()}).catch(()=>toast('这个放不出来，换一个'));return}
     if(x=='get'||x=='place'){const it=itemOf(b);if(it)get(it,x=='place');return}
     if(x=='cst'){CARD.style=v;draw();return}if(x=='ccol'){CARD.color=v;draw();return}if(x=='csec'){CARD.sec=+v;draw();return}
@@ -2443,9 +2474,13 @@ let AISTATE='idle';
   });
   const _h=handle;handle=function(ev){
     if(ev.type=='lib'){
-      if(ev.op=='keys'&&ev.has){HAS=ev.has;if(box.classList.contains('on'))draw();return}
+      if(ev.op=='keys'&&ev.has){HAS=ev.has;RK={};if(box.classList.contains('on'))draw();return}
       if(ev.op=='saved'){MSG='';return}
       if(ev.op=='results'&&ev.seq===SEQ){const k=ev.src=='pexels'||ev.src=='pixabay'?'video:'+ev.src:ev.src;RES[k]=(ev.page>1?(RES[k]||[]):[]).concat(ev.items||[]);MORE[k]=!!ev.more;LOADING=false;MSG=(RES[k]||[]).length?'':'没找到，换个说法（用英文搜通常比较多）';draw();return}
+      if(ev.op=='fail'&&ev.msg=='BADKEY'){if(!(ev.seq===SEQ||ev.id||GSQ[ev.seq]))return;   // 只认这次的请求：重开工作台重播旧消息时不要又跳回贴钥匙
+        const s=ev.src=='pexels'||ev.src=='pixabay'?ev.src:SRC;   // 钥匙不对：回到贴钥匙的画面重贴
+        if(ev.seq===SEQ)LOADING=false;const id=ev.id||GSQ[ev.seq];if(id){delete GSQ[ev.seq];if(GOT[id]==='get')delete GOT[id];delete PEND[id]}
+        HAS[s]=false;RK[s]=2;if(TAB=='video')SRC=s;MSG='钥匙不对，请重新贴一次';toast('钥匙不对，请重新贴一次');if(box.classList.contains('on'))draw();return}
       if(ev.op=='fail'&&ev.seq===SEQ){LOADING=false;MSG=ev.msg=='NOKEY'?'':ev.msg;if(ev.msg=='NOKEY'&&ev.src)HAS[ev.src]=false;draw();return}
       if(ev.op=='fail'&&(ev.id||GSQ[ev.seq])){const id=ev.id||GSQ[ev.seq];delete GSQ[ev.seq];if(GOT[id]==='get')delete GOT[id];delete PEND[id];toast(ev.msg||'下载失败');draw();return}
       if(ev.op=='fail'){toast(ev.msg||'素材库出错');return}
@@ -2760,7 +2795,7 @@ let AISTATE='idle';
    存在 layout.json 的 blur：[{s,e,x,y,w,h,mode}]，出片后插件自己套上（导出也一样） */
 (function(){
   const fr=$('frame'),host=document.querySelector('.fzin')||fr,pzb=document.querySelector('.pzbar');if(!fr)return;
-  let BL=[],BDIRTY=false,BSEQ=0,SELB=-1,DRAW=false,DR=null,CANDS=null,VSEQ=0,VBUSY='',VTB=null;   // VTB：正在跟踪的框本身＋发出时的 s/e
+  let BL=[],LBL=[],BDIRTY=false,BSEQ=0,SELB=-1,DRAW=false,DR=null,CANDS=null,VSEQ=0,VBUSY='',VTB=null;   // LBL：剪辑表里最近一次的打码框（换项目时改回它）   // VTB：正在跟踪的框本身＋发出时的 s/e
   /* 有跟踪的框：照时间算出现在的位置 */
   function posAt(b,t){const k=b.track;if(!k||k.length<2)return b;if(t<=k[0][0])return {x:k[0][1],y:k[0][2],w:k[0][3],h:k[0][4]};const L=k[k.length-1];if(t>=L[0])return {x:L[1],y:L[2],w:L[3],h:L[4]};
     let i=0;while(i<k.length-2&&k[i+1][0]<t)i++;const a=k[i],z=k[i+1],f=(t-a[0])/((z[0]-a[0])||1);return {x:a[1]+(z[1]-a[1])*f,y:a[2]+(z[2]-a[2])*f,w:a[3]+(z[3]-a[3])*f,h:a[4]+(z[4]-a[4])*f}}
@@ -2877,10 +2912,13 @@ let AISTATE='idle';
         const fp=t=>{const p=toPanel(t);return f1(p==null?t:p)};   // 提示用面板时间，关键帧照旧存剪辑表时间
         toast(ev.lost!=null?'跟到 '+fp(ev.lost)+' 跟丢了（东西出画面或被挡住），后面停在最后的位置；可以把播放头拉到那里重新框一次再跟踪':'✓ 跟住了：'+fp(kf[0][0])+' – '+fp(kf[kf.length-1][0]));return}
       return}
-    if(ev.type=='blur'){if(!BDIRTY&&!DR){const ob=VBUSY=='track'&&VTB?VTB.b:null;BL=(ev.list||[]).map(b=>({...b}));if(SELB>=BL.length)SELB=-1;
+    if(ev.type=='blur'){LBL=ev.list||[];if(!BDIRTY&&!DR){const ob=VBUSY=='track'&&VTB?VTB.b:null;BL=(ev.list||[]).map(b=>({...b}));if(SELB>=BL.length)SELB=-1;
       /* 跟踪中整份换掉了：用 s/e 把正在跟踪的框对回来，对不上（被删或片段剪过）就记成没有 */if(ob){let best=null,bd=9;BL.forEach(b=>{if(Math.abs(b.s-VTB.s)<.011&&Math.abs(b.e-VTB.e)<.011){const d=Math.abs(b.x-ob.x)+Math.abs(b.y-ob.y);if(d<bd){bd=d;best=b}}});VTB.b=best}}return}
     if(ev.type=='auto'&&BSEQ&&ev.seq==BSEQ){if(ev.state=='fail')BDIRTY=true;if(ev.state!='render'&&ev.state!='apply'&&ev.state!='warn')BSEQ=0}   // 跟抠像一样：进度消息不清 BSEQ，之后的失败才认得出来、下次重送
     return _h(ev)};
+  /* 换项目：上一支还没出片的打码框放弃，改回剪辑表里的（BSEQ 也清掉，旧的那批失败才不会把旧框送进新项目） */
+  let BPJ='';const _LVb=window.__LIVE;window.__LIVE=d=>{const p=(d&&d.proj)||'';
+    if(p&&BPJ&&p!==BPJ){if(BDIRTY)projDropToast();BDIRTY=false;BSEQ=0;SELB=-1;DR=null;BL=LBL.map(b=>({...b}));render()}if(p)BPJ=p;return _LVb(d)};
 })();
 </script>
 
@@ -3053,7 +3091,7 @@ let AISTATE='idle';
    出草稿 / 导出前插件自己抠（Mac 内建人像分割，免费、不上网），字幕和动效照常盖在上面 */
 (function(){
   const fr=$('frame'),pzb=document.querySelector('.pzbar');if(!fr||!pzb)return;
-  let KL=[],KDIRTY=false,KSEQ=0,SEL=-1;
+  let KL=[],LKL=[],KDIRTY=false,KSEQ=0,SEL=-1;   // LKL：剪辑表里最近一次的抠像段（换项目时改回它）
   const SW=['#00b140','#ffffff','#111111','#f5c451','#3b82f6','#f472b6'];
   const D=()=>v.duration&&isFinite(v.duration)?v.duration:typeof DUR!='undefined'&&DUR>0?DUR/1.04:0;
   const f1=t=>{t=Math.max(0,t);return Math.floor(t/60)+':'+(t%60).toFixed(1).padStart(4,'0')};
@@ -3103,9 +3141,12 @@ let AISTATE='idle';
   const _ap=autoPayload;autoPayload=function(){const P=_ap();if(KDIRTY){P.key=out();KSEQ=P.seq;KDIRTY=false;setTimeout(draw,0)}return P};
   const _aw=autoWanted;autoWanted=function(){return _aw()||KDIRTY};
   const _h=handle;handle=function(ev){
-    if(ev.type=='key'){if(!KDIRTY){KL=(ev.list||[]).map(k=>({...k}));if(SEL>=KL.length)SEL=-1;if(bar.classList.contains('on')){if(SEL<0)pickSel();draw()}btn.classList.toggle('kyon',KL.length>0)}return}
+    if(ev.type=='key'){LKL=ev.list||[];if(!KDIRTY){KL=(ev.list||[]).map(k=>({...k}));if(SEL>=KL.length)SEL=-1;if(bar.classList.contains('on')){if(SEL<0)pickSel();draw()}btn.classList.toggle('kyon',KL.length>0)}return}
     if(ev.type=='auto'&&KSEQ&&ev.seq==KSEQ){if(ev.state=='fail')KDIRTY=true;if(ev.state!='render'&&ev.state!='apply')KSEQ=0}
     return _h(ev)};
+  /* 换项目：上一支还没出片的抠像放弃，改回剪辑表里的 */
+  let KPJ='';const _LVk=window.__LIVE;window.__LIVE=d=>{const p=(d&&d.proj)||'';
+    if(p&&KPJ&&p!==KPJ){if(KDIRTY)projDropToast();KDIRTY=false;KSEQ=0;KL=LKL.map(k=>({...k}));SEL=-1;if(bar.classList.contains('on')){pickSel();draw()}btn.classList.toggle('kyon',KL.length>0)}if(p)KPJ=p;return _LVk(d)};
 })();
 </script>
 <style>
@@ -3489,7 +3530,8 @@ requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
   function draw(){const it=SEL&&SEL.el.isConnected&&COL[SEL.kind]?SEL:null;
     if(!it){if(box.classList.contains('on')){box.classList.remove('on');side.classList.remove('hasinsp');sig=''}return}
     const x=EDITS.find(y=>y.it===it&&!y.sent),del=!!(x&&x.del),src=String(it.src||'').split(/[\\/]/).pop().replace(/\.[^.]+$/,'');
-    const g=[it.kind,it.o.t,it.s.toFixed(2),it.e.toFixed(2),del,src].join('|');if(g===sig&&box.classList.contains('on'))return;sig=g;
+    const ms=window.__msel?__msel.list:[],mn=ms.length>1&&ms.includes(it)?ms.length:0;   // 这一段在多选里：删除键明讲会一起删几个
+    const g=[it.kind,it.o.t,it.s.toFixed(2),it.e.toFixed(2),del,src,mn].join('|');if(g===sig&&box.classList.contains('on'))return;sig=g;
     const nm=it.kind=='seg'?(src||it.o.t):it.o.t;
     let kv=`<b>位置</b><span>${f(it.s)} → ${f(it.e)}</span><b>长度</b><span>${(it.e-it.s).toFixed(2)} 秒</span>`;
     if(it.kind=='seg'){const si=srcT(it,it.s),so=srcT(it,it.e);kv+=`<b>原素材</b><span>${f(si)} → ${f(so)}</span>`}
@@ -3497,7 +3539,7 @@ requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
       <button data-x="play">▶ 播放这段</button><button data-x="go">⇤ 跳到开头</button>
       <button data-x="q" title="把播放头前面的部分剪掉">剪掉前面 <kbd>Q</kbd></button><button data-x="w" title="把播放头后面的部分剪掉">剪掉后面 <kbd>W</kbd></button>
       ${it.kind!='seg'?'<button data-x="l">← 往前 0.1 秒</button><button data-x="r">往后 0.1 秒 →</button>':''}
-      <button class="dl${del?' on':''}" data-x="del">${del?'↺ 已标成删除 · 点一下改回来':'🗑 删除这段'} <kbd>Delete</kbd></button>
+      <button class="dl${del&&!mn?' on':''}" data-x="del">${mn?'🗑 删除选中的 '+mn+' 个':del?'↺ 已标成删除 · 点一下改回来':'🗑 删除这段'} <kbd>Delete</kbd></button>
 `;
     box.querySelector('.nm').textContent=nm;box.classList.add('on');side.classList.add('hasinsp')}
   setInterval(draw,150);window.__inspDo=k=>{sig='';draw();const b=box.querySelector('[data-x="'+k+'"]');if(b)b.click()};   // 右键菜单共用同一套动作
@@ -3507,7 +3549,7 @@ requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
     else if(k=='go'){if(!v.paused)v.pause();seekTo(it.s);followPh(it.s)}
     else if(k=='q'||k=='w'){window.__trimTo&&window.__trimTo(k=='q'?'s':'e')}
     else if(k=='l'||k=='r'){const d=k=='l'?-.1:.1,L=it.e-it.s,s0=Math.max(0,Math.min(DUR-L,it.s+d));it.s=s0;it.e=s0+L;place(it);const x=getEdit(it);x.n.s=it.s;x.n.e=it.e;dropIfSame(x);refreshEdit(it);listMarks();updCount()}
-    else if(k=='del'){dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true}))}
+    else if(k=='del'){const ms=window.__msel?__msel.list:[];if(ms.length>1&&ms.includes(it)&&__msel.del)__msel.del();else delOne(it)}
     sig='';draw()});
   /* 「播放这段」播到结尾自己停 */
   v.addEventListener('timeupdate',()=>{if(playEnd>=0&&nowT()>=playEnd-.03){v.pause();playEnd=-1}});
@@ -3705,7 +3747,8 @@ requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
     if(seg&&inside)h+=SP+I('split','从这里切开','S')+I('q','删掉这里之前','Q')+I('w','删掉这里之后','W');
     else if(it.kind!='cap'&&inside)h+=SP+I('q','删掉这里之前','Q')+I('w','删掉这里之后','W');
     if(it.kind=='sf'||it.kind=='mo')h+=I('l','往前 0.1 秒')+I('r','往后 0.1 秒');
-    h+=SP+(del?I('del','改回来（不删了）','Delete','','undo'):I('del','删除这'+(seg?'段':it.kind=='cap'?'句':'个'),'Delete','dg'));
+    const ms=window.__msel?__msel.list:[],mn=ms.length>1&&ms.includes(it)?ms.length:0;   // 右键点的这个在多选里：明讲会一起删几个
+    h+=SP+(mn?I('del','删除选中的 '+mn+' 个','Delete','dg'):del?I('del','改回来（不删了）','Delete','','undo'):I('del','删除这'+(seg?'段':it.kind=='cap'?'句':'个'),'Delete','dg'));
     m.innerHTML=h;m.querySelector('.hd').textContent=(NAME[it.kind]||'片段')+(nm?' · '+nm:'');
     ctx={it,t};m.classList.add('on');
     const W=m.offsetWidth,H=m.offsetHeight;let L=e.clientX+2,T=e.clientY+2;if(L+W>innerWidth-8)L=e.clientX-W-2;if(T+H>innerHeight-8)T=Math.max(8,e.clientY-H-2);m.style.left=L+'px';m.style.top=T+'px'}
@@ -3713,6 +3756,7 @@ requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
     const el=document.elementsFromPoint(e.clientX,e.clientY).map(x=>x.closest&&x.closest('#lanes .it')).find(Boolean);if(!el){close();return}
     const it=ALL.find(a=>a.el===el&&a.kind);if(!it)return;e.preventDefault();
     const ln=el.closest('.lane');if(window.__trackLocked&&ln&&__trackLocked(ln.id)){close();toast('这条轨道锁住了：点左边的锁打开才能改');return}
+    if(window.__msel&&!__msel.list.includes(it))__msel.clear();   // 右键点到多选以外的那一个：先取消多选，后面的删除只管这一个
     if(!v.paused)v.pause();select(it);open(e,it)},true);
   m.addEventListener('pointerdown',e=>e.stopPropagation());
   m.addEventListener('click',e=>{const b=e.target.closest('.mi');if(!b||!ctx)return;const {it,t}=ctx,k=b.dataset.k;close();if(SEL!==it)select(it);
@@ -3724,7 +3768,7 @@ requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
     else if(k=='find'){window.__fr&&__fr.open()}
     else if(k=='te'){window.__te&&__te.open()}
     else if(k=='split'||k=='q'||k=='w'){seekTo(t);followPh(t);setTimeout(()=>{if(k=='split')dispatchEvent(new KeyboardEvent('keydown',{key:'s',bubbles:true}));else window.__trimTo&&__trimTo(k=='q'?'s':'e')},30)}
-    else if(k=='del')dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true}))});
+    else if(k=='del'){const ms=window.__msel?__msel.list:[];if(ms.length>1&&ms.includes(it)&&__msel.del)__msel.del();else delOne(it)}});
   addEventListener('pointerdown',e=>{if(m.classList.contains('on')&&!m.contains(e.target))close()},true);
   addEventListener('keydown',e=>{if(e.key=='Escape'&&m.classList.contains('on')){close();e.stopImmediatePropagation()}},true);
   addEventListener('wheel',e=>{if(!m.contains(e.target))close()},{passive:true,capture:true});addEventListener('blur',close);   // 自己滚动才关（选中片段时时间轴会自动跟着捲，不能因此关掉）
@@ -3871,7 +3915,8 @@ requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
     snd&&snd.kick&&snd.kick(1.3,.5);
     toast('✓ '+[did.length?'修好了：'+did.join('、'):'',ai.length?'交给 AI：'+ai.join('、'):''].filter(Boolean).join(' · '));setTimeout(run,500)});
   setInterval(run,2000);setTimeout(run,1200);
-  const _h=handle;handle=function(ev){if(ev.type=='loud')window.__loudSent='';const r=_h(ev);if(ev.type=='loud'||ev.type=='preview'||ev.type=='cap')setTimeout(run,400);return r};
+  let RUNT=0;   // 重读剪辑表时几百个 cap 事件一起来：合并成 0.4 秒后跑一次
+  const _h=handle;handle=function(ev){if(ev.type=='loud')window.__loudSent='';const r=_h(ev);if(ev.type=='loud'||ev.type=='preview'||ev.type=='cap'){clearTimeout(RUNT);RUNT=setTimeout(run,400)}return r};
 })();
 </script>
 
@@ -4846,16 +4891,18 @@ body:has(.mcnt.on) .kwbar{visibility:hidden!important}
   // 2) Delete：一起删（再按一次一起改回来）；Esc：取消多选
   addEventListener('keydown',e=>{if(/TEXTAREA|INPUT|SELECT/.test(e.target.tagName)||e.target.isContentEditable)return;
     if(e.key=='Escape'&&MS.size>1){clear();return}
-    if((e.key=='Delete'||e.key=='Backspace')&&MS.size>1){e.preventDefault();e.stopImmediatePropagation();
+    if((e.key=='Delete'||e.key=='Backspace')&&MS.size>1){e.preventDefault();e.stopImmediatePropagation();delAll()}},true);
+  function delAll(){
       const L=[...MS].filter(a=>a.el.isConnected),olds=L.filter(a=>!a.isNew),news=L.filter(a=>a.isNew);
       const allDel=olds.length&&olds.every(a=>{const x=EDITS.find(y=>y.it===a&&!y.sent);return x&&x.del});
       RESTORING=true;try{news.forEach(a=>{MS.delete(a);dropNew(a)})}finally{RESTORING=false}   // 中间不记步骤，下面 updCount 一次记成一步
       olds.forEach(a=>{const x=getEdit(a);x.del=!allDel;dropIfSame(x);refreshEdit(a)});
       listMarks();updCount();snd&&snd.pop&&snd.pop(.8);draw();
-      toast(allDel?`${olds.length} 个都改回来了`:`${L.length} 个一起标成删除 · `+(news.length?'⌘Z 可以撤销':'再按 Delete 一起改回来'))}},true);
+      toast(allDel?`${olds.length} 个都改回来了`:`${L.length} 个一起标成删除 · `+(news.length?'⌘Z 可以撤销':'再按 Delete 一起改回来'))}
   // 剪辑表重读后，选中的东西可能已经换掉了
   const _hM=handle;handle=function(ev){const r=_hM(ev);if(['reset','applied','cap','seg'].includes(ev.type)){[...MS].forEach(a=>{if(!a.el.isConnected)MS.delete(a)});draw()}return r};
-  window.__msel={get list(){return [...MS]},clear,add(it){add(it);draw()}};
+  window.__msel={get list(){return [...MS]},clear,add(it){add(it);draw()},
+    del(){if(typeof applying=='function'&&applying()){toast('正在套用改动，等一下下再改');return}if(MS.size>1)delAll()}};   // 右键选单、属性卡的「删除选中的 N 个」
 })();
 </script>
 <!-- 第二十二批：键盘微调位置（像 Premiere 的 Alt+←/→）—— 选中的一帧一帧挪，多选一起挪 -->
@@ -5707,6 +5754,9 @@ body:has(.frame.lvon) .rawtag{display:none!important}
       return}
     if(ev.type=='auto'&&BSEQ&&(ev.seq==BSEQ||!ev.seq&&ev.state!='done')){if(ev.state=='fail'||ev.state=='none'){Object.assign(PEND,SENT);SENT={};DIRTY=Object.keys(PEND).length>0;BSEQ=0}else if(ev.state=="done"){BSEQ=0;setTimeout(()=>{SENT={}},60000)}}   // 不带 seq 的 fail、none 也算没写进去
     return _h(ev)};
+  /* 换项目：上一支还没出片的大字位置放弃（同 id 的大字才不会被套到新项目） */
+  let TPJ='';const _LVbg=window.__LIVE;window.__LIVE=d=>{const p=(d&&d.proj)||'';
+    if(p&&TPJ&&p!==TPJ){if(Object.keys(PEND).length)projDropToast();clearTimeout(nT);PEND={};SENT={};DIRTY=false;BSEQ=0;SEL=null;DR=null}if(p)TPJ=p;return _LVbg(d)};
   window.__BIG=()=>({BIG,PEND,SENT,DIRTY,SEL});   // 测试用
   window.__BIGQ={n:()=>Object.keys(PEND).filter(id=>{const b=BIG.find(x=>x.id===id);return b&&!SENT[id]}).length,arm:()=>{if(Object.keys(PEND).length)DIRTY=true},clear:()=>{PEND={}}};
 })();
@@ -5856,6 +5906,9 @@ body:has(.frame.lvon) .rawtag{display:none!important}
         for(const id of Object.keys(PEND)){const e=ELS.find(x=>x.id===id);if(!e||!changed(e))delete PEND[id]}
         ADDS=ADDS.filter(a=>!ELS.some(x=>x.id===a.id))}}
     return _h(ev)};
+  /* 换项目：上一支还没出片的元素摆放放弃（AI 一律用 E1、E2 编号，不清掉会套到新项目同 id 的元素） */
+  let EPJ='';const _LVe=window.__LIVE;window.__LIVE=d=>{const p=(d&&d.proj)||'';
+    if(p&&EPJ&&p!==EPJ){if(ELS.some(changed)||ADDS.length||GO)projDropToast();PEND={};ADDS=[];HIST=[];SEL=null;SENT=null;GO=false;DR=null}if(p)EPJ=p;return _LVe(d)};
   window.__ELS=()=>({ELS,PEND,ADDS,SENT,SEL,n:nChg(),go,dup,del,undo,put});   // 测试用
 })();
 </script>
@@ -5863,20 +5916,27 @@ body:has(.frame.lvon) .rawtag{display:none!important}
 <!-- ================= 导出剪映草稿 ================= -->
 <style>.expop td:first-child{white-space:nowrap}.newjob.jyx.run{opacity:.75;pointer-events:none}.newjob.jyx.ok{color:#7ee2a8;border-color:rgba(126,226,168,.6)}</style>
 <script>
-(function(){const b=document.getElementById('jyexp');if(!b)return;let SEQ=0,T0=0,TM=0;const lab=t=>{b.textContent=t};
+(function(){const b=document.getElementById('jyexp');if(!b)return;let SEQ=0,T0=0,TM=0,WD=0,LT=0;const lab=t=>{b.textContent=t};
+  /* 防卡死：通道或钥匙一换（对话关掉、重新载入、别的对话接手）就放开；3 分钟都没消息也放开（SEQ 不清，之后真的做好照样跳视窗） */
+  function watch(br,bk){clearInterval(WD);WD=setInterval(()=>{if(!b.classList.contains('run')){clearInterval(WD);WD=0;return}
+    const cut=(window.__LGKEY||'')!==bk;   // 只看钥匙：小通道重开换端口时同一个插件还在做
+    if(!cut&&performance.now()-LT<180000)return;
+    clearInterval(WD);WD=0;clearInterval(TM);b.classList.remove('run');lab('✂ 剪映');
+    toast(cut?'剪映草稿被中断了（Claude 对话关掉、重新载入或换到另一个对话），请再按一次':'剪映草稿没有回应，请再按一次')},2000)}
   async function go(){if(b.classList.contains('run'))return;
     if(!BRIDGE){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return}
     /* 还没套用的改动先套用，草稿才会是最新的 */
     {const w=await waitApplied(()=>{lab('先套用改动…');b.classList.add('run')});b.classList.remove('run');lab('✂ 剪映');if(w!='ok'){toast(waitMsg(w));return}}
-    SEQ=Date.now()%1e9;T0=performance.now();b.classList.add('run');lab('做剪映草稿中…');clearInterval(TM);
+    SEQ=Date.now()%1e9;T0=LT=performance.now();b.classList.add('run');lab('做剪映草稿中…');clearInterval(TM);
     TM=setInterval(()=>{if(b.classList.contains('run'))lab('做剪映草稿中 '+Math.round((performance.now()-T0)/1000)+' 秒')},500);
-    try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({jianying:true,seq:SEQ,bk:window.__LGKEY||''})});if(!r.ok)throw 0}
+    const br=BRIDGE,bk=window.__LGKEY||'';
+    try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({jianying:true,seq:SEQ,bk,pj:typeof PROJ!='undefined'?PROJ:''})});if(!r.ok)throw 0;if(b.classList.contains('run'))watch(br,bk)}
     catch(e){clearInterval(TM);b.classList.remove('run');lab('✂ 剪映');toast('连不上插件')}}
   b.addEventListener('click',e=>{e.stopPropagation();go()});
-  const _hJY=handle;handle=function(ev){if(ev.type!='jianying')return _hJY(ev);const mine=SEQ&&ev.seq===SEQ;
+  const _hJY=handle;handle=function(ev){if(ev.type!='jianying')return _hJY(ev);LT=performance.now();const mine=SEQ&&ev.seq===SEQ;
     if(ev.state=='run'){if(mine&&ev.msg&&/安装/.test(ev.msg))toast(ev.msg);return}
     clearInterval(TM);b.classList.remove('run');
-    if(ev.state=='fail'){lab('✂ 剪映');if(mine)exModal(`<h3>剪映草稿没做成</h3><p>${esc(ev.msg||'')}</p><div class="exb"><span data-x="close">关掉</span></div>`);return}
+    if(ev.state=='fail'){lab('✂ 剪映');if(mine)exModal(`<h3>剪映草稿没做成</h3><p>${esc(noErrPre(ev.msg))}</p><div class="exb"><span data-x="close">关掉</span></div>`);return}
     if(ev.state=='done'){b.classList.add('ok');lab('✓ 已导出');setTimeout(()=>{b.classList.remove('ok');lab('✂ 剪映')},8000);
       if(!mine)return;snd.done&&snd.done();const i=ev.info||{},m=Math.floor((i.dur||0)/60),s=((i.dur||0)%60).toFixed(1);
       const miss=(i.miss&&i.miss.length?`<tr><td>没放进去</td><td>${esc(i.miss.join('、'))}（找不到图层图片）</td></tr>`:'')+(i.nosfx&&i.nosfx.length?`<tr><td>找不到音效</td><td>${esc(i.nosfx.join('、'))}</td></tr>`:'');

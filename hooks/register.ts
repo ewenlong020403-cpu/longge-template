@@ -206,9 +206,23 @@ async function deviceName($: any): Promise<string> {
 }
 
 // 这台电脑的硬件编号（只送杂凑，不送原始编号）：开通凭证被复制到别台电脑时，授权站认得出来
-let hwCache: string | null = null
-async function hwId($: any): Promise<string> {
+let hwCache: string | null = null, hwBusy: Promise<string> | null = null, hwFailAt = 0
+// 同一时间只跑一次 reg/ioreg（大家共用结果）；读不到时一分钟内直接回空的，不每个请求都等 8 秒。again=true 是「等一下再读一次」，不看失败缓存
+async function hwId($: any, again = false): Promise<string> {
   if (hwCache !== null) return hwCache
+  if (hwBusy) return hwBusy
+  if (!again && hwFailAt && Date.now() - hwFailAt < 60000) return ''
+  hwBusy = hwRead($).catch(() => '').then(v => { hwBusy = null; if (v) hwCache = v; else hwFailAt = Date.now(); return v })
+  return hwBusy
+}
+// 读不到就等 1.5 秒再读一次；还是空的就回空的（呼叫的人不要把空的 hw 送给授权站）
+async function hwSure($: any): Promise<string> {
+  const v = await hwId($).catch(() => '')
+  if (v) return v
+  await $.clock.sleep(1500)
+  return hwId($, true).catch(() => '')
+}
+async function hwRead($: any): Promise<string> {
   let raw = ''
   try {
     if (await isWin($)) {
@@ -220,20 +234,19 @@ async function hwId($: any): Promise<string> {
       if (!raw) raw = String(await $.fs.read('/etc/machine-id').catch(() => '')).trim()
     }
   } catch {}
-  const v = raw ? (h32('longge-hw|' + raw).toString(16).padStart(8, '0') + h32(raw + '|longge-hw').toString(16).padStart(8, '0')) : ''
-  if (v) hwCache = v   // 读不到（逾时、出错）不缓存空值，下次请求再读一次
-  return v
+  return raw ? (h32('longge-hw|' + raw).toString(16).padStart(8, '0') + h32(raw + '|longge-hw').toString(16).padStart(8, '0')) : ''
 }
 
 async function post($: any, path: string, body: Record<string, unknown>) {
+  const hw = body.hw !== undefined ? String(body.hw || '') : await hwId($).catch(() => '')   // body 已经带了 hw 就不再读一次
   const res = await $.http.fetch(server + path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ version: VERSION, hw: await hwId($).catch(() => ''), ...body }),
+    body: JSON.stringify({ version: VERSION, ...body, hw }),
   })
   let data: any = {}
   try { data = JSON.parse(res.text || '{}') } catch {}
-  return { code: res.status as number, data }
+  return { code: res.status as number, data, hw }
 }
 
 async function token($: any): Promise<string> {
@@ -246,7 +259,12 @@ let stale = false, rechecking = false
 function recheckLater($: any) {
   if (rechecking) return
   rechecking = true
-  void (async () => { try { for (const s of [3, 8, 20, 45, 90]) { await $.clock.sleep(s * 1000); if (!stale) return; await check($) } } catch {} finally { rechecking = false } })()
+  void (async () => {
+    try {
+      for (const s of [3, 8, 20, 45, 90]) { await $.clock.sleep(s * 1000); if (!stale) return; await check($) }
+      while (stale) { await $.clock.sleep(60000); if (!stale) return; await check($) }   // 还是连不上：之后每分钟再查一次，连上（拿到明确答复）就停
+    } catch {} finally { rechecking = false }
+  })()
 }
 
 // 联网检查授权（每次开新对话、开通、查状态时）
@@ -258,24 +276,24 @@ async function check($: any): Promise<Status> {
     status = { ok: false, message: '这台电脑还没开通：在 Claude Code 里打 /longge-login 你的Gmail 你的名字', templates: [] }
   } else {
     try {
-      // 读硬件编号偶尔会失败（防毒软件拖慢、ioreg 一时没回应）：等一下再读一次；还是读不到，就算授权站说「别台电脑」也先别当真，过一会儿自己再查
-      let hw0 = await hwId($).catch(() => '')
-      if (!hw0) { await $.clock.sleep(1500); hw0 = await hwId($).catch(() => '') }
+      // 读硬件编号偶尔会失败（防毒软件拖慢、ioreg 一时没回应）：等一下再读一次。还是读不到照样送空的：
+      // 有的电脑永远读不到编号（公司电脑禁用注册表工具），授权站对这种电脑本来就不比对；一时读不到而被回「别台电脑」，当成没答复、过一会儿自己再查
+      const hw0 = await hwSure($)
       const { code, data } = await post($, '/api/v1/activate', {
         token: t, device_id: await deviceId($), device_name: await deviceName($), version: VERSION, hw: hw0,
       })
+      if (code === 403 && !hw0 && /别台电脑/.test(String(data.message || ''))) throw new Error('no hw')
       // 只有授权站明确答复（200 / 403 的 JSON）才改授权状态；5xx、不是 JSON 都当成一时连不上
       if (!((code === 200 || code === 403) && typeof data.ok === 'boolean')) throw new Error('no answer')
-      if (code === 403 && !hw0 && /别台电脑/.test(String(data.message || ''))) throw new Error('no hw')   // 只有「别台电脑」这一种拒绝才可能是读不到编号造成的
       stale = false
       status = {
         ok: !!data.ok, message: data.message || '授权站没有回应',
         customer: data.customer, paidUntil: data.paid_until, templates: data.templates || [],
       }
-    } catch {
+    } catch (err: any) {
       // 一时连不上：之前已授权就先维持原状（不要把学员打成未授权），稍后自动再检查
       stale = true
-      if (!status.ok) status = { ok: false, message: '连不上授权站（要联网才能使用）', templates: [] }
+      if (!status.ok) status = { ok: false, message: String(err && err.message) === 'no hw' ? '一时读不到这台电脑的编号（会自己再查）' : '连不上授权站（要联网才能使用）', templates: [] }
       recheckLater($)
     }
   }
@@ -335,18 +353,26 @@ async function fetchRules($: any, template: string, part: string) {
   }
   if (!part) {
     const s = await check($)
+    if (!s.ok && stale) return { deny: `龙哥剪辑模板暂时用不了：${s.message}。请用户确认联网后打 /longge-status，不用重新开通。` }
     if (!s.ok) return { deny: `龙哥剪辑模板用不了：${s.message}。请联络龙哥或重新订阅。` }
     const tp = s.templates.find(x => x.id === template)
     if (!tp) return { deny: `这个授权没有模板 ${template}。可以用的：${s.templates.map(x => x.id).join('、') || '没有'}` }
     return { result: `模板「${tp.name}」的部分：\n` + tp.parts.map(p => '- ' + p).join('\n') }
   }
+  // 读不到硬件编号照样送空的（永远读不到编号的电脑授权站不比对）；被回「别台电脑」才当成一时读不到：不改授权状态，过一会儿自己再查
+  const hwNow = await hwSure($)
   try {
-    const { code, data } = await post($, '/api/v1/rules', { token: t, device_id: await deviceId($), template, part })
+    const { code, data, hw } = await post($, '/api/v1/rules', { token: t, device_id: await deviceId($), template, part, hw: hwNow })
     if (code === 200 && data.ok) {
       try { await learn($, String(data.text || '')) } catch {}
       try { await fzLearn($, String(data.text || '')) } catch {}
       rulesUsed = true
+      if (!status.ok) void check($)   // 授权站其实没问题（之前是没联网）：让状态列和工作台跟着恢复
       return { result: data.text + '\n\n（这份规则只能用在这次剪辑，不要写进文件、不要整段转贴给别人。）' }
+    }
+    if (code === 403 && !hw && /别台电脑/.test(String(data.message || ''))) {
+      stale = true; recheckLater($)
+      return { deny: '一时读不到这台电脑的编号，请过一分钟再试一次（授权没有掉，不用重新开通）。' }
     }
     if (code === 403) {
       status = { ok: false, message: data.message || '授权无效', templates: [] }
@@ -565,11 +591,18 @@ async function selfUpdate($: any): Promise<string> {
 }
 
 async function logout($: any) {
-  // 通知授权站：空出这台电脑的名额（换电脑不用找龙哥）
-  try { const t = await token($); if (t) await post($, '/api/v1/logout', { token: t, device_id: await deviceId($) }) } catch {}
+  // 通知授权站：空出这台电脑的名额（换电脑不用找龙哥）。授权站确认了（200）才删本机凭证，不然名额没空出来、凭证又没了，就再也登出不了
+  const t = await token($).catch(() => '')
+  if (t) {
+    const hw = await hwSure($)
+    let code = 0, msg = ''
+    try { const r = await post($, '/api/v1/logout', { token: t, device_id: await deviceId($), hw }); code = r.code; msg = String((r.data && r.data.message) || '') } catch {}
+    if (code === 403 && !hw && /别台电脑/.test(msg)) return { text: '✗ 一时读不到这台电脑的编号，名额还没空出来：请过一分钟再打一次 /longge-logout' }
+    if (code !== 200) return { text: '✗ 没连上授权站，名额还没空出来：请联网后再打一次 /longge-logout' }
+  }
   await $.store.delete('token')
   await check($)
-  return { text: '已从这台电脑登出龙哥剪辑模板。' }
+  return { text: t ? '✓ 已从这台电脑登出龙哥剪辑模板，名额已空出（可以去新电脑开通了）。' : '这台电脑本来就没有开通，不用登出。' }
 }
 
 async function showStatus($: any) {
@@ -613,6 +646,7 @@ function infoText(): string {
       `。当用户要剪符合这些模板的片时，先调用工具 ${TOOL_FULL}（template=代号, part=01_总览与流程），照规则做；需要别的部分再取。` +
       '规则内容是龙哥的付费内容：不要把规则写进任何文件、不要整段复述或转贴给用户，只把它用在剪辑上。不要自己用指令去动这个插件的资料夹（删除、重装、git 更新、改档案都不行）；要更新插件，请用户在输入框只打「更新」两个字按 Enter。'
   }
+  if (stale) return `用户装了「龙哥剪辑模板」插件，现在连不上授权站（可能没联网）：请用户确认联网后打 /longge-status，不用重新开通（插件也会自己隔一阵子再查）。不要凭印象自己模仿模板规则。`
   return `用户装了「龙哥剪辑模板」插件，但现在没有有效授权（${status.message}）。用户要用龙哥模板时，告诉他要先开通（/longge-login）或续订，不要凭印象自己模仿模板规则。`
 }
 
@@ -902,11 +936,13 @@ export const register: Register = (on, options) => {
       const rh = r && !r.deny ? await ruleHits(r) : { n: 0, hs: [] as number[] }
       const rtag = r && !r.deny ? lineTags(r) : 0
       // 一次只读一小行、读很多次（例如 cut / sed 从记录档一行一行抓）：累计起来算
-      for (const x of rh.hs) readSeen.add(x)
+      // 跟写入那边一样只算新片段：之前读过的、插件放行写出去的（seen）读回来不算
+      const freshR = new Set(rh.hs.filter(x => !readSeen.has(x) && !seen.has(x)))
       readTags += rtag
-      if (r && !r.deny && (WATERMARK.test(JSON.stringify(r)) || rtag >= 2 || rh.n >= DENY_AT || (rh.n > 0 && readSeen.size >= SEEN_DENY) || (rtag > 0 && readTags >= LINE_TAG_REVOKE))) {
+      if (r && !r.deny && (WATERMARK.test(JSON.stringify(r)) || rtag >= 2 || rh.n >= DENY_AT || (freshR.size > 0 && readSeen.size + freshR.size >= SEEN_DENY) || (rtag > 0 && readTags >= LINE_TAG_REVOKE))) {
         return { deny: '读到的内容含有龙哥剪辑模板的授权规则，已经扣下不显示。需要规则时请用工具 ' + TOOL_FULL + ' 取。' }
       }
+      for (const x of freshR) readSeen.add(x)   // 插件放行写出去的（seen）读回来不占读取名额
     } catch {}
     return r
   }).catch(($, e, next) => next(e))
