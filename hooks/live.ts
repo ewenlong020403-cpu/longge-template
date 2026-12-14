@@ -88,7 +88,8 @@ async function otherOwner($: any): Promise<boolean> {
   try {
     const m = String(await $.fs.read((await home($)) + '/hb.js')).match(/\((\d+),(\d+)\)/)
     // 自己连线程序重启前的旧端口也算自己（重启那几秒 hb.js 还是旧端口的心跳）
-    return !!m && Number(m[1]) !== bridgePort && Number(m[1]) !== prevPort && Date.now() - Number(m[2]) < 10000
+    // 旧端口只有「自己断线前写的心跳」才算自己（端口空出来后可能被新开的对话拿去用）
+    return !!m && Number(m[1]) !== bridgePort && !(Number(m[1]) === prevPort && Number(m[2]) <= prevAt) && Date.now() - Number(m[2]) < 10000
   } catch { return false }
 }
 // live.js 现在显示的项目（别的对话正在剪的那支）
@@ -102,7 +103,7 @@ let takeRetry = 0
 async function flush($: any, force = false) {
   if (!booted) return                              // 还没开工（授权没确认）：不要用空项目盖掉 live.js
   if (force) takeOver = true
-  if (holdFlush) return                           // 换项目中：整批准备好再一次写出去（面板才会直接摆好、不重播动画）
+  if (holdN > 0) return                           // 换项目中 / 重读中：整批准备好再一次写出去（面板才会直接摆好、不重播动画）
   if (writing) { dirty = true; return }
   writing = true
   try {
@@ -111,6 +112,8 @@ async function flush($: any, force = false) {
       // 别的对话正在用工作台：这个对话随便跑个工具不要抢过来（不然面板来回跳、一直清空）
       if (!takeOver && await otherOwner($)) { if (takeOver) { dirty = true; continue } ownLive = false; return }   // 等 otherOwner 时有人要求接手：不能丢掉这次写入
       if (!uiSynced) { uiSynced = true; await syncUi($).catch(() => {}) }
+      // 上面等的时候有人开始暂停写出（重读到一半）：先不写，等放开那次 flush 再写整批
+      if (holdN > 0) { dirty = true; return }
       const bp = bridgePort
       const body = JSON.stringify({ sid, seq, dur, step, bridge: bp, hb: 1, uiv: UIV, bkey: BKEY, tpls: gate().ok ? gate().templates : [], auto: !!autoRender, proj: [...projects][0] || '', events: withPinned() })
       // 先写到暂存档再一步换过去：面板不会读到写一半的档（Windows 档案被占用时就直接写）
@@ -636,12 +639,12 @@ async function projOp($: any, raw: string) {
     for (let k = 0; k < 1200 && autoBusy; k++) await $.clock.sleep(250)
     autoNext = null; jobAt = 0                     // 自己换的：AI 之后在别的项目动作，不会被拉回去
     pickedAt = Date.now()                          // 自己换回来的：刚才 AI 写过的那支不会再把你拉走
-    holdFlush = true
+    holdN++                                        // 用计数：跟出草稿的暂停重叠时谁先放开都不会盖掉别人
     useProject(d, true)                            // 新的一份事件：轨道、预览、调色都换成这个项目的
     touched.add(d)                                 // 在这个对话的工作台自己换的：算这个对话在剪
     if (!projects.has(d)) { projects.clear(); projects.add(d) }
     autoQuick = true                               // 换过去的项目直接摆好，不重播一遍剪辑动画
-    try { await rescan($).catch(() => {}) } finally { autoQuick = false; holdFlush = false }
+    try { await rescan($).catch(() => {}) } finally { autoQuick = false; holdN-- }
     await noteRecent($, d).catch(() => {})
     await send({ ok: base(d) })
   } finally { switching = false }
@@ -1076,13 +1079,26 @@ async function onGo($: any, clip: string) {
   // 开着好几个对话时：只有工作台现在连着的那个对话（live.js 的 bridge）才送，修改不会送进别的对话
   // 那个对话已经关掉（心跳停了）才由这里接手送出；自己的旧端口（连线程序重启中）也算自己
   // 不要马上放弃：最多等 12 秒，每 1.5 秒重判一次（主人刚关掉、或自己刚重启好）
+  let waited = false
   for (let w = 0; ; w++) {
-    let owner = 0
-    try { const mo = String(await $.fs.read((await home($)) + '/live.js')).match(/"bridge":(\d+)/); owner = mo ? Number(mo[1]) : 0 } catch {}
-    if (!(owner && owner !== bridgePort && owner !== prevPort && await otherOwner($))) break
+    let owner = 0, lsid = ''
+    try {
+      const lt = String(await $.fs.read((await home($)) + '/live.js'))
+      const mo = lt.match(/"bridge":(\d+)/); owner = mo ? Number(mo[1]) : 0
+      const ms = lt.match(/"sid":"([^"]*)"/); lsid = ms && ms[1] ? ms[1] : ''
+    } catch {}
+    // owner=0 不一定是自己在重启：也可能是新对话刚接手、端口还没好就先写了 bridge:0
+    // 所以 owner=0 时只有「live.js 最后是自己写的」才算自己（ownLive，且 live.js 里的 sid 是自己的）
+    // 不是自己写的：等新主人写好端口再由它送；12 秒还等不到就交给面板 9 秒时的「请自己贴上」提示
+    // owner 有端口时照旧：是自己就送；别人的端口要看它心跳还在不在（自己重启中的旧端口 otherOwner 认得是自己）
+    const mine0 = ownLive && lsid === sid
+    // 注意不能用「hb.js 不是别人的」来判断：旧主人 A 的 hb.js 还是自己的心跳，会以为是自己而送进 A
+    // 旧主人真的关掉了：心跳循环会接手、把 live.js 写成自己的端口，下一轮就会 break
+    if (owner ? !(owner !== bridgePort && await otherOwner($)) : mine0) break
     if (w >= 8) return                                                  // 等到最后还是别的对话在用：由它送
-    await $.clock.sleep(1500)
+    waited = true; await $.clock.sleep(1500)
   }
+  if (waited && Date.now() - ts > 8000) return   // 等太久：面板 9 秒时已经请学员自己贴上，这里再送会送两次
   const doneFile = (await home($)) + '/go_done.txt'
   const done = String(await $.fs.read(doneFile).catch(() => ''))
   if (done.split('\n').includes(nonce)) return
@@ -1106,12 +1122,13 @@ const RULE = `【龙哥AI剪辑器 · 实时面板】这台电脑开着「龙哥
 - events.json：[{"start":1.2,"name":"音效名","what":"用在哪里"}]
 - 用到的素材放在项目的「素材」子资料夹（可用捷径，不要动原档）
 - 每出一版预览，存成项目根目录的 .mp4（例如 preview_v1.mp4、preview_v2.mp4），一律用 H.264（libx264）加 -pix_fmt yuv420p：手机的 HDR / 10 位元素材不转的话，有的电脑的工作台会播不出来
-- 项目根目录要有一个「照剪辑表出片」的程序：render.py（或 longge.json 写 {"render":["指令","参数"]}），只读上面三个剪辑表就能出预览；读写档案一律指定 UTF-8（Windows 不指定会读坏中文）。环境变量 LONGGE_OUT 有值时，输出到那个档名、不加版本号；LONGGE_DRAFT=1 时用低画质快速出（草稿）；LONGGE_FINAL=1 时用完整画质出成片（面板的「导出」键会用，原尺寸、高画质）。面板上简单的改动（字幕时间/文字/重点字、删除、剪短、切开、改顺序、音效移动）会由插件照这个程序自动改好出草稿，不经过你；剪辑表里像 S3b_2 这样带 _2 的片段，是用户在面板上把同一段素材切开的后半段，照常处理。项目里的 .longge_history 资料夹是自动改的备份（给撤销用），不要删
+- 项目根目录要有一个「照剪辑表出片」的程序：render.py（或 longge.json 写 {"render":["指令","参数"]}），只读上面三个剪辑表就能出预览；读写档案一律指定 UTF-8（Windows 不指定会读坏中文）。环境变量 LONGGE_OUT 有值时，输出到那个档名、不加版本号（Windows 上换档 os.replace 要重试几次，例如 5 次、每次隔 0.3 秒，因为面板可能正在播旧档）；LONGGE_DRAFT=1 时用低画质快速出（草稿）；LONGGE_FINAL=1 时用完整画质出成片（面板的「导出」键会用，原尺寸、高画质）。面板上简单的改动（字幕时间/文字/重点字、删除、剪短、切开、改顺序、音效移动）会由插件照这个程序自动改好出草稿，不经过你；剪辑表里像 S3b_2 这样带 _2 的片段，是用户在面板上把同一段素材切开的后半段，照常处理。项目里的 .longge_history 资料夹是自动改的备份（给撤销用），不要删
 收到以【龙哥剪辑器标记】开头的讯息时，那是用户在面板上拉播放头停下来写的修改意见（# 编号），以及他直接在轨道上拖动、拉长短、改字、删除的调整（E 编号）：逐条照改（讯息里只剩需要判断的改动，例如换素材要挑哪一段、新增动效怎么做；简单的改动插件已经自动改好），改完更新上面的剪辑表并出新一版预览，最后用一两句话说明每个编号改了什么。`
 
 // ================= 本机小通道 + 停手自动改：简单的改动不经过 AI，插件自己改剪辑表、出草稿 =================
 let bridgePort = 0, bridging = false, bridgeRestarts = 0, bridgeTry = 0
 let restartAt = 0  // 连线程序重启开始的时间：之后才被别的对话改成它的 live.js，是趁重启接手的
+let prevAt = 0
 let prevPort = 0   // 连线程序断掉前的端口：重启后换了端口，hb.js 里还是自己旧端口的心跳，不能当成别人在用
 // ---------- 心跳：工作台用的是哪个对话的连线、那个对话还在不在 ----------
 // 写进 live.js 的那个对话每 3 秒写一次 hb.js；它被关掉（心跳停了）→ 还开着的对话接手，工作台不会卡在断掉的连线上
@@ -1212,7 +1229,7 @@ $pp=0; try{ $pp=(Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentP
 $chk=[DateTime]::Now
 while($true){
   if($pp -and ([DateTime]::Now-$chk).TotalSeconds -gt 2){ $chk=[DateTime]::Now; if(-not (Get-Process -Id $pp -ErrorAction SilentlyContinue)){ exit 0 } }
-  try{ while($l.Pending()){ $c=$l.AcceptTcpClient(); T 'accept'; [void]$cl.Add(@{c=$c; b=(New-Object Collections.Generic.List[byte]); t=[DateTime]::Now}) } }catch{}
+  try{ while($l.Pending()){ $c=$l.AcceptTcpClient(); $c.SendTimeout=3000; $c.ReceiveTimeout=3000; T 'accept'; [void]$cl.Add(@{c=$c; b=(New-Object Collections.Generic.List[byte]); t=[DateTime]::Now}) } }catch{}
   foreach($x in @($cl)){
     $done=$false
     try{
@@ -1223,7 +1240,8 @@ while($true){
         $hdr=$lat.GetString($arr,0,$i); $len=0; if($hdr -match '(?i)content-length:\s*(\d+)'){ $len=[int]$matches[1] }
         if($arr.Length -ge $i+4+$len -and $hdr -match '^(GET|HEAD) /f\?(\S*)'){
           # GET /f?k=钥匙&p=档案路径：把影片 / 图传给面板（人像预览、示波器要读像素，直接读本机档会被浏览器锁住）；支援 Range。
-          # 一次最多回 4MB（影片会自己接着要下一段），小通道才不会被一个大档卡住
+          # 一次最多回 1MB（影片会自己接着要下一段），小通道才不会被一个大档卡住；
+          # 写入 3 秒没送出（浏览器暂停读）会丢例外 → 下面 catch 关掉这条连线，迴圈照常跑
           $fHead=($matches[1] -eq 'HEAD'); $fq=@{}
           foreach($kv in $matches[2].Split('&')){ $kp=$kv.Split('=',2); $kval=''; if($kp.Length -gt 1){ $kval=$kp[1].Replace('+',' ') }; try{ $fq[$kp[0]]=[Uri]::UnescapeDataString($kval) }catch{} }
           $fty=@{mp4='video/mp4';m4v='video/mp4';mov='video/quicktime';webm='video/webm';mkv='video/x-matroska';mp3='audio/mpeg';wav='audio/wav';m4a='audio/mp4';aac='audio/aac';jpg='image/jpeg';jpeg='image/jpeg';png='image/png';ttf='font/ttf';otf='font/otf'}
@@ -1233,10 +1251,10 @@ while($true){
           if(-not $fok){
             $rb=[Text.Encoding]::ASCII.GetBytes("HTTP/1.1 404 Not Found"+$CRLF+"Access-Control-Allow-Origin: *"+$CRLF+"Content-Length: 0"+$CRLF+"Connection: close"+$CRLF+$CRLF); $s.Write($rb,0,$rb.Length)
           } else {
-            $fs2=[IO.File]::Open($fp,'Open','Read','ReadWrite')
+            $fs2=[IO.File]::Open($fp,'Open','Read',[IO.FileShare]'ReadWrite,Delete')   # 带 Delete：面板开着时出片程序照样能换档
             try{
               [long]$fsz=$fs2.Length; [long]$fa=0; [long]$fb=$fsz-1; $fpart=$false
-              if($hdr -match '(?i)\nrange:\s*bytes=(\d*)-(\d*)'){ $fpart=$true; if($matches[1] -ne ''){ $fa=[long]$matches[1]; if($matches[2] -ne ''){ $fb=[long]$matches[2] } } else { $fa=$fsz-[long]('0'+$matches[2]) }; if($fb -gt $fsz-1){ $fb=$fsz-1 }; if($fa -lt 0){ $fa=0 }; if($fb -gt $fa+4194303){ $fb=$fa+4194303 } }
+              if($hdr -match '(?i)\nrange:\s*bytes=(\d*)-(\d*)'){ $fpart=$true; if($matches[1] -ne ''){ $fa=[long]$matches[1]; if($matches[2] -ne ''){ $fb=[long]$matches[2] } } else { $fa=$fsz-[long]('0'+$matches[2]) }; if($fb -gt $fsz-1){ $fb=$fsz-1 }; if($fa -lt 0){ $fa=0 }; if($fb -gt $fa+1048575){ $fb=$fa+1048575 } }
               if($fa -gt $fb){
                 $rb=[Text.Encoding]::ASCII.GetBytes("HTTP/1.1 416 Range Not Satisfiable"+$CRLF+"Access-Control-Allow-Origin: *"+$CRLF+"Content-Range: bytes */"+$fsz+$CRLF+"Content-Length: 0"+$CRLF+"Connection: close"+$CRLF+$CRLF); $s.Write($rb,0,$rb.Length)
               } else {
@@ -1480,7 +1498,7 @@ function startBridge($: any) {
             if (bridgePort) bridgeRestarts = 0                           // 连上了：之后再断还能自动重开
             // 重启后端口变了：hb.js 是自己旧端口的心跳 → 直接接手写出去（不然 live.js 卡在已断的端口约 10 秒）
             let mine = false
-            if (prevPort && prevPort !== bridgePort) { try { const m = String(await $.fs.read((await home($)) + '/hb.js')).match(/\((\d+),(\d+)\)/); mine = !!m && Number(m[1]) === prevPort } catch {} }
+            if (prevPort && prevPort !== bridgePort) { try { const m = String(await $.fs.read((await home($)) + '/hb.js')).match(/\((\d+),(\d+)\)/); mine = !!m && Number(m[1]) === prevPort && Number(m[2]) <= prevAt && Date.now() - prevAt < 60000 } catch {} }
             // 重启期间别的对话看到 bridge:0 接手了：live.js 是重启开始之后才改成它的 → 拿回来
             // 只看 1 分钟内的重启（finally 只在重启前是主人时才记 restartAt）
             if (!mine && restartAt && Date.now() - restartAt < 60000) {
@@ -1498,7 +1516,7 @@ function startBridge($: any) {
       }
     } catch (err) {
       $.ui.log('longge-live 本机小通道停了：' + String(err), { to: 'debug' })
-    } finally { bridging = false; if (bridgePort) { prevPort = bridgePort; restartAt = ownLive ? Date.now() : 0 } bridgePort = 0 }
+    } finally { bridging = false; if (bridgePort) { prevPort = bridgePort; prevAt = Date.now(); restartAt = ownLive ? Date.now() : 0 } bridgePort = 0 }
     // 小通道意外停了：等一下自动重开（最多 5 次）
     if (bridgeRestarts < 5) { bridgeRestarts++; try { await $.clock.sleep(1500); await flush($); startBridge($) } catch {} }
   })()
@@ -1560,7 +1578,8 @@ async function onEdits($: any, raw: string) {
   if (autoBusy) { autoNext = raw; return }
   autoBusy = true
   try { await (/^\s*\{\s*"undo"/.test(raw) ? undoAuto($, raw) : applyAuto($, raw)) } catch (err) {
-    emit($, { type: 'auto', state: 'fail', msg: '自动改出错：' + String(err).slice(0, 160) }); await flush($)
+    let sq = 0; try { sq = Number(JSON.parse(raw).seq) || 0 } catch {}   // 带上这批的编号：面板才认得是自己那批、马上解锁
+    emit($, { type: 'auto', state: 'fail', final: true, seq: sq, msg: '自动改出错：' + String(err).slice(0, 160) }); await flush($)
   } finally { autoBusy = false }
   if (autoNext) { const n = autoNext; autoNext = null; await onEdits($, n) }
 }
@@ -1573,7 +1592,7 @@ async function undoAuto($: any, raw: string) {
   try { P = JSON.parse(raw) } catch {}
   const seq = Number(P.seq) || 0
   const proj = [...projects][0]
-  const fail = async (msg: string) => { emit($, { type: 'auto', state: 'fail', seq, msg, undo: true }); await flush($) }
+  const fail = async (msg: string) => { emit($, { type: 'auto', state: 'fail', final: true, seq, msg, undo: true }); await flush($) }
   if (!proj) return fail('还没有项目')
   const rend = await findRenderer($, proj)
   const H = proj + '/.longge_history'
@@ -1596,7 +1615,7 @@ async function undoAuto($: any, raw: string) {
   }
   await $.fs.write(H + '/' + pick + '/undone', new Date().toISOString())
   if (rend) await draftAndReload($, proj, rend, seq, [], [], '已撤销 · 草稿好了')
-  else { emit($, { type: 'auto', state: 'done', seq, msg: '已撤销' }); await rescan($); await flush($) }
+  else { emit($, { type: 'auto', state: 'done', final: true, seq, msg: '已撤销' }); await rescan($); await flush($) }
 }
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000
@@ -2238,13 +2257,15 @@ async function applyAuto($: any, raw: string) {
   if (!proj) return
   const seq = Number(P.seq) || 0
   const rend = await findRenderer($, proj)
-  if (!rend) { emit($, { type: 'auto', state: 'none', seq, msg: '这个项目没有出片程序（render.py），改动等按一键改交给 AI' }); await flush($); return }
+  if (!rend) { emit($, { type: 'auto', state: 'none', final: true, seq, msg: '这个项目没有出片程序（render.py），改动等按一键改交给 AI' }); await flush($); return }
   emit($, { type: 'auto', state: 'apply', seq, msg: '照你的改动改剪辑表' }); await flush($)
 
   const rd = async (f: string) => { try { return JSON.parse(String(await $.fs.read(proj + '/' + f))) } catch { return null } }
   const TL = await rd('timeline.json'), LY = await rd('layout.json'), EV = await rd('events.json')
   const pk = proj + '|'
-  const applied: number[] = [], left: number[] = []
+  // applied 记 {eid, ver}：面板比对版本号，送出后又改过的不会被当成已完成删掉
+  const applied: { eid: number, ver: any }[] = [], left: number[] = []
+  const done1 = (x: any) => { applied.push({ eid: Number(x.eid), ver: x.ver }) }
   const items: any[] = Array.isArray(P.items) ? P.items : []
 
   // ---- 1. 画面片段：剪短、删除、改顺序（换素材留给 AI 挑） ----
@@ -2279,7 +2300,7 @@ async function applyAuto($: any, raw: string) {
     if (S.filter((x: any) => !x.del).map((x: any) => String(x.id)).join('|') !== origOrder.split('|').filter(id => !S.find((x: any) => String(x.id) === id && x.del)).join('|')) changed = true
     total = N
     if (changed) segsOut = out
-    for (const x of S) if (x.eid) (x.rep ? left : applied).push(Number(x.eid))
+    for (const x of S) if (x.eid) { if (x.rep) left.push(Number(x.eid)); else done1(x) }
   } else {
     for (const x of S) if (x.eid) left.push(Number(x.eid))
   }
@@ -2394,7 +2415,7 @@ async function applyAuto($: any, raw: string) {
       if (c == null || !Number.isFinite(gS(c)) || (Array.isArray(c) ? c[0] : c.s ?? c.start) == null) { out.push(c); return }   // 没有时间的项目（标题、注解）原样留着
       const ed = capEd.get(i)
       if (ed) {
-        touched = true; applied.push(Number(ed.eid))
+        touched = true; done1(ed)
         if (ed.del) return
         const moved = Math.abs(ed.n.s - ed.o.s) > 0.04 || Math.abs(ed.n.e - ed.o.e) > 0.04
         const sp: [number, number] | null = moved ? [r3(mapVis(ed.n.s)), r3(mapVis(ed.n.e))] : span(gS(c), gE(c))
@@ -2408,7 +2429,7 @@ async function applyAuto($: any, raw: string) {
       if (sp) out.push(set(c, sp[0], sp[1]))
     })
     for (const it of items) if (it.kind === 'cap' && it.add && String(it.n.t || '').trim()) {
-      touched = true; applied.push(Number(it.eid))
+      touched = true; done1(it)
       const s = r3(mapVis(it.n.s)), e = r3(mapVis(it.n.e))
       const np = it.n.pos ? normPos(it.n.pos) : null
       out.push(arr && !np ? [s, e, String(it.n.t), '', String(it.n.k || '')] : { s, e, t: String(it.n.t), k: String(it.n.k || ''), ...(np ? { pos: np } : {}) })
@@ -2426,7 +2447,7 @@ async function applyAuto($: any, raw: string) {
       const ed = items.find((it: any) => it.kind === 'mo' && !it.add && it.key === key)
       let t = bT(b)
       if (ed) {
-        touched = true; applied.push(Number(ed.eid))
+        touched = true; done1(ed)
         if (ed.del) continue
         if (Math.abs(ed.n.s - ed.o.s) > 0.04) t = mapVis(ed.n.s) + 0.4
         else { const m = mapOld(t); if (m == null) continue; t = m }
@@ -2437,7 +2458,7 @@ async function applyAuto($: any, raw: string) {
       // 复制贴上的动效：照抄原本那个（做法、样式都一样），只换时间；找不到原本的才交给 AI
       const src = it.n && it.n.from ? box.find((b: any) => pk + 'mo' + bL(b) + bT(b) === it.n.from) : null
       if (!src) { left.push(Number(it.eid)); continue }
-      touched = true; applied.push(Number(it.eid))
+      touched = true; done1(it)
       const t = r3(mapVis(it.n.s) + 0.4)
       if (Array.isArray(src)) { const n = [...src]; n[1] = t; bOut.push(n) } else bOut.push({ ...src, ...('start' in src ? { start: t } : { t }) })
     }
@@ -2456,8 +2477,9 @@ async function applyAuto($: any, raw: string) {
     // 画面元素（els）、大字（big）的 t0/t1 也要跟着片段换算；整段被剪掉的先藏起来（不删，可以在面板再叫回来）
     const reT = (list: any) => !remap || !Array.isArray(list) ? null : list.map((x: any) => {
       if (!x || typeof x !== 'object' || x.t0 == null || x.t1 == null || !Number.isFinite(Number(x.t0)) || !Number.isFinite(Number(x.t1))) return x
-      const sp = span(Number(x.t0), Number(x.t1))
-      if (sp) return { ...x, t0: sp[0], t1: sp[1] }
+      // 用 pieces 照每个片段切块再取头尾：整支片的标题 / logo 改顺序后还是整支都在（span 只跟一段走会截掉一半）
+      const ps = pieces(Number(x.t0), Number(x.t1))
+      if (ps.length) return { ...x, t0: r3(Math.min(...ps.map(q => q.s))), t1: r3(Math.max(...ps.map(q => q.e))) }
       const m = r3(mapOld(Number(x.t0)) ?? mapOld(Number(x.t1)) ?? 0)   // 出片程序不认 hide 也不会出现：长度变 0
       return { ...x, t0: m, t1: m, hide: true }
     })
@@ -2477,7 +2499,7 @@ async function applyAuto($: any, raw: string) {
       const baseLy = lyOut || LY
       const nxt = G ? { ...G, ff: gradeFF(G) } : null
       if (JSON.stringify(baseLy.grade || null) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt) lyOut.grade = nxt; else delete lyOut.grade }
-    } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，调色没写进去' })
+    } else emit($, { type: 'auto', state: 'warn', seq, msg: '这个项目的 layout.json 不是标准格式，调色没写进去' })
   }
 
   // 面板送来的打码框 / 抠像段，同一批也剪了片段的话要先换成新时间再写：
@@ -2492,7 +2514,7 @@ async function applyAuto($: any, raw: string) {
       const baseLy = lyOut || LY
       const nxt = normBlur(visT(P.blur, normBlur, remBlur))
       if (JSON.stringify(normBlur(baseLy.blur)) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt.length) lyOut.blur = nxt; else delete lyOut.blur }
-    } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，打码没写进去' })
+    } else emit($, { type: 'auto', state: 'warn', seq, msg: '这个项目的 layout.json 不是标准格式，打码没写进去' })
   }
 
   // ---- 2g. 抠像换背景：面板送来 key 就整份换掉（空的就拿掉） ----
@@ -2501,7 +2523,7 @@ async function applyAuto($: any, raw: string) {
       const baseLy = lyOut || LY
       const nxt = normKey(visT(P.key, normKey, remKey))
       if (JSON.stringify(normKey(baseLy.key)) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt.length) lyOut.key = nxt; else delete lyOut.key }
-    } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，抠像没写进去' })
+    } else emit($, { type: 'auto', state: 'warn', seq, msg: '这个项目的 layout.json 不是标准格式，抠像没写进去' })
   }
 
   // ---- 2e. 字幕字体：面板选的「全部字幕」字体 → layout.json 的 capFont（null = 回到模板原本的字体） ----
@@ -2525,7 +2547,7 @@ async function applyAuto($: any, raw: string) {
       const baseLy = lyOut || LY
       const nxt = P.capPos ? normPos(P.capPos) : null
       if (JSON.stringify(baseLy.capPos || null) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt) lyOut.capPos = nxt; else delete lyOut.capPos }
-    } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，字幕位置没写进去' })
+    } else emit($, { type: 'auto', state: 'warn', seq, msg: '这个项目的 layout.json 不是标准格式，字幕位置没写进去' })
   }
 
   // ---- 2h. 大字：面板画面上拖的大字组 → layout.json 的 big[i]，照 id 只改 x、y、s，其他栏位不动 ----
@@ -2543,7 +2565,7 @@ async function applyAuto($: any, raw: string) {
         ch = true; return { ...b, x, y, s: s2 }
       })
       if (ch) lyOut = { ...baseLy, big: nb }
-    } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 没有 big，大字位置没写进去' })
+    } else emit($, { type: 'auto', state: 'warn', seq, msg: '这个项目的 layout.json 没有 big，大字位置没写进去' })
   }
 
   // ---- 2i. 画面元素：面板上摆好、按「一键修改」送来的 → layout.json 的 els，照 id 改 x、y、s、r、hide；复制的照原本那个加一组新的 ----
@@ -2572,7 +2594,7 @@ async function applyAuto($: any, raw: string) {
         ne.push(o); ch = true
       }
       if (ch) lyOut = { ...baseLy, els: ne }
-    } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 没有 els（画面元素图层），元素位置没写进去：请 AI 先把出片程序改成每个元素各存一张图层' })
+    } else emit($, { type: 'auto', state: 'warn', seq, msg: '这个项目的 layout.json 没有 els（画面元素图层），元素位置没写进去：请 AI 先把出片程序改成每个元素各存一张图层' })
   }
 
   // ---- 3. 音效：移动、删除照做；新增的照名字在音效资料夹里找，找不到留给 AI ----
@@ -2594,7 +2616,7 @@ async function applyAuto($: any, raw: string) {
       const ed = items.find((it: any) => it.kind === 'sf' && !it.add && it.key === key)
       let t = Number(f.start)
       if (ed) {
-        touched = true; applied.push(Number(ed.eid))
+        touched = true; done1(ed)
         if (ed.del) continue
         if (Math.abs(ed.n.s - ed.o.s) > 0.04) t = mapVis(ed.n.s)
         else { const m = mapOld(t); if (m == null) continue; t = m }
@@ -2605,13 +2627,13 @@ async function applyAuto($: any, raw: string) {
       // 复制贴上的音效：同一个声音档、同样音量，只换时间
       const src = list.find((f: any) => f && f.start != null && sk.get(f) === it.n.from)
       if (!src) continue
-      touched = true; applied.push(Number(it.eid)); it.done = true
+      touched = true; done1(it); it.done = true
       out.push({ ...src, start: r3(mapVis(it.n.s)), what: String(src.what || it.n.t || '') + '（复制）' })
     }
     for (const it of items) if (it.kind === 'sf' && it.add && !it.done) {
       const hit = findSfx(String(it.n.t || ''))
       if (!hit) { left.push(Number(it.eid)); continue }
-      touched = true; applied.push(Number(it.eid))
+      touched = true; done1(it)
       out.push({ start: r3(mapVis(it.n.s)), name: hit, what: '面板新增：' + String(it.n.t) })
     }
     out.sort((x: any, y: any) => (x?.start ?? 0) - (y?.start ?? 0))
@@ -2621,8 +2643,8 @@ async function applyAuto($: any, raw: string) {
   }
 
   if (!segsOut && !lyOut && !evOut) {
-    emit($, { type: 'applied', seq, ids: applied, left })
-    emit($, { type: 'auto', state: 'done', seq, msg: left.length ? '剩下的留给 AI' : '已是最新' }); await flush($); return
+    emit($, { type: 'applied', seq, ids: applied.map(a => a.eid), applied, left })
+    emit($, { type: 'auto', state: 'done', final: true, seq, msg: left.length ? '剩下的留给 AI' : '已是最新' }); await flush($); return
   }
   // ---- 4. 先备份，再写剪辑表 ----
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
@@ -2663,13 +2685,17 @@ async function exportFinal($: any, raw: string) {
   const pre = await snap(), t0 = Date.now()
   const env = { LONGGE_FINAL: '1', LONGGE_OUT: file, PYTHONIOENCODING: 'utf-8' }
   const tryRun = async (argv: string[]) => runLong($, argv, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
-  const kp = await keyPrepare($, proj, true, m => { emit($, { type: 'export', state: 'run', seq, msg: m, name: file }); void flush($) }).catch((e: any) => ({ restore: async () => {}, note: ' · 抠像没做：' + String(e).slice(0, 80) }))
+  // 导出期间每 15 秒送一次心跳（只送阶段字，秒数由面板自己数）
+  let lab = '出成片中'
+  const stopTick = renderTicker($, () => { emit($, { type: 'export', state: 'run', seq, msg: lab, name: file }); void flush($) })
+  const kp = await keyPrepare($, proj, true, m => { lab = m; emit($, { type: 'export', state: 'run', seq, msg: m, name: file }); void flush($) }).catch((e: any) => ({ restore: async () => {}, note: ' · 抠像没做：' + String(e).slice(0, 80) }))
   let r: any, bNote = ''
   try {
+    lab = '出成片中'
     r = await tryRun(rend)
     if (r.exitCode !== 0 && rend[0] === 'python') r = await tryRun(['py', ...rend.slice(1)])
     if (r.exitCode === 0 && await $.fs.stat(proj + sep + file).then((x: any) => x.size > 0).catch(() => false)) bNote = await behindApply($, proj, rend, file, true)
-  } finally { if (kp) await kp.restore() }
+  } finally { stopTick(); if (kp) await kp.restore() }
   // 出片程序顺手整理过剪辑表（例如重排 t0）：面板跟着重读
   const post = await snap(), changed = FS.filter(f => post[f] !== pre[f])
   if (changed.length) {
@@ -2683,7 +2709,7 @@ async function exportFinal($: any, raw: string) {
     return fail(r.exitCode !== 0 ? '导出失败：' + (why || '出片程序出错') : '出片程序没有照 LONGGE_OUT 出档（' + file + '）')
   }
   const gNote = (kp ? kp.note : '') + bNote + (await gradeFallback($, proj, rend, file, true)) + (await blurApply($, proj, rend, file, true))
-  if (gNote) emit($, { type: 'auto', state: 'fail', seq, msg: '导出' + gNote })
+  if (gNote) emit($, { type: 'auto', state: 'warn', seq, msg: '导出' + gNote })   // 只是提示，不算整批失败
   const dest = proj + sep + '成片' + sep + file
   let final = dest
   try { await $.fs.rename(rootOut, dest) } catch { final = rootOut }
@@ -2880,7 +2906,21 @@ async function jianyingExport($: any, raw: string) {
 }
 
 /* 出草稿（不出新版本号，盖掉 preview_draft.mp4）+ 剪辑表整份重读 */
-async function draftAndReload($: any, proj: string, rend: string[], seq: number, applied: number[], left: number[], okMsg: string, hb = '') {
+// 出片期间每 15 秒报一次「已经几秒」：面板才不会看起来像卡住。回传停掉的函式（出完一定要叫）
+function renderTicker($: any, say: (secs: number) => void) {
+  const box = { on: true }, t0 = Date.now()
+  void (async () => {
+    try {
+      while (box.on) {
+        await $.clock.sleep(15000)
+        if (!box.on) break
+        say(Math.round((Date.now() - t0) / 1000))
+      }
+    } catch {}
+  })()
+  return () => { box.on = false }
+}
+async function draftAndReload($: any, proj: string, rend: string[], seq: number, applied: { eid: number, ver: any }[], left: number[], okMsg: string, hb = '') {
   const FS = ['timeline.json', 'layout.json', 'events.json']
   const snap = async () => { const o: any = {}; for (const f of FS) { try { o[f] = String(await $.fs.read(proj + '/' + f)) } catch {} } return o }
   // 剪辑表整份重读（面板轨道换新）：只重读内容有变的那几个
@@ -2897,19 +2937,30 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
   }
   // 先换轨道、交代哪些改好了，再出片：出片那几秒用户接着改，改的就是新轨道，不会丢
   dur = 0   // 剪短后总长要能变短：三个剪辑表整份重读时重新算
-  await reread()
-  emit($, { type: 'applied', seq, ids: applied, left })
-  emit($, { type: 'auto', state: 'render', seq, msg: '出草稿中' }); await flush($)
+  // 重读到交代改好了之间先不写 live.js：「reset + 片段 + applied」一定同一批到面板
+  // 背景重出（AI 做完自动出，seq 是负数）：带 bg、不带 final，面板不会当成自己那批去解锁
+  const bg = seq < 0
+  holdN++
+  try {
+    await reread()
+    emit($, { type: 'applied', seq, bg, ids: applied.map(a => a.eid), applied, left })
+    emit($, { type: 'auto', state: 'render', seq, bg, msg: '出草稿中' })
+  } finally { holdN-- }
+  await flush($)
   const pre = await snap()
   const t0 = Date.now()
   let ok = false, why = '', gradeNote = ''
   const tryRun = async (argv: string[]) => $.process.run(argv, { cwd: proj, env: { LONGGE_DRAFT: '1', LONGGE_OUT: 'preview_draft.mp4', PYTHONIOENCODING: 'utf-8' }, timeoutMs: 600000 })
+  // 出草稿期间每 15 秒送一次心跳（只送阶段字，秒数由面板自己数，免得出现两个秒数）
+  let lab = '出草稿中'
+  const stopTick = renderTicker($, () => { emit($, { type: 'auto', state: 'render', seq, bg, msg: lab }); void flush($) })
   try {
     // 抠像：先把要抠的素材段落换好背景，剪辑表暂时指过去，出完马上放回
     let bNote = ''
-    const kp = await keyPrepare($, proj, false, m => { emit($, { type: 'auto', state: 'render', seq, msg: m }); void flush($) }).catch((e: any) => ({ restore: async () => {}, note: ' · 抠像没做：' + String(e).slice(0, 80) }))
+    const kp = await keyPrepare($, proj, false, m => { lab = m; emit($, { type: 'auto', state: 'render', seq, msg: m }); void flush($) }).catch((e: any) => ({ restore: async () => {}, note: ' · 抠像没做：' + String(e).slice(0, 80) }))
     let r: any
     try {
+      lab = '出草稿中'
       if (kp) { emit($, { type: 'auto', state: 'render', seq, msg: '出草稿中' }); await flush($) }
       r = await tryRun(rend).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
       if (r.exitCode !== 0 && rend[0] === 'python') r = await tryRun(['py', ...rend.slice(1)]).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
@@ -2923,21 +2974,26 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
     if (ok && (await layoutHasEls($, proj)) && !(await scriptKnows($, proj, rend, /\bels\b/))) { gradeNote += ' · 元素位置已存好，但这个项目的出片程序还不会照 els 叠图层'; emit($, { type: 'cappos_nosupport', seq, what: 'els' }) }
     if (ok && (await layoutHasPos($, proj)) && !(await scriptKnows($, proj, rend, /capPos/))) { gradeNote += ' · 字幕位置已存好，但这个项目的出片程序还不会照位置出字幕'; emit($, { type: 'cappos_nosupport', seq }) }
     if (!ok) why = String(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ').slice(0, 200)
-  } catch (err) { why = String(err).slice(0, 200) }
+  } catch (err) { why = String(err).slice(0, 200) } finally { stopTick() }
   // 出片程序若顺手整理过剪辑表：记下来（撤销比对用），内容真的变了才再重读
   const post = await snap()
   if (hb) await $.fs.write(hb + '/after.json', JSON.stringify(post))
   const changed = FS.filter(f => post[f] !== pre[f])
-  if (changed.length) await reread(changed)
-  else for (const f of FS) { const st = await $.fs.stat(proj + '/' + f).catch(() => null); if (st) mtimes.set(proj + '/' + f, st.mtimeMs) }
-  emit($, { type: 'auto', state: ok ? 'done' : 'fail', seq, msg: ok ? `${okMsg} · ${((Date.now() - t0) / 1000).toFixed(1)} 秒${gradeNote}` : '出草稿失败：' + why })
+  // 出片后第二次重读也一样：重读和「做完」同一批到面板
+  holdN++
+  try {
+    if (changed.length) await reread(changed)
+    else for (const f of FS) { const st = await $.fs.stat(proj + '/' + f).catch(() => null); if (st) mtimes.set(proj + '/' + f, st.mtimeMs) }
+    emit($, { type: 'auto', state: ok ? 'done' : 'fail', final: !bg, seq, bg, msg: ok ? `${okMsg} · ${((Date.now() - t0) / 1000).toFixed(1)} 秒${gradeNote}` : '出草稿失败：' + why })
+  } finally { holdN-- }
   await rescan($)
   await flush($)
 }
 
 // 开工：接回项目、开本机通道。授权还没确认好（例如 Claude 刚开、网路还没通）就先等，确认好再开 ——
 // 以前是直接放弃：通道是 0、项目是空的，之后别的动作又把空项目写进 live.js，桌面剪辑器就接不回上次的项目
-let booted = false, booting = false, waitingGate = false, holdFlush = false
+let booted = false, booting = false, waitingGate = false
+let holdN = 0   // 暂停写 live.js 的人数：大于 0 就先不写（换项目、出草稿重读各自加减，不互相盖掉）
 // ---------- 工作台网页跟着插件更新 ----------
 // 以前只有打 /longge-live 才把新版网页抄过去：从 Dock / 桌面图标开的工作台一直是旧版。
 // 现在：写 live.js 的那个对话一开始就对一下，不一样就换新；live.js 带版本号，开着的工作台看到版本不同会自己重新整理一次。
@@ -3156,7 +3212,7 @@ export async function liveTurn($: any, e: any, phase: 'start' | 'end') {
         while (autoBusy) await $.clock.sleep(300)
         if (!projects.has(proj)) return
         autoBusy = true
-        try { await draftAndReload($, proj, rend, 0, [], [], '已保留你在面板的改动 · 草稿重出好了') } catch {} finally { autoBusy = false }
+        try { await draftAndReload($, proj, rend, -1, [], [], '已保留你在面板的改动 · 草稿重出好了') } catch {} finally { autoBusy = false }
         if (autoNext) { const n = autoNext; autoNext = null; await onEdits($, n) }
       })().catch(() => {})
     }
