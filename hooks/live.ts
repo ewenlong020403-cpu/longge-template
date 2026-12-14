@@ -17,17 +17,23 @@ let step = -1
 // 素材、进度、版本、预览影片这几种「状态」事件一定要留着：剪很多次以后旧事件会被切掉，不留的话重开面板素材框变空、进度变 0、换素材找不到档、画面变黑
 const PIN = new Set(['projects', 'media', 'step', 'versions', 'ai', 'lib', 'grade', 'cappos', 'big', 'els', 'blur', 'capfont', 'capbehind', 'preview', 'srcpreview', 'key', 'bmask', 'strip', 'wave', 'loud', 'keyppl'])   // 缩图、波形、响度、背景有人：每个档只送一次，要钉住，不然事件一多就被挤掉，晚开的面板会看不到
 const pinned = new Map<string, Ev>()
+// 每个剪辑表最近一次读出的整批轨道事件（片段、字幕、动效、音效…）：被切掉时也补回去，晚开或重开的面板轨道才不会缺
+const tablePin = new Map<string, Ev[]>()
+const collectors = new Set<{ pk: string, out: Ev[] }>()
 const seen = new Map<string, string>()          // 每个剪辑决定的指纹，避免重复
 const mtimes = new Map<string, number>()        // 盯着的文件上次改动时间
 const projects = new Set<string>()              // 目前在剪的项目（只放一个）
+// 这个对话的 AI 真的碰过的项目（写剪辑表、cd 进去、认到的）：开机接着显示的上次项目不算，别的对话在剪它时不会被抢
+const touched = new Set<string>()
 // 换到另一个项目 → 面板清空重来，不把两个项目混在一起
 function useProject(d: string, fresh = true) {
   if (projects.has(d)) return
   const had = projects.size > 0
   projects.clear(); projects.add(d)
+  if (fresh) takeOver = true                       // 这个对话开始剪另一支：工作台换过来显示它
   if (!fresh || !had) return
   sid = 'S' + Date.now().toString(36); events = []; dur = 0; step = -1
-  seen.clear(); mtimes.clear(); lastVideo = ''; lastSrc = ''; pinned.clear()
+  seen.clear(); mtimes.clear(); lastVideo = ''; lastSrc = ''; pinned.clear(); tablePin.clear()
 }
 // 「新剪一支」交给 AI 的素材：AI 会在素材旁边建项目资料夹 → 插件自己去那里找（不靠 AI 的指令长什么样）
 let jobFiles: string[] = [], jobAt = 0, lastSrc = ''
@@ -70,30 +76,52 @@ async function home($: any) {
 
 function withPinned(): Ev[] {
   const win = events.slice(-MAX), first = win.length ? win[0]!.n! : Infinity
-  const old = [...pinned.values()].filter(e => e.n! < first).sort((a, b) => a.n! - b.n!)
+  const old = [...new Set([...pinned.values(), ...[...tablePin.values()].flat()])].filter(e => e.n! < first).sort((a, b) => a.n! - b.n!)
   return old.length ? old.concat(win) : win
 }
 
 let savedProj = '', liveRenameFails = 0
-async function flush($: any) {
+let takeOver = false   // 这个对话要接手工作台（开面板、换到新项目、原来的对话关掉了）
+let ownLive = false    // live.js 最后是不是这个对话写的（连线程序重启后，只有重启前是主人才强制拿回）
+// 工作台现在是别的还开着的对话在用（hb.js 的心跳不是自己的、10 秒内还在跳）
+async function otherOwner($: any): Promise<boolean> {
+  try {
+    const m = String(await $.fs.read((await home($)) + '/hb.js')).match(/\((\d+),(\d+)\)/)
+    // 自己连线程序重启前的旧端口也算自己（重启那几秒 hb.js 还是旧端口的心跳）
+    return !!m && Number(m[1]) !== bridgePort && Number(m[1]) !== prevPort && Date.now() - Number(m[2]) < 10000
+  } catch { return false }
+}
+// live.js 现在显示的项目（别的对话正在剪的那支）
+async function liveProj($: any): Promise<string> {
+  try {
+    const m = String(await $.fs.read((await home($)) + '/live.js')).match(/"proj":("(?:[^"\\]|\\.)*")/)
+    return m && m[1] ? String(JSON.parse(m[1])).replace(/[\\/]+$/, '') : ''
+  } catch { return '' }
+}
+let takeRetry = 0
+async function flush($: any, force = false) {
   if (!booted) return                              // 还没开工（授权没确认）：不要用空项目盖掉 live.js
+  if (force) takeOver = true
   if (holdFlush) return                           // 换项目中：整批准备好再一次写出去（面板才会直接摆好、不重播动画）
   if (writing) { dirty = true; return }
   writing = true
   try {
     do {
       dirty = false
+      // 别的对话正在用工作台：这个对话随便跑个工具不要抢过来（不然面板来回跳、一直清空）
+      if (!takeOver && await otherOwner($)) { if (takeOver) { dirty = true; continue } ownLive = false; return }   // 等 otherOwner 时有人要求接手：不能丢掉这次写入
       if (!uiSynced) { uiSynced = true; await syncUi($).catch(() => {}) }
-      const body = JSON.stringify({ sid, seq, dur, step, bridge: bridgePort, hb: 1, uiv: UIV, bkey: BKEY, tpls: gate().ok ? gate().templates : [], auto: !!autoRender, proj: [...projects][0] || '', events: withPinned() })
+      const bp = bridgePort
+      const body = JSON.stringify({ sid, seq, dur, step, bridge: bp, hb: 1, uiv: UIV, bkey: BKEY, tpls: gate().ok ? gate().templates : [], auto: !!autoRender, proj: [...projects][0] || '', events: withPinned() })
       // 先写到暂存档再一步换过去：面板不会读到写一半的档（Windows 档案被占用时就直接写）
       const hd = await home($), txt = `window.__LIVE&&window.__LIVE(${body});`
       // Windows：面板正在读 live.js 时换不过去 → 等一下再换（最多 8 次），真的不行才直接写
       let moved = false
       await beat($)                                // 先写心跳再写 live.js：面板看到连线时心跳档已经在了
       try {
-        await $.fs.write(hd + '/live.js.tmp', txt)
+        await $.fs.write(hd + '/live.js.' + sid + '.tmp', txt)   // 每个对话用自己的暂存档：两个对话同时写不会互相换到对方的内容
         for (let k = 0; k < 8 && !moved; k++) {
-          try { await $.fs.rename(hd + '/live.js.tmp', hd + '/live.js'); moved = true }
+          try { await $.fs.rename(hd + '/live.js.' + sid + '.tmp', hd + '/live.js'); moved = true }
           catch { try { await $.clock.sleep(40 + k * 30) } catch { break } }
         }
       } catch {}
@@ -101,7 +129,13 @@ async function flush($: any) {
       // 等一下整轮重来（最多 5 轮，期间内容也会更新成最新的），真的一直不行才直接写
       if (!moved && liveRenameFails < 5) { liveRenameFails++; dirty = true; try { await $.clock.sleep(150) } catch {} ; continue }
       if (!moved) await $.fs.write(hd + '/live.js', txt)
-      liveRenameFails = 0
+      liveRenameFails = 0; ownLive = true
+      await beat($)                                // live.js 换成自己之后再写一次心跳：换的时候旧主人可能把 hb.js 写回它的
+      // live.js 真的写成了才算接手（换不过去重试时要留着，不然被原主人的心跳抢回去）；端口还没好（刚开工）也先留着，等端口好了那次才算
+      if (bp) {   // 再读一次确认 live.js 真的是自己的（旧主人可能同时在写、晚一步盖回去）：不是就再写一轮，最多 5 次
+        let cur = 0; try { const m = String(await $.fs.read(hd + '/live.js')).match(/"bridge":(\d+)/); cur = m ? Number(m[1]) : 0 } catch {}
+        if (cur === bp || takeRetry >= 5) { takeOver = false; takeRetry = 0 } else { takeRetry++; dirty = true; try { await $.clock.sleep(60) } catch {} ; continue }
+      }
       const cur = [...projects][0]   // 记住最后剪的项目：Claude 重开或插件重载后接着显示它
       if (cur && cur !== savedProj) { savedProj = cur; await $.fs.write((await home($)) + '/project.txt', cur); void noteRecent($, cur).catch(() => {}) }
     } while (dirty)
@@ -123,6 +157,7 @@ function emit($: any, ev: Ev, key?: string) {
   }
   ev.n = ++seq
   events.push(ev)
+  for (const c of collectors) if (ev.type === 'reset' || (key && key.startsWith(c.pk))) c.out.push(ev)
   if (PIN.has(ev.type) && (ev.type !== 'lib' || key)) pinned.set(ev.type === 'step' ? 'step|' + ev.i : ev.type + '|' + (key || ''), ev)
   if (events.length > MAX * 2) events = events.slice(-MAX)
   void flush($)
@@ -151,7 +186,19 @@ const guardDirty = new Set<string>()          // 这一轮有护住你的改动�
 const jeq = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b)
 const isObj = (x: any) => x != null && typeof x === 'object' && !Array.isArray(x)
 const idOf = (x: any): string | null => isObj(x) && x.id != null ? String(x.id) : null
-export function merge3(b: any, h: any, a: any, n: { k: number }): any {
+// 片段识别码：没写 id 或 id 重复的用「#第几段」代替（读表、面板、套用三边一样，不然面板改片段套不上）
+function segIds(list: any[]): string[] {
+  const used = new Set<string>(), raw = list.map(s => s && s.id != null && String(s.id) !== '' ? String(s.id) : ''), taken = new Set(raw.filter(Boolean))
+  // 后备编号要避开已用的和别段写进档的 id（面板删段后 #2、#3 会被写进档，新加的段不能再拿到同一个）
+  return list.map((_s, i) => { let id = raw[i]; if (!id || used.has(id)) { let k = i + 1; while (used.has('#' + k) || taken.has('#' + k)) k++; id = '#' + k } used.add(id); return id })
+}
+// 音效的 key：同一秒、同说明的第二个起加 #2、#3，面板删/移其中一个不会连另一个一起改
+function sfKeys(pk: string, list: any[]) {
+  const m = new Map<any, string>(), cnt = new Map<string, number>()
+  for (const f of list) { if (f == null || f.start == null) continue; const b = pk + 'sf' + (f.what || '') + f.start, c = (cnt.get(b) || 0) + 1; cnt.set(b, c); m.set(f, c > 1 ? b + '#' + c : b) }
+  return m
+}
+export function merge3(b: any, h: any, a: any, n: { k: number; lost?: number }): any {
   if (jeq(h, b) || jeq(a, h)) return a          // 你没改这里 / AI 已经跟你一样
   if (jeq(a, b)) { n.k++; return h }             // AI 用的是旧的：保留你的
   if (isObj(b) && isObj(h) && isObj(a)) {
@@ -183,6 +230,19 @@ export function merge3(b: any, h: any, a: any, n: { k: number }): any {
       return out
     }
     if (b.length === h.length && h.length === a.length) return a.map((x: any, i: number) => merge3(b[i], h[i], x, n))   // 字幕、音效：一条一条合
+    // 条数不同（AI 加/删了几条）：你改过的那几条，到 AI 的版本里找原样那条换回你的；找不到就记成「可能被盖掉」
+    const out = [...a], used = new Set<number>()
+    if (h.length === b.length) {
+      for (let i = 0; i < b.length; i++) {
+        if (jeq(h[i], b[i]) || out.some(x => jeq(x, h[i]))) continue
+        const j = out.findIndex((x, k) => !used.has(k) && jeq(x, b[i]))
+        if (j >= 0) { out[j] = h[i]; used.add(j); n.k++ } else n.lost = (n.lost || 0) + 1
+      }
+      return out
+    }
+    // 你也加/删了：AI 的版本已经有你加的、没有你删的，就算它看过了；不然提醒
+    const seen = h.every((x: any) => a.some((y: any) => jeq(x, y))) && b.filter((x: any) => !h.some((y: any) => jeq(x, y))).every((x: any) => !a.some((y: any) => jeq(x, y)))
+    if (!seen) n.lost = (n.lost || 0) + 1
   }
   return a      // 两边都改了同一个地方：照 AI 的
 }
@@ -196,8 +256,9 @@ function aiDiff(name: string, prev: any, cur: any) {
   const L = (d: any, ks: string[]) => Array.isArray(d) ? d : (d && ks.map(k => d[k]).find(Array.isArray)) || []
   const byIdx = (p: any[], c: any[]) => c.map((x, i) => jeq(x, p[i]) ? -1 : i).filter(i => i >= 0)
   if (name === 'timeline.json') {
-    const P = new Map(L(prev, ['segs', 'segments']).map((s: any) => [String(s && s.id), s]))
-    return { segs: L(cur, ['segs', 'segments']).filter((s: any) => s && !jeq(P.get(String(s.id)), s)).map((s: any) => String(s.id)) }
+    const Lp = L(prev, ['segs', 'segments']), Lc = L(cur, ['segs', 'segments']), pi = segIds(Lp), ci = segIds(Lc)
+    const P = new Map(Lp.map((s: any, i: number) => [pi[i], s]))
+    return { segs: Lc.map((s: any, i: number) => s && !jeq(P.get(ci[i]!), s) ? ci[i]! : '').filter(Boolean) }
   }
   if (name === 'layout.json' || name === 'captions.json') {
     const PE = new Map(L(prev && prev.els, []).map((e: any) => [String(e && e.id), e]))
@@ -275,7 +336,7 @@ async function readTable($: any, path: string) {
   if (g && !byHuman) {
     if (Date.now() - g.at > 3 * 3600e3) GUARD.delete(path)
     else {
-      const n = { k: 0 }
+      const n: { k: number; lost?: number } = { k: 0 }
       const m = merge3(g.base, g.human, data, n)
       if (n.k && !jeq(m, data)) {
         const out = JSON.stringify(m, null, 1)
@@ -283,10 +344,13 @@ async function readTable($: any, path: string) {
           await $.fs.write(path, out)
           const st = await $.fs.stat(path).catch(() => null); if (st) mtimes.set(path, st.mtimeMs)
           data = m; guardDirty.add(proj)
-          emit($, { type: 'guard', file: name, n: n.k, msg: `AI 用旧的${TBL_NAME[name] || '剪辑表'}整份重写，你在面板改的 ${n.k} 处已经保留` })
+          emit($, { type: 'guard', file: name, n: n.k, msg: `AI 用旧的${TBL_NAME[name] || '剪辑表'}整份重写，你在面板改的 ${n.k} 处已经保留` + (n.lost ? `，另有 ${n.lost} 处可能被盖掉，请检查` : '') })
           status($, `AI 重写了 ${name}：你在面板改的 ${n.k} 处已保留`)
         } catch {}
-      } else if (!n.k && !jeq(data, g.human)) GUARD.delete(path)      // AI 的版本已经有你的改动（又加了它自己的）：它看过了
+      } else if (!n.k && !jeq(data, g.human)) {
+        if (n.lost) emit($, { type: 'guard', file: name, n: 0, msg: `AI 整份重写了${TBL_NAME[name] || '剪辑表'}，你在面板改的 ${n.lost} 处可能被盖掉，请检查一下` })
+        GUARD.delete(path)      // AI 的版本已经有你的改动（又加了它自己的）：它看过了
+      }
     }
   }
   const prev = SNAP.get(path)
@@ -305,26 +369,31 @@ async function readTable($: any, path: string) {
   const PRE = new Map<any, string>()
   if (name === 'timeline.json') { const l0: any[] = Array.isArray(data) ? data : (data && (data.segs || data.segments)) || []; for (const s of l0) if (s && s.t0 != null) PRE.set(s, await segFile($, proj, String(s.src ?? ''))) }
   else if (name === 'events.json' || name === 'sfx.json') { const l0: any[] = Array.isArray(data) ? data : (data && (data.sfx || data.events)) || []; for (const f of l0) if (f && f.start != null) PRE.set(f, await audioUrl($, proj, f.file, f.path, f.src, f.name, f.sfx)) }
+  const col = { pk, out: [] as Ev[] }
+  if (lanes.length) collectors.add(col)
   if (lanes.length && had) emit($, { type: 'reset', lanes })
   rereading = had
   try {
   if (name === 'timeline.json') {
     const list: any[] = Array.isArray(data) ? data : data.segs || data.segments || []
-    for (const s of list) {
+    const ids = segIds(list)
+    for (let j = 0; j < list.length; j++) {
+      const s = list[j]
       if (s == null || s.t0 == null) continue
       const t1 = Number(s.t1 ?? s.t0)
       dur = Math.max(dur, t1)
       const sp = String(s.src ?? '')   // 素材写成路径（不在「素材」资料夹里）也要有波形
       if (/[\\/]/.test(sp)) { const ap = /^([a-zA-Z]:|\/)/.test(sp) ? sp : proj + '/' + sp; void ensureWave($, ap); void ensureStrip($, ap) }
       const fp = PRE.has(s) ? PRE.get(s)! : await segFile($, proj, sp)   // 即时画面：面板直接播这个原素材
-      emit($, { type: 'seg', id: String(s.id ?? ''), src: s.src ?? '', si: r2(s.src_in ?? 0), so: r2(s.src_out ?? 0), t0: r2(s.t0), t1: r2(t1), ...(fp ? { fp, url: fileUrl(fp) } : {}) }, pk + 'seg' + (s.id ?? s.t0))
+      emit($, { type: 'seg', id: ids[j]!, src: s.src ?? '', si: r2(s.src_in ?? 0), so: r2(s.src_out ?? 0), t0: r2(s.t0), t1: r2(t1), ...(fp ? { fp, url: fileUrl(fp) } : {}) }, pk + 'seg' + ids[j])
     }
     if (list.length) setStep($, 2)
   } else if (name === 'layout.json' || name === 'captions.json') {
     const caps: any[] = Array.isArray(data) ? data : data.caps || data.captions || []
     if (data && data.dur) dur = Math.max(dur, Number(data.dur))
-    let i = 0
-    for (const c of caps) {
+    for (let i = 0; i < caps.length; i++) {   // key 用原阵列索引（跳过的也算），跟套用时的 caps.forEach 对得上
+      const c = caps[i]
+      if (c == null) continue
       const s = Array.isArray(c) ? c[0] : c.start ?? c.s
       const e = Array.isArray(c) ? c[1] : c.end ?? c.e
       const t = Array.isArray(c) ? (c[2] || c[3] || '') : c.text ?? c.t ?? ''
@@ -334,7 +403,7 @@ async function readTable($: any, path: string) {
       const pos = !Array.isArray(c) && c.pos && typeof c.pos === 'object' ? normPos(c.pos) : null
       const font = !Array.isArray(c) && c.font ? fontRef(proj, c.font) : null
       const behind = !Array.isArray(c) && typeof c.behind === 'boolean' ? c.behind : null
-      emit($, { type: 'cap', s: r2(s), e: r2(e ?? s), t: String(t), k: String(k), ...(pos ? { pos } : {}), ...(font ? { font } : {}), ...(behind != null ? { behind } : {}) }, pk + 'cap' + i++)
+      emit($, { type: 'cap', s: r2(s), e: r2(e ?? s), t: String(t), k: String(k), ...(pos ? { pos } : {}), ...(font ? { font } : {}), ...(behind != null ? { behind } : {}) }, pk + 'cap' + i)
     }
     const box: any[] = (data && data.box) || []
     for (const b of box) {
@@ -375,15 +444,16 @@ async function readTable($: any, path: string) {
     if (box.length) setStep($, 4)
   } else if (name === 'events.json' || name === 'sfx.json') {
     const list: any[] = Array.isArray(data) ? data : data.sfx || data.events || []
+    const sk = sfKeys(pk, list)
     for (const f of list) {
       if (f == null || f.start == null) continue
       const url = PRE.has(f) ? PRE.get(f)! : await audioUrl($, proj, f.file, f.path, f.src, f.name, f.sfx)
       const vol = Number(f.vol ?? f.volume); const db = Number(f.db ?? f.gain)
-      emit($, { type: 'sf', s: r2(f.start), name: String(f.name || f.sfx || '音效'), what: String(f.what || ''), ...(url ? { url } : {}), ...(Number.isFinite(vol) ? { vol } : Number.isFinite(db) ? { vol: Math.pow(10, db / 20) } : {}) }, pk + 'sf' + (f.what || '') + f.start)
+      emit($, { type: 'sf', s: r2(f.start), name: String(f.name || f.sfx || '音效'), what: String(f.what || ''), ...(url ? { url } : {}), ...(Number.isFinite(vol) ? { vol } : Number.isFinite(db) ? { vol: Math.pow(10, db / 20) } : {}) }, sk.get(f))
     }
     if (list.length) setStep($, 5)
   }
-  } finally { rereading = false }
+  } finally { rereading = false; if (collectors.delete(col)) tablePin.set(path, col.out) }
   for (const ev of pendingAiChg.splice(0)) emit($, ev)   // 轨道换新以后再闪：AI 改了哪几样
   status($)
 }
@@ -400,7 +470,7 @@ async function firstSource($: any, proj: string): Promise<string> {
   }
   try {
     const tl = JSON.parse(String(await $.fs.read(proj + '/timeline.json')))
-    const src = String((Array.isArray(tl) ? tl : tl.segments || [])[0]?.src || '')
+    const src = String((Array.isArray(tl) ? tl : tl.segs || tl.segments || [])[0]?.src || '')
     for (const c of [src, proj + '/' + src, proj + '/素材/' + src]) if (src && VID_RE.test(c) && await $.fs.stat(c).then(() => true).catch(() => false)) return c
   } catch {}
   return jobFiles.find(f => VID_RE.test(f)) || ''
@@ -433,8 +503,11 @@ async function discover($: any, cmd: string) {
     const cst = await $.fs.stat(cur + '/timeline.json').catch(() => null)
     if (!(bt > (cst ? cst.mtimeMs : 0) && bt > pickedAt && Date.now() - bt < 120000)) return
   }
+  // 别的对话正在显示这一支（剪辑表是它刚改的）：不换项目、不接手
+  const busy = await otherOwner($) && await liveProj($) === best.replace(/[\\/]+$/, '')
+  if (busy && projects.size) return
   await claim($, best)
-  if (await okProject($, best)) useProject(best)
+  if (await okProject($, best)) { useProject(best, !busy); if (!busy) touched.add(best) }
 }
 // ---------- 切换影片：工作台列出最近剪过的项目，点一下换过去（像剪映首页的「草稿」） ----------
 // 记在 ~/.longge-live/recent.json；再加上这些项目旁边、同一层用开通模板剪的项目
@@ -565,6 +638,7 @@ async function projOp($: any, raw: string) {
     pickedAt = Date.now()                          // 自己换回来的：刚才 AI 写过的那支不会再把你拉走
     holdFlush = true
     useProject(d, true)                            // 新的一份事件：轨道、预览、调色都换成这个项目的
+    touched.add(d)                                 // 在这个对话的工作台自己换的：算这个对话在剪
     if (!projects.has(d)) { projects.clear(); projects.add(d) }
     autoQuick = true                               // 换过去的项目直接摆好，不重播一遍剪辑动画
     try { await rescan($).catch(() => {}) } finally { autoQuick = false; holdFlush = false }
@@ -581,19 +655,21 @@ async function makeProxy($: any, raw: string) {
   const src = String(P.proxy || ''), kind = P.kind === 'src' ? 'srcpreview' : P.kind === 'live' ? 'liveproxy' : 'preview'
   if (!VID_RE.test(src) && !/\.(avi|mts|mxf)$/i.test(src)) return
   const st = await $.fs.stat(src).catch(() => null)
-  if (!st) { emit($, { type: 'proxy', state: 'fail', msg: '找不到这个影片档（被移走了？）' }); await flush($); return }
+  // 即时画面要的代理档带 kind:'live'，面板就不会把「播不出来/转档中」盖在主预览上
+  const pemit = (o: any, ks: Iterable<string>) => { const a = [...ks]; if (a.some(k => k !== 'liveproxy')) emit($, { type: 'proxy', ...o }); if (a.includes('liveproxy')) emit($, { type: 'proxy', kind: 'live', ...o }) }
+  if (!st) { pemit({ state: 'fail', path: src, msg: '找不到这个影片档（被移走了？）' }, [kind]); await flush($); return }
   const out = (await home($)) + '/proxy/' + hashStr(src + '|' + st.mtimeMs + '|' + st.size) + '.mp4'
-  const done = (kinds: Iterable<string> = [kind]) => { for (const k of kinds) emit($, { type: k, path: src, url: fileUrl(out) + '?v=' + st.mtimeMs, name: base(src), proxy: true }); emit($, { type: 'proxy', state: 'done' }) }
+  const done = (kinds: Iterable<string> = [kind]) => { for (const k of kinds) emit($, { type: k, path: src, url: fileUrl(out) + '?v=' + st.mtimeMs, name: base(src), proxy: true }); pemit({ state: 'done', path: src }, kinds) }
   if (await $.fs.stat(out).then((x: any) => x.size > 2048).catch(() => false)) { done(); await flush($); return }
   if (proxyBusy.has(out)) { proxyBusy.get(out)!.add(kind); return }   // 已经在转：转好一起通知
   const want = new Set<string>([kind]); proxyBusy.set(out, want)
-  emit($, { type: 'proxy', state: 'busy', msg: '这个影片格式浏览器播不出来，正在转一份可以看的预览…' }); await flush($)
+  pemit({ state: 'busy', msg: '这个影片格式浏览器播不出来，正在转一份可以看的预览…' }, [kind]); await flush($)
   try {
     await $.fs.write(dirOf(out) + '/.keep', '')
     const tmp = out.replace(/\.mp4$/, '.tmp.mp4')
     const r = await runLong($, ['ffmpeg', '-v', 'error', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-vf', "scale='trunc(min(720,iw)/2)*2':-2", '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', tmp], { timeoutMs: 1800000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
     if (r.exitCode === 0) { await $.fs.rename(tmp, out); done(want) }
-    else emit($, { type: 'proxy', state: 'fail', msg: '转不出可以看的预览：' + String(r.stderr || '').slice(-160) })
+    else pemit({ state: 'fail', path: src, msg: '转不出可以看的预览：' + String(r.stderr || '').slice(-160) }, want)
   } finally { proxyBusy.delete(out); await flush($) }
 }
 
@@ -761,7 +837,7 @@ async function openWindow($: any): Promise<string> {
   const dir = await home($)
   const root = $.plugin.root
   await syncUi($); uiSynced = true
-  await flush($)
+  await flush($, true)                             // 用户在这个对话开面板：工作台换成这个对话的
   try {
     if (await isWin($)) {
       const ps = '﻿' + WIN_PS
@@ -933,7 +1009,8 @@ async function ensureStrip($: any, p: string) {
 async function thumbOf($: any, p: string): Promise<string> {
   if (!/\.(mp4|mov|m4v|mkv|avi|webm)$/i.test(p)) return ''
   const dir = (await home($)) + '/thumbs'
-  const out = dir + '/' + hashStr(p) + '.jpg'
+  const st = await $.fs.stat(p).catch(() => null)   // 档名带改动时间和大小：同名换成新影片会重截缩图
+  const out = dir + '/' + hashStr(st ? p + '|' + st.mtimeMs + '|' + st.size : p) + '.jpg'
   if (await $.fs.stat(out).catch(() => null)) return fileUrl(out)
   try {
     await $.fs.write(dir + '/.keep', '')
@@ -996,6 +1073,16 @@ async function onGo($: any, clip: string) {
   if (!m) return
   const nonce = String(m[1]), ts = Number(m[2])
   if (!ts || Math.abs(Date.now() - ts) > 3 * 60 * 1000) return          // 太旧的不送（例如重开电脑后剪贴板还留着）
+  // 开着好几个对话时：只有工作台现在连着的那个对话（live.js 的 bridge）才送，修改不会送进别的对话
+  // 那个对话已经关掉（心跳停了）才由这里接手送出；自己的旧端口（连线程序重启中）也算自己
+  // 不要马上放弃：最多等 12 秒，每 1.5 秒重判一次（主人刚关掉、或自己刚重启好）
+  for (let w = 0; ; w++) {
+    let owner = 0
+    try { const mo = String(await $.fs.read((await home($)) + '/live.js')).match(/"bridge":(\d+)/); owner = mo ? Number(mo[1]) : 0 } catch {}
+    if (!(owner && owner !== bridgePort && owner !== prevPort && await otherOwner($))) break
+    if (w >= 8) return                                                  // 等到最后还是别的对话在用：由它送
+    await $.clock.sleep(1500)
+  }
   const doneFile = (await home($)) + '/go_done.txt'
   const done = String(await $.fs.read(doneFile).catch(() => ''))
   if (done.split('\n').includes(nonce)) return
@@ -1013,7 +1100,7 @@ async function onGo($: any, clip: string) {
 
 const RULE = `【龙哥AI剪辑器 · 实时面板】这台电脑开着「龙哥AI剪辑器」面板，它读项目资料夹里的剪辑表来显示剪辑过程。剪片时请一直维护这些文件（秒为单位，时间是成片时间）：
 - timeline.json：[{"id":"S1","src":"素材名","src_in":0,"src_out":3.2,"t0":0,"t1":3.2}, …] 成片的每个片段
-- layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要出现 grade 这个字；没处理的话插件会在出片后对整支片补套，连字幕也会被调到。字幕位置也是用户在面板画面上拖的（由插件写，你不要改、不要删）：layout.capPos={"x":0.5,"y":0.75,"s":1} 是全部字幕的位置，某一句可以有自己的 caps[i].pos（同样格式，优先用它）；x、y 是字幕中心在画面宽、高的比例，s 是字大小的倍数（1 = 原本大小）。出片程序要照这个位置和大小出字幕（例如 ASS 用 \\an5\\pos(x*宽,y*高) 和字号×s），程序里要出现 capPos 这个字；没有 capPos 也没有 pos 时照模板原本的位置。字体也是用户在面板选的：layout.capFont={"name":"字体名","file":"字体/档名.ttf"} 是全部字幕的字体，某一句可以有 caps[i].font（同样格式，优先用它）；字体档在项目的「字体」资料夹，出片程序要用这个字体名出字幕（ASS 的 Fontname 或 \\fn字体名，ffmpeg 的 ass 滤镜加 fontsdir=字体），程序里要出现 capFont 这个字。layout.capBehind / caps[i].behind 是「字在人后」，由插件在出片后自己做（会暂时拿掉字幕再出一版纯画面、算人像盖回去，存在 .longge_behind），你不要改、不要删，出片程序也不用处理。layout.blur=[{"s":开始,"e":结束,"x":0.1,"y":0.2,"w":0.3,"h":0.1,"mode":"blur 或 mosaic"}] 是用户在面板画面上拉的打码框（x、y、w、h 是画面比例），由插件写、插件在出片后自己套上，你不要改、不要删，出片程序也不用处理。layout.key=[{"s":开始,"e":结束,"bg":"blur / color / media","color":"#色码","media":"素材路径"}] 是用户在面板按的「抠像换背景」（不用绿幕），由插件写、插件在出片前自己把那几段素材抠好换背景，你不要改、不要删，出片程序也不用处理；出片程序读素材时要照 timeline 的 src 找档（src 可能是绝对路径或 ../.longge_key/ 开头的相对路径，用 os.path.join 之类接上「素材」资料夹就好），不要只认得档名
+- layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要用 L.get('grade') 或 layout['grade'] 这类写法读（或在程序里加一行注释 LONGGE_GRADE_OK）；没处理的话插件会在出片后对整支片补套，连字幕也会被调到。字幕位置也是用户在面板画面上拖的（由插件写，你不要改、不要删）：layout.capPos={"x":0.5,"y":0.75,"s":1} 是全部字幕的位置，某一句可以有自己的 caps[i].pos（同样格式，优先用它）；x、y 是字幕中心在画面宽、高的比例，s 是字大小的倍数（1 = 原本大小）。出片程序要照这个位置和大小出字幕（例如 ASS 用 \\an5\\pos(x*宽,y*高) 和字号×s），程序里要出现 capPos 这个字；没有 capPos 也没有 pos 时照模板原本的位置。字体也是用户在面板选的：layout.capFont={"name":"字体名","file":"字体/档名.ttf"} 是全部字幕的字体，某一句可以有 caps[i].font（同样格式，优先用它）；字体档在项目的「字体」资料夹，出片程序要用这个字体名出字幕（ASS 的 Fontname 或 \\fn字体名，ffmpeg 的 ass 滤镜加 fontsdir=字体），程序里要出现 capFont 这个字。layout.capBehind / caps[i].behind 是「字在人后」，由插件在出片后自己做（会暂时拿掉字幕再出一版纯画面、算人像盖回去，存在 .longge_behind），你不要改、不要删，出片程序也不用处理。layout.blur=[{"s":开始,"e":结束,"x":0.1,"y":0.2,"w":0.3,"h":0.1,"mode":"blur 或 mosaic"}] 是用户在面板画面上拉的打码框（x、y、w、h 是画面比例），由插件写、插件在出片后自己套上，你不要改、不要删，出片程序也不用处理。layout.key=[{"s":开始,"e":结束,"bg":"blur / color / media","color":"#色码","media":"素材路径"}] 是用户在面板按的「抠像换背景」（不用绿幕），由插件写、插件在出片前自己把那几段素材抠好换背景，你不要改、不要删，出片程序也不用处理；出片程序读素材时要照 timeline 的 src 找档（src 可能是绝对路径或 ../.longge_key/ 开头的相对路径，用 os.path.join 之类接上「素材」资料夹就好），不要只认得档名
 - 画面元素一律做成可以移动的图层（像剪映）：字卡、贴纸、标题、大字、图片、留言框、动画特效……凡是叠在画面上的东西，都在 layout.json 的 els 记一笔 {"id":"E1","kind":"字卡/贴纸/标题/大字/图片/特效","label":"名字","t0":出现,"t1":消失,"x":0.5,"y":0.3,"w":宽,"h":高,"s":1,"r":0,"png":"元素/E1.png","anim":"pop/fade/slide/none"}，x、y 是元素中心在画面宽、高的比例，w、h 是 s=1 时占画面宽、高的比例，s 是大小倍数，r 是旋转角度。出片程序要把每个元素各画成一张透明 PNG 存到 png 那个位置（画面原尺寸比例，只裁元素本身），再照 x、y、w×s、h×s、r 叠到画面上（ffmpeg overlay，用 enable 控制 t0–t1，进场动画照 anim），程序里要出现 els 这个字；hide 是 true 的不要画。用户会在面板画面上直接拖、缩放、转、删、复制这些图层（复制出来的那组 png 跟原本同一张），按「一键修改」后插件改 els 再叫出片程序重出，所以位置、大小、角度一定要照 els 来，不要写死在程序里。元素的动画在 PNG 里只放一张定格样子（面板拖的时候看），真正的动画由出片程序照 anim 做
 - 背景音乐和字幕样式也写进 layout.json，工作台的「即时画面」才播得出、画得像：layout.music=[{"file":"音乐/歌名.mp3","s":开始,"e":结束,"vol":0.2,"off":从歌的第几秒开始}]（音量 0–1；出片程序也照这个混音）；layout.capStyle={"fill":"#FFFFFF","stroke":"#000000","strokeW":0.06,"key":"#F5C451","bg":"","font":"字体名","size":1,"weight":800} 照你用的模板字幕样式填（fill 字色、stroke 描边色、strokeW 描边粗细占字高、key 重点字颜色、bg 字幕底色，没有就空字串）。events.json 每个音效可以加 "file":"音效/档名.mp3" 和 "vol"，即时画面会照这个播
 - events.json：[{"start":1.2,"name":"音效名","what":"用在哪里"}]
@@ -1023,7 +1110,9 @@ const RULE = `【龙哥AI剪辑器 · 实时面板】这台电脑开着「龙哥
 收到以【龙哥剪辑器标记】开头的讯息时，那是用户在面板上拉播放头停下来写的修改意见（# 编号），以及他直接在轨道上拖动、拉长短、改字、删除的调整（E 编号）：逐条照改（讯息里只剩需要判断的改动，例如换素材要挑哪一段、新增动效怎么做；简单的改动插件已经自动改好），改完更新上面的剪辑表并出新一版预览，最后用一两句话说明每个编号改了什么。`
 
 // ================= 本机小通道 + 停手自动改：简单的改动不经过 AI，插件自己改剪辑表、出草稿 =================
-let bridgePort = 0, bridging = false, bridgeRestarts = 0
+let bridgePort = 0, bridging = false, bridgeRestarts = 0, bridgeTry = 0
+let restartAt = 0  // 连线程序重启开始的时间：之后才被别的对话改成它的 live.js，是趁重启接手的
+let prevPort = 0   // 连线程序断掉前的端口：重启后换了端口，hb.js 里还是自己旧端口的心跳，不能当成别人在用
 // ---------- 心跳：工作台用的是哪个对话的连线、那个对话还在不在 ----------
 // 写进 live.js 的那个对话每 3 秒写一次 hb.js；它被关掉（心跳停了）→ 还开着的对话接手，工作台不会卡在断掉的连线上
 let beating = false
@@ -1038,16 +1127,27 @@ function startBeat($: any) {
     try {
       for (;;) {
         await $.clock.sleep(3000)
+        // 连线程序重开 5 次都失败就停了（例如对话关掉那段时间）：对话回来后每 20 秒再开一次，工作台才接得回来
+        if (booted && !bridgePort && !bridging && Date.now() - bridgeTry > 20000) { bridgeTry = Date.now(); startBridge($) }
         if (!booted || !bridgePort) continue
         const hd = await home($)
         let owner = 0
         try { const m = String(await $.fs.read(hd + '/live.js')).match(/"bridge":(\d+)/); owner = m ? Number(m[1]) : 0 } catch {}
         if (owner === bridgePort) { await beat($); continue }
+        ownLive = false                                                  // live.js 现在不是自己的
         let hp = 0, ha = 0
         try { const m = String(await $.fs.read(hd + '/hb.js')).match(/\((\d+),(\d+)\)/); if (m) { hp = Number(m[1]); ha = Number(m[2]) } } catch {}
         if (owner && hp === owner && Date.now() - ha < 10000) continue   // 别的对话的连线还活着：不抢
+        if (owner && hp === bridgePort) {                                // live.js 10 秒内刚被别的对话换走、心跳还是自己的：新主人刚接手，等它写心跳
+          const st = await $.fs.stat(hd + '/live.js').catch(() => null)
+          if (st && Date.now() - st.mtimeMs < 10000) continue
+        }
+        if (!owner) {                                                    // owner=0 而 live.js 5 秒内刚改过：有新对话正在接手（端口还没好），不抢
+          const st = await $.fs.stat(hd + '/live.js').catch(() => null)
+          if (st && Date.now() - st.mtimeMs < 5000) continue
+        }
         uiSynced = false                                                 // 接手：工作台网页也换成这个对话插件的版本
-        await flush($)                                                   // 那个对话关掉了：换成这个对话的连线
+        await flush($, true)                                             // 那个对话关掉了：换成这个对话的连线
       }
     } catch (err) {
       $.ui.log('longge-live 心跳停了：' + String(err), { to: 'debug' })
@@ -1375,13 +1475,30 @@ function startBridge($: any) {
         let i: number
         while ((i = buf.indexOf('\u0003')) >= 0) {
           const msg = buf.slice(0, i); buf = buf.slice(i + 1)
-          if (msg.startsWith('PORT ')) { bridgePort = Number(msg.slice(5)) || 0; await flush($) }
+          if (msg.startsWith('PORT ')) {
+            bridgePort = Number(msg.slice(5)) || 0
+            if (bridgePort) bridgeRestarts = 0                           // 连上了：之后再断还能自动重开
+            // 重启后端口变了：hb.js 是自己旧端口的心跳 → 直接接手写出去（不然 live.js 卡在已断的端口约 10 秒）
+            let mine = false
+            if (prevPort && prevPort !== bridgePort) { try { const m = String(await $.fs.read((await home($)) + '/hb.js')).match(/\((\d+),(\d+)\)/); mine = !!m && Number(m[1]) === prevPort } catch {} }
+            // 重启期间别的对话看到 bridge:0 接手了：live.js 是重启开始之后才改成它的 → 拿回来
+            // 只看 1 分钟内的重启（finally 只在重启前是主人时才记 restartAt）
+            if (!mine && restartAt && Date.now() - restartAt < 60000) {
+              try {
+                const hd = await home($), mo = String(await $.fs.read(hd + '/live.js')).match(/"bridge":(\d+)/), o = mo ? Number(mo[1]) : 0
+                const st = await $.fs.stat(hd + '/live.js').catch(() => null)
+                mine = !!o && o !== bridgePort && !!st && st.mtimeMs >= restartAt
+              } catch {}
+            }
+            prevPort = 0; restartAt = 0
+            await flush($, mine)
+          }
           else if (msg.startsWith('EDITS ')) void onEdits($, msg.slice(6))
         }
       }
     } catch (err) {
       $.ui.log('longge-live 本机小通道停了：' + String(err), { to: 'debug' })
-    } finally { bridging = false; bridgePort = 0 }
+    } finally { bridging = false; if (bridgePort) { prevPort = bridgePort; restartAt = ownLive ? Date.now() : 0 } bridgePort = 0 }
     // 小通道意外停了：等一下自动重开（最多 5 次）
     if (bridgeRestarts < 5) { bridgeRestarts++; try { await $.clock.sleep(1500); await flush($); startBridge($) } catch {} }
   })()
@@ -1517,7 +1634,7 @@ function gradeFF(g: any): string {
 function normKey(list: any): any[] {
   if (!Array.isArray(list)) return []
   const out: any[] = []
-  for (const k of list.slice(0, 20)) {
+  for (const k of list.slice(0, 60)) {   // 一段可能跨片段被拆成好几块：上限放宽，不要悄悄丢掉
     if (!k || typeof k !== 'object') continue
     const s = Math.max(0, r3(Number(k.s) || 0)), e = r3(Number(k.e) || 0)
     if (!(e > s + 0.1)) continue
@@ -1613,10 +1730,26 @@ async function keyPrepare($: any, proj: string, final: boolean, say: (m: string)
   const nl = segs.map(x => swapped.has(x) ? { ...x, ...swapped.get(x) } : x)
   await swapBegin($, tp, raw)
   HOLD.add(tp)
-  try { await $.fs.write(tp, JSON.stringify(Array.isArray(tl) ? nl : { ...tl, [tl.segs ? 'segs' : 'segments']: nl }, null, 1)) } catch (e) { HOLD.delete(tp); await swapEnd($, tp); throw e }
+  const tmpTxt = JSON.stringify(Array.isArray(tl) ? nl : { ...tl, [tl.segs ? 'segs' : 'segments']: nl }, null, 1)
+  try { await $.fs.write(tp, tmpTxt) } catch (e) { HOLD.delete(tp); await swapEnd($, tp); throw e }
+  // 抠像版 → 原素材（放回时用；出片中途有人改过剪辑表，就只把指着抠像版的段落换回原素材，其他修改保留）
+  const back = new Map<string, any>([...swapped].map(([o, v]) => [String(v.src), o]))
+  const putBack = async () => {
+    const cur = String(await $.fs.read(tp).catch(() => ''))
+    if (!cur.trim() || cur === tmpTxt) { await $.fs.write(tp, raw); return true }
+    try { await $.fs.write(proj + '/.longge_restore/timeline.json.出片前备份', raw) } catch {}   // 先备份：下面解析失败时 swapEnd 会删掉 .longge_restore 的原档
+    try {
+      const c = JSON.parse(cur), cs: any[] = Array.isArray(c) ? c : c && (c.segs || c.segments)
+      if (!Array.isArray(cs)) return false
+      const fx = cs.map(x => { const o = x && back.get(String(x.src)); if (!o) return x; const b0 = Number(o.src_in); return { ...x, src: o.src, src_in: r3(b0 + Number(x.src_in || 0)), src_out: r3(b0 + Number(x.src_out ?? (Number(o.src_out) - b0))) } })
+      await $.fs.write(tp, JSON.stringify(Array.isArray(c) ? fx : { ...c, [c.segs ? 'segs' : 'segments']: fx }, null, 1))
+      $.ui.log('longge-live：出片中途剪辑表被改过，已保留新修改（出片前的版本存在 .longge_restore/timeline.json.出片前备份）', { to: 'debug' })
+    } catch {}   // 现在的档坏了：不动它，原档在 .longge_restore/timeline.json.出片前备份
+    return false   // 被改过：不记 mtime，面板会重读新内容
+  }
   return {
     note: bad ? ' · 有的段落抠像没做：' + bad : '',
-    restore: async () => { try { await $.fs.write(tp, raw); const st = await $.fs.stat(tp).catch(() => null); if (st) mtimes.set(tp, st.mtimeMs); await swapEnd($, tp) } finally { HOLD.delete(tp) } },
+    restore: async () => { try { const same = await putBack(); const st = same ? await $.fs.stat(tp).catch(() => null) : null; if (st) mtimes.set(tp, st.mtimeMs); await swapEnd($, tp) } finally { HOLD.delete(tp) } },
   }
 }
 
@@ -1649,15 +1782,19 @@ async function behindApply($: any, proj: string, rend: string[], file: string, f
     await $.process.run(['mkdir', '-p', bd], { timeoutMs: 10000 }).catch(() => {})
     const env = { ...(final ? { LONGGE_FINAL: '1' } : { LONGGE_DRAFT: '1' }), LONGGE_OUT: '.longge_behind/' + id + '-nc.mp4', PYTHONIOENCODING: 'utf-8' }
     let r: any
+    const tmpTxt = JSON.stringify({ ...ly, [key]: [] }, null, 1)
     try {
       await swapBegin($, lp, raw)
       HOLD.add(lp)
-      await $.fs.write(lp, JSON.stringify({ ...ly, [key]: [] }, null, 1))   // 暂时拿掉全部字幕，出一版纯画面
+      await $.fs.write(lp, tmpTxt)   // 暂时拿掉全部字幕，出一版纯画面
       r = await runLong($, rend, { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
       if (r.exitCode !== 0 && rend[0] === 'python') r = await runLong($, ['py', ...rend.slice(1)], { cwd: proj, env, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
     } finally {
-      try { await $.fs.write(lp, raw)   // 放回原样，面板不重读
-      const st = await $.fs.stat(lp).catch(() => null); if (st) mtimes.set(lp, st.mtimeMs); if (HOLD.has(lp)) await swapEnd($, lp) } finally { HOLD.delete(lp) }
+      try {   // 放回原样，面板不重读；出片中途有人改过字幕表，就保留新修改，只把被暂时拿掉的字幕补回去
+        const cur = String(await $.fs.read(lp).catch(() => '')), same = !cur.trim() || cur === tmpTxt
+        if (same) await $.fs.write(lp, raw)
+        else { try { await $.fs.write(proj + '/.longge_restore/layout.json.出片前备份', raw) } catch {} try { const c = JSON.parse(cur); if (c && !Array.isArray(c) && Array.isArray(c[key]) && !c[key].length) await $.fs.write(lp, JSON.stringify({ ...c, [key]: caps }, null, 1)) } catch {} }
+      const st = same ? await $.fs.stat(lp).catch(() => null) : null; if (st) mtimes.set(lp, st.mtimeMs); if (HOLD.has(lp)) await swapEnd($, lp) } finally { HOLD.delete(lp) }   // 被改过就不记 mtime，面板会重读
     }
     if (r.exitCode !== 0 || !(await okF(nc))) return ' · 字在人后没做：出片程序出错'
     const m = await runLong($, [bin, 'mask', nc, mk + '.tmp.mp4', final ? 'accurate' : 'balanced'], { timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
@@ -1683,7 +1820,7 @@ function normBlur(list: any): any[] {
   if (!Array.isArray(list)) return []
   const c = (v: any, a: number, b: number) => Math.round(Math.max(a, Math.min(b, Number(v) || 0)) * 1000) / 1000
   const out: any[] = []
-  for (const b of list.slice(0, 30)) {
+  for (const b of list.slice(0, 120)) {   // 一个框可能跨片段被拆成好几块：上限放宽，不要悄悄丢掉
     if (!b || typeof b !== 'object') continue
     const x = c(b.x, 0, 0.98), y = c(b.y, 0, 0.98), w = c(b.w, 0.02, 1 - x), h = c(b.h, 0.02, 1 - y)
     const s = Math.max(0, r3(Number(b.s) || 0)), e = r3(Number(b.e) || 0)
@@ -1697,12 +1834,12 @@ function normBlur(list: any): any[] {
   }
   return out.sort((a, b) => a.s - b.s)
 }
-/* 出完片后插件自己把打码套上（出片程序里有 blur 这个字就当它自己做了） */
+/* 出完片后插件自己把打码套上（出片程序真的读 layout 的 blur 栏位，才当它自己做了） */
 async function blurApply($: any, proj: string, rend: string[], file: string, final: boolean): Promise<string> {
   let list: any[] = []
   try { const ly = JSON.parse(String(await $.fs.read(proj + '/layout.json'))); list = normBlur(ly && ly.blur) } catch {}
   if (!list.length) return ''
-  if (await scriptKnows($, proj, rend, /\bblur\b/)) return ''
+  if (await scriptKnows($, proj, rend, readsLy('blur'))) return ''   // 出片程序真的读 layout 的 blur 才跳过；只是出现 blur 这个字不算
   let W = 0, H = 0
   try { const q = await $.process.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { cwd: proj, timeoutMs: 30000 }); const m = String(q.stdout || '').trim().split(','); W = Number(m[0]); H = Number(m[1]) } catch {}
   if (!W || !H) return '（打码没套上：读不到影片大小）'
@@ -1736,14 +1873,14 @@ async function blurApply($: any, proj: string, rend: string[], file: string, fin
       const pts: any[] = ks.map((k: any) => [k[0], (k[1] + k[3] / 2) * W - cw / 2, (k[2] + k[4] / 2) * H - ch / 2])
       const lerp = (ix: number) => {
         if (pts.length === 1) return String(Math.round(pts[0][ix]))
-        let ex = String(Math.round(pts[pts.length - 1][ix]))
+        let expr = String(Math.round(pts[pts.length - 1][ix]))
         for (let q = pts.length - 2; q >= 0; q--) {
           const t0 = pts[q]![0]!, t1 = pts[q + 1]![0]!, v0 = pts[q]![ix]!, v1 = pts[q + 1]![ix]!
           const seg = t1 - t0 > 1e-3 ? `${v0.toFixed(1)}+(t-${t0})*${((v1 - v0) / (t1 - t0)).toFixed(3)}` : v0.toFixed(1)
-          ex = `if(lt(t,${t1}),${seg},${ex})`
+          expr = `if(lt(t,${t1}),${seg},${expr})`
         }
-        if (pts[0]![0]! > a) ex = `if(lt(t,${pts[0]![0]}),${pts[0]![ix]!.toFixed(1)},${ex})`
-        return ex
+        if (pts[0]![0]! > a) expr = `if(lt(t,${pts[0]![0]}),${pts[0]![ix]!.toFixed(1)},${expr})`
+        return expr
       }
       pieces.push({ s: a, e: z, w: cw, h: ch, x: `clip(${lerp(1)},0,${W - cw})`, y: `clip(${lerp(2)},0,${H - ch})`, mode: fx2(b) })
     }
@@ -1753,7 +1890,7 @@ async function blurApply($: any, proj: string, rend: string[], file: string, fin
   pieces.forEach((p, i) => {
     const fx = p.mode === 'mosaic'
       ? `scale=${Math.max(1, Math.round(p.w / Math.max(8, W / 45)))}:${Math.max(1, Math.round(p.h / Math.max(8, W / 45)))},scale=${p.w}:${p.h}:flags=neighbor`
-      : `boxblur=${Math.max(1, Math.min(Math.floor(Math.min(p.w, p.h) / 2) - 1, Math.round(W / 40)))}:3`
+      : (() => { const r = Math.max(0, Math.min(Math.floor(Math.min(p.w, p.h) / 2) - 1, Math.round(W / 40))), cr = Math.max(0, Math.min(Math.ceil(r / 2), Math.floor(Math.min(p.w, p.h) / 4) - 1)); return `boxblur=luma_radius=${r}:luma_power=3:chroma_radius=${cr}:chroma_power=3` })()   // 色度平面只有一半大，半径要另外算，不然小框会让 ffmpeg 报错
     fc.push(`[c${i}]crop=w=${p.w}:h=${p.h}:x='${p.x}':y='${p.y}',${fx}[b${i}]`)
     fc.push(`[${last}][b${i}]overlay=x='${p.x}':y='${p.y}':enable='between(t,${p.s},${p.e})'[o${i}]`); last = 'o' + i
   })
@@ -2079,13 +2216,15 @@ async function scriptKnows($: any, proj: string, rend: string[], re: RegExp): Pr
   if (!script) return false
   try { return re.test(String(await $.fs.read(/^([a-zA-Z]:|\/)/.test(script) ? script : proj + '/' + script))) } catch { return false }
 }
-/* 出片程序自己没处理调色（render.py 里没有 grade 这个字）→ 出完后插件对整支片补套一次 */
+// 出片程序有没有「真的读」layout 的某个栏位：L.get('grade')、L['grade']、ly.grade，或写标记 LONGGE_GRADE_OK；整行注释不算
+function readsLy(k: string): RegExp { return new RegExp(`^(?!\\s*(#|//)).*(\\b(L|LY|lay|layout|ly|LAYOUT|lo)\\s*(\\.get\\(\\s*|\\[\\s*)['"]${k}['"]|\\)\\s*\\.get\\(\\s*['"]${k}['"]|\\b(L|LY|lay|layout|ly|LAYOUT|lo)\\.${k}\\b)|LONGGE_${k.toUpperCase()}_OK`, 'm') }
+/* 出片程序自己没处理调色（没有真的读 layout.grade）→ 出完后插件对整支片补套一次 */
 async function gradeFallback($: any, proj: string, rend: string[], file: string, final: boolean): Promise<string> {
   let ff = ''
   try { const ly = JSON.parse(String(await $.fs.read(proj + '/layout.json'))); ff = String((ly && ly.grade && ly.grade.ff) || '') } catch {}
   if (!ff || !/^[a-z0-9_=:.,\-]+$/i.test(ff)) return ''
   const script = rend.find(a => /\.(py|js|mjs|sh|ps1)$/i.test(a))
-  if (script) { try { if (/grade/.test(String(await $.fs.read(/^([a-zA-Z]:|\/)/.test(script) ? script : proj + '/' + script)))) return '' } catch {} }
+  if (await scriptKnows($, proj, rend, readsLy('grade'))) return ''   // 只认真的读取写法，注释或 upgrade 之类的字不算
   const tmp = '.grade_tmp.mp4'
   const r = await runLong($, ['ffmpeg', '-v', 'error', '-y', '-i', file, '-vf', ff, '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
   if (r.exitCode !== 0) return '（调色没套上：' + String(r.stderr || '').trim().split('\n').pop()?.slice(0, 80) + '）'
@@ -2111,14 +2250,15 @@ async function applyAuto($: any, raw: string) {
   // ---- 1. 画面片段：剪短、删除、改顺序（换素材留给 AI 挑） ----
   const segArr: any[] = Array.isArray(TL) ? TL : (TL && (TL.segs || TL.segments)) || []
   const S: any[] = Array.isArray(P.segs) ? P.segs : []
-  const byId = new Map(segArr.map((s: any) => [String(s.id), s]))
+  const sIds = segIds(segArr)
+  const byId = new Map(segArr.map((s: any, i: number) => [sIds[i]!, s]))
   type Plan = { t0: number, t1: number, a: number, b: number, vs: number, ve: number, N: number, len: number, del: boolean }
   const plan: Plan[] = []
   let segsOut: any[] | null = null, total = 0
   // 每个原片段都要在，可以出现两次以上（面板上按 S 切开的）
-  const okSegs = S.length > 0 && S.every((x: any) => byId.has(String(x.id))) && segArr.every((s: any) => S.some((x: any) => String(x.id) === String(s.id)))
+  const okSegs = S.length > 0 && S.every((x: any) => byId.has(String(x.id))) && sIds.every(id => S.some((x: any) => String(x.id) === id))
   if (okSegs) {
-    const origOrder = [...segArr].sort((a: any, b: any) => a.t0 - b.t0).map((s: any) => String(s.id)).join('|')
+    const origOrder = segArr.map((s: any, i: number) => ({ s, id: sIds[i]! })).sort((a: any, b: any) => a.s.t0 - b.s.t0).map(o => o.id).join('|')
     let N = 0, changed = S.length !== segArr.length
     const out: any[] = []
     const used = new Set<string>()
@@ -2131,7 +2271,7 @@ async function applyAuto($: any, raw: string) {
       if (cutR < 0.05) cutR = 0   // 小于 0.05 秒是面板取整的误差，不算剪
       if (x.del) { plan.push({ t0, t1, a: t0 + cutL, b: t1 - cutR, vs: +x.vs, ve: +x.ve, N, len: 0, del: true }); changed = true; continue }
       const len = Math.max(0.1, (t1 - t0) - cutL - cutR)
-      const ns = { ...s, id: newId(String(s.id)), src_in: r3(Number(s.src_in) + cutL), src_out: r3(Number(s.src_out) - cutR), t0: r3(N), t1: r3(N + len) }
+      const ns = { ...s, id: newId(String(x.id)), src_in: r3(Number(s.src_in) + cutL), src_out: r3(Number(s.src_out) - cutR), t0: r3(N), t1: r3(N + len) }
       if (cutL > 0.04 || cutR > 0.04) changed = true
       plan.push({ t0, t1, a: t0 + cutL, b: t1 - cutR, vs: +x.vs, ve: +x.ve, N, len, del: false })
       out.push(ns); N += len
@@ -2181,16 +2321,65 @@ async function applyAuto($: any, raw: string) {
     const ns = best.N + Math.max(0, s - best.a), ne = best.N + Math.min(best.len, e - best.a)
     return ne - ns < 0.05 ? null : [r3(ns), r3(ne)]
   }
+  // layout 里的打码框 / 抠像段（剪之前的时间）→ 新时间；跨好几个片段、改过顺序的会拆成好几块，整段被剪掉的回空阵列
+  // 每个没删的片段取重叠的那块换成新时间；剪辑表尾巴后面的照 total 接上；前后相接的再合并成一段
+  // 跟面板 posAt 一样算某个时间的框位置：头之前取第一格、尾之后取最后一格、中间线性
+  const kAt = (T: any[], t: number): any[] => {
+    const F = T[0], L = T[T.length - 1]
+    if (t <= F[0]) return [t, F[1], F[2], F[3], F[4]]
+    if (t >= L[0]) return [t, L[1], L[2], L[3], L[4]]
+    let i = 0; while (i < T.length - 2 && T[i + 1][0] < t) i++
+    const a = T[i], z = T[i + 1], f = (t - a[0]) / ((z[0] - a[0]) || 1)
+    return [t, ...[1, 2, 3, 4].map(j => a[j] + (z[j] - a[j]) * f)]
+  }
+  const pieces = (s: number, e: number, tk?: any[]): { s: number, e: number, tk: any[] }[] => {
+    const ps: { s: number, e: number, tk: any[] }[] = []
+    // 每块的关键帧：边界各补一格插值（每块至少 2 格，分到的块没关键帧也不会退回跟踪开头的位置）
+    const T = tk && tk.length > 1 ? [...tk].sort((x: any, y: any) => x[0] - y[0]) : null
+    const cut = (lo: number, hi: number, off: number): any[] => !T ? [] : [kAt(T, lo), ...T.filter((x: any) => x[0] > lo && x[0] < hi), kAt(T, hi)].map((x: any) => [r3(off + x[0]), x[1], x[2], x[3], x[4]])
+    for (const p of plan) {
+      if (p.del) continue
+      const lo = Math.max(s, p.a), hi = Math.min(e, p.b); if (hi - lo < 0.05) continue
+      ps.push({ s: p.N + lo - p.a, e: p.N + hi - p.a, tk: cut(lo, hi, p.N - p.a) })
+    }
+    const lo = Math.max(s, lastOld)
+    if (e - lo >= 0.05) ps.push({ s: total + lo - lastOld, e: total + e - lastOld, tk: cut(lo, e, total - lastOld) })
+    ps.sort((x, y) => x.s - y.s)
+    const out: { s: number, e: number, tk: any[] }[] = []
+    for (const q of ps) {
+      const l = out[out.length - 1]
+      if (l && Math.abs(q.s - l.e) < 0.02) {
+        // 中间删过一段时两块的边界格值不同：前一块的尾格往前挪 1 毫秒，两格都留，框直接跳到后一块开头的位置
+        if (l.tk.length && q.tk.length && l.tk[l.tk.length - 1][0] >= q.tk[0][0]) l.tk[l.tk.length - 1][0] = r3(q.tk[0][0] - 0.001)
+        l.e = Math.max(l.e, q.e); l.tk.push(...q.tk)
+      } else out.push({ ...q, tk: [...q.tk] })
+    }
+    for (const q of out) {
+      q.s = r3(q.s); q.e = r3(q.e); q.tk.sort((x: any, y: any) => x[0] - y[0])
+      q.tk = q.tk.filter((x: any, i: number) => !i || x[0] !== q.tk[i - 1][0])   // 相接两块的边界格同一个时间：留一格
+    }
+    return out
+  }
+  const remBlur = (b: any): any[] => {
+    if (!remap) return [{ ...b, s: r3(b.s), e: r3(b.e) }]
+    return pieces(b.s, b.e, b.track).map(q => {
+      const nb: any = { ...b, s: q.s, e: q.e }
+      if (b.track) { if (q.tk.length > 1) nb.track = q.tk; else delete nb.track }
+      return nb
+    })
+  }
+  const remKey = (k: any): any[] => !remap ? [{ ...k, s: r3(k.s), e: r3(k.e) }] : pieces(k.s, k.e).map(q => ({ ...k, s: q.s, e: q.e }))
 
   // ---- 2. 字幕、动效 ----
   let lyOut: any = null
   if (LY) {
     const caps: any[] = Array.isArray(LY) ? LY : LY.caps || LY.captions || []
     const arr = caps.length > 0 && Array.isArray(caps[0])
-    const gS = (c: any) => Number(arr ? c[0] : c.s ?? c.start), gE = (c: any) => Number(arr ? c[1] : c.e ?? c.end)
+    // 每一句自己判断是阵列还是物件（设过单句位置的阵列字幕会变成物件，两种会混在一起）
+    const gS = (c: any) => Number(Array.isArray(c) ? c[0] : c.s ?? c.start), gE = (c: any) => Number(Array.isArray(c) ? c[1] : c.e ?? c.end)
     const set = (c: any, s: number, e: number, t?: string, k?: string, pos?: any) => {
-      if (arr && pos !== undefined) { const n: any = { s, e, t: t ?? c[2] ?? '', k: k ?? c[4] ?? '' }; if (pos) n.pos = pos; return n }
-      if (arr) { const n = [...c]; n[0] = s; n[1] = e; if (t != null) n[2] = t; if (k != null) { while (n.length < 5) n.push(''); n[4] = k } return n }
+      if (Array.isArray(c) && pos !== undefined) { const n: any = { s, e, t: t ?? c[2] ?? '', k: k ?? c[4] ?? '' }; if (pos) n.pos = pos; return n }
+      if (Array.isArray(c)) { const n = [...c]; n[0] = s; n[1] = e; if (t != null) n[2] = t; if (k != null) { while (n.length < 5) n.push(''); n[4] = k } return n }
       const n = { ...c }; if ('start' in c) n.start = s; else n.s = s; if ('end' in c) n.end = e; else n.e = e
       if (t != null) { if ('text' in c) n.text = t; else n.t = t }
       if (k != null) { if ('key' in c) n.key = k; else n.k = k }   // 重点字（面板上点字设的）
@@ -2202,6 +2391,7 @@ async function applyAuto($: any, raw: string) {
     const out: any[] = []
     let touched = remap
     caps.forEach((c: any, i: number) => {
+      if (c == null || !Number.isFinite(gS(c)) || (Array.isArray(c) ? c[0] : c.s ?? c.start) == null) { out.push(c); return }   // 没有时间的项目（标题、注解）原样留着
       const ed = capEd.get(i)
       if (ed) {
         touched = true; applied.push(Number(ed.eid))
@@ -2223,7 +2413,10 @@ async function applyAuto($: any, raw: string) {
       const np = it.n.pos ? normPos(it.n.pos) : null
       out.push(arr && !np ? [s, e, String(it.n.t), '', String(it.n.k || '')] : { s, e, t: String(it.n.t), k: String(it.n.k || ''), ...(np ? { pos: np } : {}) })
     }
-    out.sort((x: any, y: any) => gS(x) - gS(y))
+    // 只排有时间的项目；没时间的（标题、注解）留在原来的位置
+    const hasT = (x: any) => x != null && Number.isFinite(gS(x)) && (Array.isArray(x) ? x[0] : x.s ?? x.start) != null
+    const timed = out.filter(hasT).sort((x: any, y: any) => gS(x) - gS(y)); let ti = 0
+    for (let i = 0; i < out.length; i++) if (hasT(out[i])) out[i] = timed[ti++]
     // 动效（box）：时间改、删除照做；新增的动效要设计 → 留给 AI
     const box: any[] = (!Array.isArray(LY) && LY.box) || []
     const bOut: any[] = []
@@ -2251,23 +2444,27 @@ async function applyAuto($: any, raw: string) {
     let blurOut: any[] | null = null
     if (remap && !Array.isArray(LY) && Array.isArray(LY.blur) && LY.blur.length) {
       blurOut = []
-      for (const b of normBlur(LY.blur)) {
-        const sp = span(b.s, b.e); if (!sp) continue
-        const nb: any = { ...b, s: sp[0], e: sp[1] }
-        if (b.track) { const tk = b.track.map((k: any) => { const m = mapOld(k[0]); return m == null ? null : [r3(m), k[1], k[2], k[3], k[4]] }).filter(Boolean); if (tk.length > 1) nb.track = tk; else delete nb.track }
-        blurOut.push(nb)
-      }
+      for (const b of normBlur(LY.blur)) blurOut.push(...remBlur(b))
       touched = true
     }
     let keyOut: any[] | null = null
     if (remap && !Array.isArray(LY) && Array.isArray(LY.key) && LY.key.length) {
       keyOut = []
-      for (const k of normKey(LY.key)) { const sp = span(k.s, k.e); if (sp) keyOut.push({ ...k, s: sp[0], e: sp[1] }) }
+      for (const k of normKey(LY.key)) keyOut.push(...remKey(k))
       touched = true
     }
+    // 画面元素（els）、大字（big）的 t0/t1 也要跟着片段换算；整段被剪掉的先藏起来（不删，可以在面板再叫回来）
+    const reT = (list: any) => !remap || !Array.isArray(list) ? null : list.map((x: any) => {
+      if (!x || typeof x !== 'object' || x.t0 == null || x.t1 == null || !Number.isFinite(Number(x.t0)) || !Number.isFinite(Number(x.t1))) return x
+      const sp = span(Number(x.t0), Number(x.t1))
+      if (sp) return { ...x, t0: sp[0], t1: sp[1] }
+      const m = r3(mapOld(Number(x.t0)) ?? mapOld(Number(x.t1)) ?? 0)   // 出片程序不认 hide 也不会出现：长度变 0
+      return { ...x, t0: m, t1: m, hide: true }
+    })
+    const elsOut = !Array.isArray(LY) ? reT(LY.els) : null, bigOut = !Array.isArray(LY) ? reT(LY.big) : null
     if (touched) {
       if (Array.isArray(LY)) lyOut = out
-      else lyOut = { ...LY, [LY.caps ? 'caps' : LY.captions ? 'captions' : 'caps']: out, ...(LY.box ? { box: bOut } : {}), ...(blurOut ? { blur: blurOut } : {}), ...(keyOut ? { key: keyOut } : {}), ...(remap ? { dur: r3(total) } : {}) }
+      else lyOut = { ...LY, [LY.caps ? 'caps' : LY.captions ? 'captions' : 'caps']: out, ...(LY.box ? { box: bOut } : {}), ...(blurOut ? { blur: blurOut } : {}), ...(keyOut ? { key: keyOut } : {}), ...(elsOut ? { els: elsOut } : {}), ...(bigOut ? { big: bigOut } : {}), ...(remap ? { dur: r3(total) } : {}) }
     }
   } else {
     for (const it of items) if (it.kind === 'cap' || it.kind === 'mo') left.push(Number(it.eid))
@@ -2283,11 +2480,17 @@ async function applyAuto($: any, raw: string) {
     } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，调色没写进去' })
   }
 
+  // 面板送来的打码框 / 抠像段，同一批也剪了片段的话要先换成新时间再写：
+  // 面板一律存剪辑表时间（剪这批之前的时间），跟 layout 里原本的框一样照片段换算（span/mapOld，关键帧也一起换）
+  const visT = (list: any, norm: (l: any) => any[], rem: (x: any) => any[]) => {
+    if (!remap || !Array.isArray(list)) return list
+    return norm(list).flatMap(rem)
+  }
   // ---- 2d. 打码 / 模糊：面板画面上拉的框 → layout.json 的 blur（整份换掉；空的就拿掉） ----
   if (P.blur !== undefined) {
     if (LY && !Array.isArray(LY)) {
       const baseLy = lyOut || LY
-      const nxt = normBlur(P.blur)
+      const nxt = normBlur(visT(P.blur, normBlur, remBlur))
       if (JSON.stringify(normBlur(baseLy.blur)) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt.length) lyOut.blur = nxt; else delete lyOut.blur }
     } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，打码没写进去' })
   }
@@ -2296,7 +2499,7 @@ async function applyAuto($: any, raw: string) {
   if (P.key !== undefined) {
     if (LY && !Array.isArray(LY)) {
       const baseLy = lyOut || LY
-      const nxt = normKey(P.key)
+      const nxt = normKey(visT(P.key, normKey, remKey))
       if (JSON.stringify(normKey(baseLy.key)) !== JSON.stringify(nxt)) { lyOut = { ...baseLy }; if (nxt.length) lyOut.key = nxt; else delete lyOut.key }
     } else emit($, { type: 'auto', state: 'fail', seq, msg: '这个项目的 layout.json 不是标准格式，抠像没写进去' })
   }
@@ -2384,9 +2587,10 @@ async function applyAuto($: any, raw: string) {
     const list: any[] = Array.isArray(EV) ? EV : EV.sfx || EV.events || []
     const out: any[] = []
     let touched = remap
+    const sk = sfKeys(pk, list)
     for (const f of list) {
       if (f == null || f.start == null) { out.push(f); continue }
-      const key = pk + 'sf' + (f.what || '') + f.start
+      const key = sk.get(f)
       const ed = items.find((it: any) => it.kind === 'sf' && !it.add && it.key === key)
       let t = Number(f.start)
       if (ed) {
@@ -2399,7 +2603,7 @@ async function applyAuto($: any, raw: string) {
     }
     for (const it of items) if (it.kind === 'sf' && it.add && it.n && it.n.from) {
       // 复制贴上的音效：同一个声音档、同样音量，只换时间
-      const src = list.find((f: any) => f && f.start != null && pk + 'sf' + (f.what || '') + f.start === it.n.from)
+      const src = list.find((f: any) => f && f.start != null && sk.get(f) === it.n.from)
       if (!src) continue
       touched = true; applied.push(Number(it.eid)); it.done = true
       out.push({ ...src, start: r3(mapVis(it.n.s)), what: String(src.what || it.n.t || '') + '（复制）' })
@@ -2519,7 +2723,9 @@ except Exception: pass
 PROJ, NAME, DRAFTS = sys.argv[1], sys.argv[2], sys.argv[3]
 os.chdir(PROJ)
 rd = lambda f, d: json.load(open(f, encoding='utf-8')) if os.path.exists(f) else d
-TL = sorted(rd('timeline.json', []), key=lambda s: s['t0'])
+TL = rd('timeline.json', [])
+if isinstance(TL, dict): TL = TL.get('segs') or TL.get('segments') or []   # {segs:[...]} 格式也认
+TL = sorted([s for s in TL if isinstance(s, dict)], key=lambda s: float(s.get('t0', 0)))
 LY = rd('layout.json', {})
 if isinstance(LY, list): LY = {'caps': LY}
 EV = rd('events.json', [])
@@ -2578,6 +2784,11 @@ for e in sorted([e for e in LY.get('els', []) if not e.get('hide')], key=lambda 
     S.add_segment(seg, refs[li]); nel += 1
 # 3. 字幕：剪映文字，可直接改
 caps = LY.get('caps') or LY.get('captions') or []
+def cap_obj(c):   # 阵列格式 [s,e,t,..,k] 和 start/end 写法，都先统一成 {s,e,t,k}
+    if isinstance(c, (list, tuple)) and len(c) >= 3: return {'s': c[0], 'e': c[1], 't': c[2], 'k': c[4] if len(c) > 4 else ''}
+    if isinstance(c, dict) and c.get('s') is None and c.get('start') is not None: return {**c, 's': c.get('start'), 'e': c.get('end', c.get('e'))}
+    return c
+caps = [c for c in (cap_obj(c) for c in caps) if isinstance(c, dict) and c.get('s') is not None and c.get('e') is not None]
 cp = LY.get('capPos') or {}
 tlanes, trefs, ncap = [], [], 0
 for c in sorted([c for c in caps if isinstance(c, dict) and not c.get('hide')], key=lambda c: float(c.get('s', 0))):
@@ -2755,7 +2966,7 @@ async function boot($: any) {
       const cwdOk = sessCwd && await $.fs.stat(sessCwd + '/timeline.json').then(() => true).catch(() => false)
       const cwdIn = cwdOk && await okProject($, sessCwd)
       const lastIn = !cwdIn && lastOk && await okProject($, last)
-      if (cwdIn) useProject(sessCwd, false)          // 在项目资料夹里开 Claude → 就用这个
+      if (cwdIn) { useProject(sessCwd, false); touched.add(sessCwd) }         // 在项目资料夹里开 Claude → 就用这个
       else if (lastIn) { useProject(last, false); savedProj = last }   // 不然接着显示上次剪的项目
       booted = true
       if (cwdIn || lastIn) await rescan($).catch(() => {})
@@ -2764,10 +2975,21 @@ async function boot($: any) {
       startBeat($)
       void libRefreshKeys($).catch(() => {})
       status($)
-      await flush($)
+      // 在项目资料夹开的对话、或没有别的对话在用：接手工作台；别的资料夹开、问别的事的对话不抢正在剪的那个
+      // 端口还没好就不写（写出 bridge:0 会被旧主人的心跳抢回去）：只设 takeOver，等 PORT 那次写出去
+      const want = cwdIn || !(await otherOwner($))
+      if (!want) await flush($)
+      else if (bridgePort) await flush($, true)
+      else {
+        takeOver = true
+        void (async () => { try { await $.clock.sleep(3000); if (!bridgePort) await flush($, true) } catch {} })()   // 保底：连线程序一直起不来就照写
+      }
     } finally { booting = false }
 }
-async function ensureBoot($: any) { if (!booted && gate().ok) await boot($).catch(() => {}) }
+async function ensureBoot($: any) {
+  if (!booted && gate().ok) await boot($).catch(() => {})
+  else if (booted && !bridgePort && !bridging) startBridge($)   // 连线程序停了（重开次数用完）：对话一有动作就重开
+}
 
 export async function liveSessionStart($: any, e: any, next: any) {
     const r = await next(e)
@@ -2852,6 +3074,7 @@ export async function liveToolCall($: any, e: any, next: any) {
       emit($, { type: 'act', ag: '审核-01', job: '查找', log: '查找文件' })
     }
 
+    const t0 = Date.now()
     const ran = await next(e)
     // 取到授权模板的规则 → 记住这次对话剪的是哪个模板
     if (/longge-template__rules/.test(tool) && e.part && tplOk(String(e.template || '')) && !(ran && (ran.deny || ran.error))) sessionTpl = String(e.template)
@@ -2862,7 +3085,12 @@ export async function liveToolCall($: any, e: any, next: any) {
         const st = await $.fs.stat(e.file_path).catch(() => null)
         if (st) mtimes.set(e.file_path, st.mtimeMs)
         await claim($, dirOf(e.file_path))
+        // AI 真的在改目前这个项目的剪辑表：这个对话在用工作台 → 拿回来（被新对话抢走后，继续剪就会接回来）
+        // 被拒绝、改失败（档案没动）不算
+        const own = projects.has(dirOf(e.file_path)) && !(ran && (ran.deny || ran.error)) && !!st && st.mtimeMs >= t0
+        if (own) { takeOver = true; touched.add(dirOf(e.file_path)) }
         await readTable($, e.file_path)
+        if (own) await flush($)
       } else if (tool === 'Bash') {
         if (typeof e.command === 'string') {
           const m = e.command.match(/cd\s+("([^"]+)"|'([^']+)'|(\S+))/)
@@ -2873,16 +3101,36 @@ export async function liveToolCall($: any, e: any, next: any) {
           }
           if (d && (d.startsWith('/') || /^[A-Za-z]:[\\/]/.test(d))) {
             const st = await $.fs.stat(d + '/timeline.json').catch(() => null)
-            if (st) { await claim($, d); if (await okProject($, d)) useProject(d) }
+            if (st) {
+              // 跟 discover 一样：剪辑表两分钟内改过、或「新剪一支」之后建的才算新的
+              const fresh = (jobAt && st.mtimeMs > jobAt) || (Date.now() - st.mtimeMs < 120000 && st.mtimeMs > pickedAt)
+              // 不是新的、别的对话正在用工作台：AI 只是 cd 进去翻旧项目，不换项目、不抢
+              // 别的对话正在显示这一支（它在剪、剪辑表才刚改过）：也不算这个对话的新项目
+              const busy = await otherOwner($) && (!fresh || await liveProj($) === d.replace(/[\\/]+$/, ''))
+              if (!(busy && projects.size)) { await claim($, d); if (await okProject($, d)) { useProject(d, !busy); if (!busy) touched.add(d) } }
+            }
           }
         }
         // 指令里提到的资料夹、新剪一支的素材旁边：AI 用程序写剪辑表、没有 cd 也认得
         await discover($, e.command).catch(() => {})
         // 用程序在开对话的资料夹写剪辑表（没有 cd）也认得
         if (!projects.size && sessCwd && await $.fs.stat(sessCwd + '/timeline.json').then(() => true).catch(() => false)) {
-          await claim($, sessCwd); if (await okProject($, sessCwd)) useProject(sessCwd)
+          // 别的对话正在显示这一支：只显示、不接手（跟 discover 一样）
+          const busy = await otherOwner($) && await liveProj($) === sessCwd.replace(/[\\/]+$/, '')
+          await claim($, sessCwd); if (await okProject($, sessCwd)) { useProject(sessCwd, !busy); if (!busy) touched.add(sessCwd) }
+        }
+        // AI 用程序改了目前项目的剪辑表、或出了新预览（preview_*.mp4，不算插件自己出的草稿）：这个对话在用工作台 → 拿回来
+        // 只看这个对话真的碰过的项目；预览档要指令在出片（render/preview/ffmpeg/.mp4 或提到项目资料夹）才算
+        const cmd = typeof e.command === 'string' ? e.command : ''
+        for (const d of projects) if (touched.has(d)) {
+          const tb = /(timeline|layout|events)\.json/.test(cmd) ? ['timeline.json', 'layout.json', 'events.json'] : []
+          const rend = /render|preview|ffmpeg|\.mp4/i.test(cmd) || cmd.includes(base(d))
+          const L: any[] = rend ? await $.fs.list(d).catch(() => []) : []
+          const fs = [...tb, ...L.filter(x => x.kind !== 'dir' && /^preview_(?!draft).*\.mp4$/i.test(x.name)).map(x => x.name)]
+          for (const f of fs) { const st = await $.fs.stat(d + '/' + f).catch(() => null); if (st && st.mtimeMs >= t0) { takeOver = true; break } }
         }
         await rescan($)
+        if (takeOver) await flush($)
       }
     } catch (err) {
       $.ui.log('longge-live: ' + String(err), { to: 'debug' })
@@ -2903,7 +3151,14 @@ export async function liveTurn($: any, e: any, phase: 'start' | 'end') {
       guardDirty.delete(proj)
       if (!projects.has(proj)) continue
       const rend = await findRenderer($, proj).catch(() => null)
-      if (rend) void draftAndReload($, proj, rend, 0, [], [], '已保留你在面板的改动 · 草稿重出好了').catch(() => {})
+      // 跟一键改 / 导出用同一把锁：不会两个 render.py 同时写草稿、同时暂改剪辑表
+      if (rend) void (async () => {
+        while (autoBusy) await $.clock.sleep(300)
+        if (!projects.has(proj)) return
+        autoBusy = true
+        try { await draftAndReload($, proj, rend, 0, [], [], '已保留你在面板的改动 · 草稿重出好了') } catch {} finally { autoBusy = false }
+        if (autoNext) { const n = autoNext; autoNext = null; await onEdits($, n) }
+      })().catch(() => {})
     }
   }
 }
@@ -2978,9 +3233,26 @@ async function libSearch($: any, src: string, q: string, page: number): Promise<
   throw new Error('不认得的来源')
 }
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || '素材'
+// 挑好还没下载完的档名先登记（10 分钟内有效）：连按两个同名素材不会挑到同一个名字、写同一个 .part
+const RESV = new Map<string, number>()
+function ex($: any, p: string) { return $.fs.stat(p).then(() => true).catch(() => false) }
 async function freeName($: any, dir: string, stem: string, ext: string) {
-  for (let k = 1; k < 500; k++) { const n = `${stem}${k > 1 ? '_' + k : ''}${ext}`; if (!(await $.fs.stat(dir + '/' + n).then(() => true).catch(() => false))) return n }
+  for (let k = 1; k < 500; k++) {
+    const n = `${stem}${k > 1 ? '_' + k : ''}${ext}`, p = dir + '/' + n, r = RESV.get(p)
+    if (r && Date.now() - r < 600e3) continue
+    RESV.set(p, Date.now())   // 先登记再查档（中间有 await，别的下载会看到这个名字已经被占）
+    if (!(await ex($, p)) && !(await ex($, p + '.part'))) return n
+    RESV.delete(p)
+  }
   return `${stem}_${Date.now()}${ext}`
+}
+// 出处档排队写：同时下载好几个也不会互相盖掉一笔
+let credQ: Promise<void> = Promise.resolve()
+function addCredit($: any, cf: string, line: string) {
+  return (credQ = credQ.catch(() => {}).then(async () => {
+    const old = String(await $.fs.read(cf).catch(() => ''))
+    await $.fs.write(cf, (old ? old.trimEnd() + '\n' : '这个项目从网上素材库下载的素材（标「要标出处」的，发片时请把出处写在影片说明里）：\n') + line)
+  }))
 }
 async function download($: any, url: string, dest: string) {
   const tmp = dest + '.part'
@@ -3012,9 +3284,7 @@ async function library($: any, raw: string) {
         await $.fs.write(proj + '/字体/.keep', '')
         await say({ op: 'fontgetting', id: f.id })
         await download($, FONT_BASE + f.path, proj + '/' + fontFile(f))
-        const cf = proj + '/素材/素材出处与授权.txt'
-        const old = String(await $.fs.read(cf).catch(() => ''))
-        await $.fs.write(cf, (old ? old.trimEnd() + '\n' : '这个项目从网上素材库下载的素材（标「要标出处」的，发片时请把出处写在影片说明里）：\n') + `- ${fontFile(f)}：字体 ${f.zh}（${f.name}），Google Fonts ｜ SIL Open Font License 1.1，可免费商用，不用标出处 ｜ https://fonts.google.com/specimen/${f.name.replace(/ /g, '+')}\n`)
+        await addCredit($, proj + '/素材/素材出处与授权.txt', `- ${fontFile(f)}：字体 ${f.zh}（${f.name}），Google Fonts ｜ SIL Open Font License 1.1，可免费商用，不用标出处 ｜ https://fonts.google.com/specimen/${f.name.replace(/ /g, '+')}\n`)
       }
       return say({ op: 'fontgot', id: f.id, name: f.name, file: fontFile(f), url: fileUrl(proj + '/' + fontFile(f)) })
     } catch (err) { return say({ op: 'fail', id: 'font:' + f.id, msg: String((err as any)?.message || err).slice(0, 160) }) }
@@ -3047,18 +3317,18 @@ async function library($: any, raw: string) {
     const dir = proj + (kind === 'sfx' ? '/音效' : '/素材')
     const ext = kind === 'video' ? '.mp4' : (String(it.dl).match(/\.(mp3|wav|ogg|m4a)(\?|$)/i)?.[0].replace(/\?$/, '') || '.mp3')
     const stem = (kind === 'video' ? '网上影片_' : kind === 'music' ? '音乐_' : '') + safeName(String(it.title || ''))
+    let name = ''
     try {
       await $.fs.write(dir + '/.keep', '')
-      const name = await freeName($, dir, stem, ext)
+      name = await freeName($, dir, stem, ext)
       await say({ op: 'getting', id: it.id, name })
       await download($, String(it.dl), dir + '/' + name)
       // 出处一律记下来（CC BY 一定要在影片说明写出处）
-      const cf = proj + '/素材/素材出处与授权.txt'
-      const old = String(await $.fs.read(cf).catch(() => ''))
-      await $.fs.write(cf, (old ? old.trimEnd() + '\n' : '这个项目从网上素材库下载的素材（标「要标出处」的，发片时请把出处写在影片说明里）：\n') + `- ${name}：${String(it.credit || '').slice(0, 300)} ｜ ${String(it.lic || '')} ｜ ${String(it.page || '')}\n`)
+      await addCredit($, proj + '/素材/素材出处与授权.txt', `- ${name}：${String(it.credit || '').slice(0, 300)} ｜ ${String(it.lic || '')} ｜ ${String(it.page || '')}\n`)
       if (kind !== 'sfx') await rescan($)
       return say({ op: 'got', id: it.id, kind, name, path: dir + '/' + name, credit: it.credit, lic: it.lic })
     } catch (err) { return say({ op: 'fail', id: it.id, msg: String((err as any)?.message || err).slice(0, 160) }) }
+    finally { if (name) RESV.delete(dir + '/' + name) }
   }
 }
 

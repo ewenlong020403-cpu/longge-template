@@ -887,7 +887,7 @@ function handle(ev){
   if(ev.type=='mo'){const el=mk('lm','mo',ev.s,Math.min(ev.s+1.5,DUR),ev.label);enqueue({ag:'动效-01',el,chip:`<small>✦ 动效</small>${ev.label}`,job:ev.label,fx:()=>hasVideo&&FXS.mo(ev.label),log:tag('动效-01',`${ev.label} @ ${ev.s}s`)});return}
   if(ev.type=='sf'){const el=mk('ls','sf',ev.s,Math.min(ev.s+.9,DUR+1),ev.what||ev.name);enqueue({ag:'音效-01',el,chip:`<small>♪ 音效</small>${ev.name}${ev.what?' · '+ev.what:''}`,job:`${ev.name} · ${ev.what}`,fx:()=>hasVideo&&FXS.sf(ev),log:tag('音效-01',`${ev.s}s ${ev.name} · ${ev.what}`)});return}
   if(ev.type=='preview'){const had=hasVideo&&!!v.src;hasVideo=true;const url=ev.url||('file://'+encodeURI(ev.path));
-    if(!REPLAY||!v.src){
+    if(!REPLAY||!v.src){PVNAME=ev.name||'';
       if(had){const pv=v.__sw,keepM=v.muted;   // 换新版：留在原来的位置；载入中使用者跳到别处 / 按暂停，载入完照最后的操作（连换两次也不会跳回 0）
         const sw=v.__sw={k:pv?pv.k:v.currentTime,t:pv?pv.t:null,p:pv?pv.p:null,kp:pv?pv.kp:v.paused};v.src=url;v.loop=true;v.muted=keepM;
         v.addEventListener('error',()=>setTimeout(()=>{if(v.__sw===sw&&v.readyState===0)v.__sw=null},8000),{once:true});   // 读档失败会改走小通道重载：先留着，真的载不出来才清
@@ -949,7 +949,8 @@ requestAnimationFrame(()=>{ruler();loop()});
 const MKEY='longge-marks';
 let MARKS=[];try{MARKS=JSON.parse(localStorage.getItem(MKEY)||'[]')}catch(e){MARKS=[]}
 let editing=null,isNew=false;
-const pvName=()=>{try{return decodeURIComponent((v.src||'').split(/[?#]/)[0].split('/').pop())}catch(e){return ''}};
+let PVNAME='';   // 插件给的原档名：Safari 小通道（/f?…）或代理档时网址最后一段不是档名
+const pvName=()=>{if(PVNAME&&v.src)return PVNAME;try{return decodeURIComponent((v.src||'').split(/[?#]/)[0].split('/').pop())}catch(e){return ''}};
 function nowT(){if(hasVideo&&v.readyState>0)return v.currentTime;const l=parseFloat($('ph').style.left)||0;return W?l/W*DUR:0}
 function fmtT(t){return String(Math.floor(t/60)).padStart(2,'0')+':'+(t%60).toFixed(1).padStart(4,'0')}
 function laneAt(id,t){const a=ALL.find(a=>a.el.parentNode&&a.el.parentNode.id==id&&a.s<=t&&t<a.e);return a?a.el:null}
@@ -1025,10 +1026,11 @@ const _handle3=handle;handle=function(ev){if(ev.type=='marks_sent'){clearTimeout
 const esc=x=>String(x).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 let capKey='';
 setInterval(()=>{if(!hasVideo||!v.readyState)return;const t=v.currentTime;
-  const caps=ALL.filter(a=>a.el.parentNode&&a.el.parentNode.id=='lc'&&a.el.classList.contains('on')).sort((a,b)=>a.s-b.s);if(!caps.length)return;
+  const caps=ALL.filter(a=>a.el.parentNode&&a.el.parentNode.id=='lc'&&a.el.classList.contains('on')).sort((a,b)=>a.s-b.s);
+  if(!caps.length){if(capKey){capKey='';$('cprev').textContent=$('cnow').textContent=$('cnext').textContent='\u00a0'}return}
   const i=caps.findIndex(a=>a.s<=t&&t<a.e);let ni=i>=0?i+1:caps.findIndex(a=>a.s>t);if(ni<0)ni=caps.length;const pi=i>=0?i-1:ni-1;
-  const key=i+'|'+ni+'|'+caps.length;if(key===capKey)return;capKey=key;
   const txt=a=>a?a.el.textContent.trim():'';
+  const key=i+'|'+ni+'|'+caps.length+'|'+txt(caps[pi])+'|'+txt(caps[i])+'|'+txt(caps[ni])+'|'+(caps[i]?caps[i].el.dataset.k||'':'');if(key===capKey)return;capKey=key;   // 字也算进去：改字后马上更新
   $('cprev').textContent=txt(caps[pi])||'\u00a0';$('cnext').textContent=txt(caps[ni])||'\u00a0';
   if(i>=0){const c=caps[i],k=c.el.dataset.k,w=txt(c);$('cnow').innerHTML=k&&w.includes(k)?esc(w).replace(esc(k),`<em>${esc(k)}</em>`):esc(w);
     $('cnow').animate([{opacity:.2,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:180,easing:'ease-out'})}
@@ -1184,7 +1186,7 @@ function showRep(it){const x=EDITS.find(y=>y.it===it),m=x&&x.rep&&MEDIA[x.rep];l
   if(m&&m.thumb){it.el.style.backgroundImage=`linear-gradient(rgba(6,10,14,.55),rgba(6,10,14,.55)),url("${m.thumb}")`;it.el.style.backgroundSize='cover';it.el.style.backgroundPosition='center'}}
 
 /* ================= 第三批：一停手自动改（本机小通道）+ 面板即时预览 ================= */
-let BRIDGE=0,AUTO_OK=false,AUTOSEQ=0,AUTO_INFLIGHT=0,autoT=null,inflightAt=0;
+let BRIDGE=0,AUTO_OK=false,AUTOSEQ=0,AUTO_INFLIGHT=0,autoT=null,inflightAt=0,SEGINF=0,SEGN=0;   // SEGINF：正在套用、带片段改动的那一批；SEGN：送出过几批片段改动
 let AUTO_ON=localStorage.getItem('longge_auto')!=='0';
 const _LIVE3=window.__LIVE;window.__LIVE=d=>{BRIDGE=d.bridge||0;AUTO_OK=!!d.auto;drawChip();return _LIVE3(d)};
 /* 状态小标签：点一下切换「自动」 */
@@ -1201,7 +1203,8 @@ function autoPayload(){
   const segs=ALL.filter(a=>a.lane=='lv'&&a.kind=='seg'&&a.el.isConnected).sort((a,b)=>a.s-b.s).map(it=>{const x=EDITS.find(y=>y.it===it&&!y.sent),sh=it.sh||0;
     return {id:it.o.t,key:it.key,vs:+it.s.toFixed(3),ve:+it.e.toFixed(3),cutL:+Math.max(0,it.s-(it.o.s+sh)).toFixed(3),cutR:+Math.max(0,(it.o.e+sh)-it.e).toFixed(3),del:!!(x&&x.del),rep:x&&x.rep||'',eid:x?x.id:0}});
   const items=EDITS.filter(x=>!x.sent&&x.kind!='seg'&&!x.left).map(x=>({eid:x.id,kind:x.kind,key:(x.it&&x.it.key)||'',o:x.o,n:{s:+x.n.s.toFixed(3),e:+x.n.e.toFixed(3),t:x.n.t,k:x.n.k,...(x.n.from?{from:x.n.from}:{})},del:!!x.del,add:!!x.add}));
-  return {seq:++AUTOSEQ,segs,items}}
+  const seq=++AUTOSEQ;if(EDITS.some(x=>!x.sent&&x.kind=='seg'&&!x.left)){SEGINF=seq;SEGN++}else SEGINF=0;
+  return {seq,segs,items}}
 function autoWanted(){return EDITS.some(x=>!x.sent&&!x.left)}
 function autoKick(){if(!AUTO_ON||!BRIDGE||!AUTO_OK)return;clearTimeout(autoT);autoT=setTimeout(autoSend,1200)}
 async function autoSend(){
@@ -1210,7 +1213,7 @@ async function autoSend(){
   if(ed||bd||document.querySelector('.capin')){autoKick();return}
   const P=autoPayload();AUTO_INFLIGHT=P.seq;inflightAt=performance.now();chipState='apply';chipMsg='照改动改剪辑表';drawChip();
   try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify(P)});if(!r.ok)throw 0}
-  catch(e){AUTO_INFLIGHT=0;chipState='fail';chipMsg='连不上插件';drawChip()}}
+  catch(e){AUTO_INFLIGHT=0;chipState='fail';chipMsg='连不上插件';drawChip();try{handle({type:'auto',state:'fail',seq:P.seq,msg:'连不上插件'})}catch(_){}}}   // 让大字、画面元素也知道没送出去
 const _updC=updCount;updCount=function(){_updC();buildVP();autoKick()};
 
 /* 插件回报：进度 / 哪些已改好 / 哪些留给 AI */
@@ -1221,7 +1224,7 @@ const _h4=handle;handle=function(ev){
   if(ev.type=='applied'){const ids=ev.ids||[],left=ev.left||[];
     EDITS.forEach(x=>{if(ids.includes(x.id)&&!left.includes(x.id)){x.sent=true;x.auto=true;if(x.it&&x.it.isNew&&x.it.el.isConnected){x.it.el.remove();const k=ALL.indexOf(x.it);k>=0&&ALL.splice(k,1)}}
       if(left.includes(x.id))x.left=true});
-    EDITS=EDITS.filter(x=>!(x.sent&&x.auto));reattach();if(!ev.seq||ev.seq==AUTO_INFLIGHT){}
+    EDITS=EDITS.filter(x=>!(x.sent&&x.auto));reattach();if(!ev.seq||ev.seq==SEGINF)SEGINF=0;
     listMarks();_updC();buildVP();if(autoWanted())autoKick();return}
   if(ev.type=='reset'){/* 留给 AI 的新增项目（还没写进剪辑表）不要被清掉 */
     const L=ev.lanes||[],keep=ALL.filter(a=>a.isNew&&a.el.parentNode&&L.includes(a.el.parentNode.id)&&EDITS.some(x=>x.it===a&&!x.sent)).map(a=>({a,p:a.el.parentNode}));
@@ -1262,20 +1265,50 @@ function vpAt(t){if(!VP)return -1;let k=VP.findIndex(p=>t>=p.s-1e-3&&t<p.e);if(k
 function vpShowRep(k){const p=VP&&VP[k];if(!p||!p.rep){repv.style.display='none';if(!repv.paused)repv.pause();return}
   const m=MEDIA[p.rep];if(!m)return;const u=m.url||('file://'+encodeURI(m.path));if(repv.dataset.u!==u){repv.dataset.u=u;repv.src=u}
   repv.style.display='block';const want=Math.max(0,v.currentTime-p.pin);if(Math.abs(repv.currentTime-want)>.3)try{repv.currentTime=want}catch(e){}if(v.paused){repv.pause()}else repv.play().catch(()=>{})}
-function vpLoop(){requestAnimationFrame(vpLoop);if(!VP||!hasVideo||scrub)return;
+/* 打码框 / 抠像段的时间存「剪辑表时间」；面板时间 = 剪辑表时间 + 片段位移 sh（只在还有没送出的片段改动时才算） */
+function segLv(){return EDITS.some(x=>!x.sent&&x.kind=='seg')?ALL.filter(a=>a.lane=='lv'&&a.kind=='seg'&&a.el.isConnected):[]}
+function segGone(a){const x=EDITS.find(y=>y.it===a&&!y.sent);return !!(x&&x.del)}
+function toLay(t){const L=segLv().filter(a=>!segGone(a)),a=L.find(a=>t>=a.s-1e-3&&t<a.e)||L.find(a=>t>=a.s-1e-3&&t<=a.e+1e-3);return a?t-(a.sh||0):t}
+function toPanel(d){const L=segLv();if(!L.length)return d;const a=L.find(a=>!segGone(a)&&d>=a.s-(a.sh||0)-1e-3&&d<=a.e-(a.sh||0)+1e-3);return a?d+(a.sh||0):null}
+/* 剪辑表范围 [s,e] 在面板上的最左到最右（改过顺序时头尾不一定对应面板头尾，不能各自用 toPanel 换） */
+function panRange(s,e){const L=segLv().filter(a=>!segGone(a));if(!L.length)return [s,e];
+  const P=L.map(a=>{const k=a.sh||0,x=Math.max(s,a.s-k),y=Math.min(e,a.e-k);return y-x>1e-3?[x+k,y+k]:null}).filter(Boolean);
+  return P.length?[Math.min(...P.map(p=>p[0])),Math.max(...P.map(p=>p[1]))]:[toPanel(s)??s,toPanel(e)??e]}
+/* 面板范围 [ps,pe] 换成剪辑表范围；跨过改过顺序的片段（换过去不连续、会包到没选的片段）回 null */
+function layRange(ps,pe){const L=segLv().filter(a=>!segGone(a));if(!L.length)return [ps,pe];
+  const P=L.map(a=>({a,s:Math.max(ps,a.s),e:Math.min(pe,a.e)})).filter(q=>q.e-q.s>1e-3);if(!P.length)return [toLay(ps),toLay(pe)];
+  const sh=q=>q.a.sh||0,ls=Math.min(...P.map(q=>q.s-sh(q))),le=Math.max(...P.map(q=>q.e-sh(q)));
+  /* 剪辑表 [ls,le] 里的每一段，在面板上都要落在选的范围里 */
+  const bad=L.some(a=>{const k=a.sh||0,x=Math.max(ls,a.s-k),y=Math.min(le,a.e-k);return y-x>1e-2&&(x+k<ps-1e-2||y+k>pe+1e-2)});
+  return bad?null:[ls,le]}
+/* 「这里开始/这里结束」：先用面板时间比大小，再换成剪辑表时间存进 o.s/o.e；处理了回 true；cb 是各自的 changed */
+function setSE(o,w,gap,cb){if(w!='s'&&w!='e')return false;const t=nowT(),[P0,P1]=panRange(o.s,o.e);
+  if(w=='s'&&t>=P1-gap){toast('开始要在结束之前：先把播放头拉到前面');return true}
+  if(w=='e'&&t<=P0+gap){toast('结束要在开始之后：先把播放头拉到后面');return true}
+  const r=w=='s'?layRange(t,P1):layRange(P0,t);if(!r){toast('这段跨过改过顺序的片段：先送出片段改动再设');return true}
+  /* 两边都写回：跨过倒序片段时另一边也会跟着变，只写一边会漏遮 */
+  o.s=+r[0].toFixed(2);o.e=+r[1].toFixed(2);cb();return true}
+/* 播放头（面板时间）在剪辑表的哪里；落在删掉的片段里回 null（框不显示） */
+/* 剪辑表总长：有没送出的片段改动时，面板总长不等于剪辑表总长，要用片段原本的结束时间 */
+function layDur(d){const L=segLv();return L.length?Math.max(...L.map(a=>a.o.e)):d}
+/* 片段改动送出去、还没套好时，打码/抠像的时间对照会乱，先不让改 */
+function segBusy(){if(SEGINF&&SEGINF==AUTO_INFLIGHT){toast('片段正在改，等这版好了再调打码/抠像');return true}return false}
+function layAt(t){const a=segLv().find(a=>t>=a.s-1e-3&&t<a.e);if(a&&segGone(a))return null;return a?t-(a.sh||0):t}
+const vpOff=()=>!VP||!!(window.__lv&&__lv.on);   /* 即时画面开着：它本来就照改动播原素材，草稿的「即时预览」不要再跳时间（两边时间算法不同，会被拉回开头） */
+function vpLoop(){requestAnimationFrame(vpLoop);if(vpOff()){if(VP){if(vpTag.style.display!='none')vpTag.style.display='none';if(repv.style.display!='none'){repv.style.display='none';repv.pause()}}return}if(!hasVideo||scrub)return;if(vpTag.style.display=='none')vpTag.style.display='block';
   let p=VP[vpk];if(!p){vpk=0;p=VP[0]}
   if(!v.paused){if(v.currentTime>=p.pout-.03||v.currentTime<p.pin-.25){vpk=(vpk+1)%VP.length;p=VP[vpk];v.currentTime=p.pin}}
   const t=p.s+Math.max(0,v.currentTime-p.pin);$('ph').style.left=X(Math.min(t,DUR))+'px';$('tc').textContent=tc(t);vpShowRep(vpk)}
 requestAnimationFrame(vpLoop);
-const _seekAt=seekAt;seekAt=function(cx){if(!VP)return _seekAt(cx);const r=RR();let t=(cx-r.left)/r.width*DUR;t=Math.max(0,Math.min(t,DUR-.03));
+const _seekAt=seekAt;seekAt=function(cx){if(vpOff())return _seekAt(cx);const r=RR();let t=(cx-r.left)/r.width*DUR;t=Math.max(0,Math.min(t,DUR-.03));
   vpk=vpAt(t);const p=VP[vpk];const pt=t<p.s?p.pin:p.pin+(t-p.s);$('ph').style.left=X(t)+'px';$('tc').textContent=tc(t);$('phtip').textContent=tc(t).slice(3,8);if(hasVideo&&v.readyState>0)v.currentTime=pt;vpShowRep(vpk)};
-const _seekTo=seekTo;seekTo=function(t){if(!VP)return _seekTo(t);vpk=vpAt(t);const p=VP[vpk];if(hasVideo&&v.readyState>0)v.currentTime=t<p.s?p.pin:p.pin+(t-p.s);$('ph').style.left=X(t)+'px';$('tc').textContent=tc(t);vpShowRep(vpk)};
-const _nowT=nowT;nowT=function(){if(!VP||!hasVideo)return _nowT();const p=VP[vpk]||VP[0];return p.s+Math.max(0,v.currentTime-p.pin)};
+const _seekTo=seekTo;seekTo=function(t){if(vpOff())return _seekTo(t);vpk=vpAt(t);const p=VP[vpk];if(hasVideo&&v.readyState>0)v.currentTime=t<p.s?p.pin:p.pin+(t-p.s);$('ph').style.left=X(t)+'px';$('tc').textContent=tc(t);vpShowRep(vpk)};
+const _nowT=nowT;nowT=function(){if(vpOff()||!hasVideo)return _nowT();const p=VP[vpk]||VP[0];return p.s+Math.max(0,v.currentTime-p.pin)};
 const _ge=getEdit;getEdit=function(it){const x=_ge(it);x.left=false;return x};
 
 /* ================= 第四批：撤销 / 重做（Cmd/Ctrl+Z · Shift+Cmd/Ctrl+Z） =================
    还没改进剪辑表的：面板直接退回上一步；已经自动改好的：请插件把备份放回去再出草稿 */
-let UNDO=[],REDO=[],BASE=null,BASESIG='',RESTORING=false,UNDO_WAIT=0;
+let UNDO=[],REDO=[],BASE=null,BASESIG='',RESTORING=false,UNDO_WAIT=0,REB_T=0,REB_UNTIL=0;
 function snapNow(){return {items:ALL.filter(a=>a.kind).map(a=>({a,s:a.s,e:a.e,sh:a.sh||0,p:a.el.parentNode||a._p,con:a.el.isConnected,html:a.kind!='seg'&&!a.el.querySelector('.capin')?a.el.innerHTML:null})),
   edits:EDITS.map(x=>({...x,n:{...x.n},o:{...x.o}}))}}
 function sigOf(S){return JSON.stringify([S.items.map(i=>[i.s,i.e,i.sh,i.con,i.html&&i.html.replace(/<i class="ebadge">[^<]*<\/i>/,'')]),S.edits.map(x=>[x.id,x.n,x.del,x.add,x.rep,x.mv])])}
@@ -1295,7 +1328,8 @@ const _updU=updCount;updCount=function(){_updU();if(RESTORING||!BASE)return;cons
 /* 剪辑表重读（AI 改了或自动改好了）：面板里旧的步骤对不上了，只留「自动改」那几步 */
 const _h5=handle;handle=function(ev){const r=_h5(ev);
   if(ev.type=='applied'){const ids=(ev.ids||[]).filter(i=>!(ev.left||[]).includes(i));UNDO=UNDO.filter(u=>u.kind=='auto');if(ids.length)UNDO.push({kind:'auto'});REDO=[];rebase();drawUndo()}
-  else if(ev.type=='reset'&&!QUICKLOAD){UNDO=UNDO.filter(u=>u.kind=='auto');REDO=REDO.filter(u=>u.kind=='auto');rebase();drawUndo()}
+  else if(ev.type=='reset'&&!QUICKLOAD){UNDO=UNDO.filter(u=>u.kind=='auto');REDO=REDO.filter(u=>u.kind=='auto');rebase();drawUndo();REB_UNTIL=performance.now()+1500;clearTimeout(REB_T);REB_T=setTimeout(rebase,120)}   // 120：排在 80 毫秒后的 reattachSegs 之后，底版才含重新挂好的片段改动
+  else if(['seg','cap','mo','sf'].includes(ev.type)&&performance.now()<REB_UNTIL){clearTimeout(REB_T);REB_T=setTimeout(rebase,120)}   // 重读进来的轨道都放好了再拍底，不然撤销会把它们清掉
   else if(ev.type=='auto'&&ev.undo!==undefined||ev.type=='auto'&&UNDO_WAIT&&ev.seq==UNDO_WAIT){if(['done','fail','none'].includes(ev.state)){if(ev.state=='fail')toast(ev.msg||'撤销失败');else if(UNDO_WAIT)toast('↶ 已撤销上一次自动改');UNDO_WAIT=0;drawUndo()}}
   return r};
 async function doUndo(){
@@ -1475,16 +1509,20 @@ function cutRange(it,a,b){const fin=x=>{x.n.s=it.s;x.n.e=it.e;refreshEdit(it)};
   if(a-it.s<.16){it.s=+b.toFixed(3);place(it);fin(getEdit(it));return}
   if(it.e-b<.16){it.e=+a.toFixed(3);place(it);fin(getEdit(it));return}
   splitAt(a);const mid=ALL.find(x=>x.lane=='lv'&&x.kind=='seg'&&x.el.isConnected&&Math.abs(x.s-Math.round(a*100)/100)<.011);if(!mid)return;
-  splitAt(b);const x=getEdit(mid);x.del=true;refreshEdit(mid)}
-function cutPause(p){const a=p.a+PAD,b=p.b-PAD;if(b-a<.1)return false;cutRange(p.it,a,b);return true}
+  splitAt(b);if(Math.abs(mid.e-b)>.011)return;const x=getEdit(mid);x.del=true;refreshEdit(mid)}   // 第二刀没切到：不要把后面整段删掉
+/* 剪得了吗：贴近头尾只要剪短；在中间要切两刀，太短（splitAt 要离头尾 0.15 秒）就不剪 */
+function canCut(p){const a=p.a+PAD,b=p.b-PAD,it=p.it;if(b-a<.1)return false;return b-a>=.16||a-it.s<.16||it.e-b<.16}
+function cutPause(p){if(!canCut(p))return false;cutRange(p.it,p.a+PAD,p.b-PAD);return true}
 function batch(fn){const tq=toast;RESTORING=true;toast=()=>{};try{fn()}finally{toast=tq;RESTORING=false}
   if(SEL){SEL.el.classList.remove('sel');SEL=null}listMarks();updCount();drawVoice()}
-window.addEventListener('pointerdown',e=>{const d=e.target.closest&&e.target.closest('.pz');if(!d)return;e.stopPropagation();e.preventDefault();
+/* 停顿红块：window 这里不挡传递，整页 document 的取消选取（字幕框、元素、大字）才会照样跑；到时间轴 lanes 才挡，不会变成拖播放头 */
+lanes.addEventListener('pointerdown',e=>{if(e.target.closest&&e.target.closest('.pz'))e.stopPropagation()},true);
+window.addEventListener('pointerdown',e=>{const d=e.target.closest&&e.target.closest('.pz');if(!d)return;e.preventDefault();
   if(typeof applying=='function'&&applying()){toast('正在套用改动，等一下下再改');return}
   const p=PZ[+d.dataset.k];if(!p)return;let ok=false;batch(()=>{ok=cutPause(p)});
-  if(ok){snd.kick(1.4,.55);burst(...rel(d,.5,.5),'#ff6b6b',8);toast(`✂ 剪掉 ${(p.b-p.a-2*PAD).toFixed(1)} 秒停顿 · ⌘Z 可以撤销`)}},true);
-function cutAllPauses(){let n=0,sec=0;batch(()=>{for(let g=0;g<300;g++){const p=pausesNow().find(p=>p.b-p.a-2*PAD>=.1);if(!p)break;if(!cutPause(p))break;n++;sec+=p.b-p.a-2*PAD}});
-  if(n){snd.kick(1.2,.6);toast(`✂ 剪掉 ${n} 处停顿，一共 ${sec.toFixed(1)} 秒 · ⌘Z 一次全部还原`)}else toast(`没有超过 ${PZ_MIN} 秒的停顿`)}
+  if(ok){snd.kick(1.4,.55);burst(...rel(d,.5,.5),'#ff6b6b',8);toast(`✂ 剪掉 ${(p.b-p.a-2*PAD).toFixed(1)} 秒停顿 · ⌘Z 可以撤销`)}else toast('停顿太短，剪不了')},true);
+function cutAllPauses(){let n=0,sec=0;batch(()=>{for(let g=0;g<300;g++){const p=pausesNow().find(canCut);if(!p)break;if(!cutPause(p))break;n++;sec+=p.b-p.a-2*PAD}});
+  if(n){snd.kick(1.2,.6);toast(`✂ 剪掉 ${n} 处停顿，一共 ${sec.toFixed(1)} 秒 · ⌘Z 一次全部还原`)}else{const k=pausesNow().length;toast(k?`这 ${k} 处停顿太短（中间要留得下两边的空气），剪不了`:`没有超过 ${PZ_MIN} 秒的停顿`)}}
 /* A1 人声那一格：停顿开关、门槛、全部剪掉 */
 const a1=[...document.querySelectorAll('.tracks-h div')].find(d=>d.textContent.includes('人声'));const pzc=document.createElement('span');pzc.className='pzc';
 a1.style.cssText+=';position:relative;align-items:flex-start;padding-top:4px';pzc.innerHTML=`<b class="pzn" title="停顿标示：点一下开 / 关"></b><b class="pzm" title="多长算停顿：点一下换"></b><b class="pza" title="全部剪掉（每处前后各留 ${PAD} 秒）">全剪</b>`;a1.appendChild(pzc);
@@ -1557,7 +1595,7 @@ function fixAll(){if(applying()){toast('正在套用改动，等一下下再改'
 ckn.addEventListener('click',e=>{e.stopPropagation();runCheck();drawCk();ckp.classList.add('on')});
 ckp.addEventListener('click',e=>{const f=e.target.closest('[data-f]');if(f){e.stopPropagation();if(applying()){toast('正在套用改动，等一下下再改');return}const i=CK[+f.dataset.f];if(!i)return;
     if(i.ai){i.fix();toast('📍 已存成标记 · 按「一键改」交给 AI 补字幕');runCheck();return}batch(()=>i.fix());runCheck();snd.kick(1.4,.5);toast('✓ 修好 · ⌘Z 可以撤销');return}
-  const r=e.target.closest('.ckr');if(r){const i=CK[+r.dataset.k];ckp.classList.remove('on');if(!i)return;const t=i.it?i.it.s:i.t;seekTo(t);if(typeof followPh=='function')followPh();if(i.it){select(i.it);i.it.el.classList.add('ckflash');setTimeout(()=>i.it.el.classList.remove('ckflash'),1200)}return}
+  const r=e.target.closest('.ckr');if(r){const i=CK[+r.dataset.k];ckp.classList.remove('on');if(!i)return;const t=i.it?i.it.s:i.t;seekTo(t);if(typeof followPh=='function')followPh(t);if(i.it){select(i.it);i.it.el.classList.add('ckflash');setTimeout(()=>i.it.el.classList.remove('ckflash'),1200)}return}
   if(e.target===ckp)ckp.classList.remove('on')});
 addEventListener('keydown',e=>{if(e.key=='Escape')ckp.classList.remove('on')});
 const _updK=updCount;updCount=function(){_updK();checkSoon()};
@@ -1592,6 +1630,7 @@ async function loudFix(){exp.classList.remove('on');if(await LGPOST({say:LOUDSAY
 async function exportStart(){if(exb.classList.contains('run')){toast('正在导出，等一下');return}
   if(!BRIDGE){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return}if(!AUTO_OK){toast('这个项目还没有出片程序（render.py），先叫 AI 做一个');return}
   /* 一停手的改动还在套用：等它套用好再导出，成片才会是最新的 */
+  if(!AUTO_INFLIGHT&&EDITS.some(x=>!x.sent&&!x.left)&&!(AUTO_ON&&AUTO_OK)){toast('改动还没套用（自动改关着）· 先按一键改或打开自动改');return}   // 自动改关着就不会套用，别空等两分钟
   if(AUTO_INFLIGHT||EDITS.some(x=>!x.sent&&!x.left)){exText('先套用改动…','run');if(AUTO_ON)autoKick();
     for(let i=0;i<300&&(AUTO_INFLIGHT||EDITS.some(x=>!x.sent&&!x.left));i++)await new Promise(r=>setTimeout(r,400));
     exText('⬇ 导出成片');if(EDITS.some(x=>!x.sent&&!x.left)){toast('改动还没套用（自动改关着？）· 先按一键改或打开自动改');return}}
@@ -1604,7 +1643,7 @@ async function exportSend(){EXSEQ=Date.now()%1e9;EXT0=performance.now();exText('
   catch(e){clearInterval(EXTIMER);exText('⬇ 导出成片');toast('连不上插件')}}
 exb.addEventListener('click',e=>{e.stopPropagation();exportStart()});
 const _hX=handle;handle=function(ev){if(ev.type!='export')return _hX(ev);
-  const mine=EXSEQ&&ev.seq===EXSEQ;
+  const mine=EXSEQ&&(ev.seq===EXSEQ||ev.seq==null&&ev.state=='fail'&&exb.classList.contains('run'));   // 插件出错时的失败事件没带 seq，也算这次导出
   if(ev.state=='run'){if(mine)exText('导出中','run');return}
   clearInterval(EXTIMER);
   if(ev.state=='done'){EXLAST=ev;exText('✓ 已导出','ok');setTimeout(()=>{if(exb.classList.contains('ok'))exText('⬇ 导出成片')},8000);
@@ -1701,7 +1740,11 @@ const _hC=handle;handle=function(ev){if(ev.type!='versions')return _hC(ev);VERS=
    每秒把「待改」存到这台电脑（按项目分开）；面板载入完、轨道都放好后，对得上的改动放回原位 */
 let PROJ='',PEND_READY=false,PEND_LAST='';
 const PKEY=()=>'longge_pend|'+PROJ;
-const _LIVE6=window.__LIVE;window.__LIVE=d=>{const p=d.proj||'';if(p!==PROJ){PROJ=p;PEND_READY=false}return _LIVE6(d)};
+/* 换项目：旧项目的待改先存好再清掉，标记也按项目分开放，不会带到新项目送给 AI */
+function marksSwap(p){try{const o=localStorage.getItem(MKEY+'-proj');if(o===p)return;if(o!=null){localStorage.setItem(MKEY+'|'+o,JSON.stringify(MARKS));MARKS=JSON.parse(localStorage.getItem(MKEY+'|'+p)||'[]');saveMarks()}localStorage.setItem(MKEY+'-proj',p)}catch(e){}}
+const _LIVE6=window.__LIVE;window.__LIVE=d=>{const p=d.proj||'';if(p!==PROJ){
+    if(PROJ){pendSave();if(SEL){SEL.el.classList.remove('sel');SEL=null}EDITS=[];LAST_EIDS=[];UNDO=[];REDO=[];BASE=null;BASESIG='';updCount();drawUndo()}
+    PROJ=p;PEND_READY=false;if(p)marksSwap(p)}return _LIVE6(d)};
 const _soft6=softReset;softReset=function(){PEND_READY=false;return _soft6()};
 const _replay6=replay;replay=async function(){PEND_READY=false;return _replay6()};
 const oKey=it=>JSON.stringify([it.lane,it.key,it.o]);
@@ -1758,7 +1801,7 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
 
 /* ================= 新剪一支：加素材 → 选模板（再选主色/语言）→ 开始剪，交给后面的 AI ================= */
 (function(){
-  let TPLS=[],BKEY='',FILES=[],TPL='',COLOR='',LANG='',WAITSEQ=0,FX=new Set();
+  let TPLS=[],BKEY='',FILES=[],TPL='',COLOR='',LANG='',WAITSEQ=0,GOING=0,FX=new Set();   // GOING：开始剪送出中（记 seq），重画也保持不能再按
   const DESC={'daily-talk':'一个人对镜头讲话 · 主色 3D 大字 + 中英双语字幕 + 证明动画（截图、评论、数字）','malay-qa':'一问一答的系列口播 · 中文 / 马来文 / 英文都能剪，系列感固定、每支换一个主打手法'};
   const COL=[['深绿','#1FD65F'],['金','#FFC23A'],['冰蓝','#3FC8FF'],['红','#FF3B3B'],['橙','#FF8A1F'],['粉','#FF5FA8'],['紫','#A66BFF']];
   const LANGS=['中文','马来文','英文','混着讲'];
@@ -1787,7 +1830,7 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
     <textarea id="njfx" style="margin-top:8px;height:46px" placeholder="想要的特效写在这里，例如：讲到「三个步骤」时数字 1 2 3 依序弹出；结尾放我的 logo 慢慢放大…">${E(fxn)}</textarea>`:''}
     <h4><i>${N}</i>补充要求 <small style="color:#8a97a6;font-weight:400">（可以不填）</small></h4>
     <textarea id="njnote" placeholder="例如：剪成 60 秒内、开头放最有冲击力那句、名字叫 Ali…">${E(note)}</textarea>
-    <div class="njgo"><b class="${why?'off':''}" data-x="go">▶ 开始剪</b><span>${why?E(why):`${FILES.length} 个素材 · ${E(t.name)}${COLOR?' · '+COLOR:''}${LANG?' · '+LANG:''}${FX.size?' · 指定 '+FX.size+' 个特效':''}`}</span><u data-x="close">取消</u></div></div>`;
+    <div class="njgo"><b class="${why||GOING?'off':''}" data-x="go">${GOING?'交给 AI 中…':'▶ 开始剪'}</b><span>${why?E(why):`${FILES.length} 个素材 · ${E(t.name)}${COLOR?' · '+COLOR:''}${LANG?' · '+LANG:''}${FX.size?' · 指定 '+FX.size+' 个特效':''}`}</span><u data-x="close">取消</u></div></div>`;
     const dz=box.querySelector('#njdrop');
     ['dragenter','dragover'].forEach(k=>dz.addEventListener(k,e=>{e.preventDefault();dz.classList.add('hot')}));
     dz.addEventListener('dragleave',()=>dz.classList.remove('hot'));
@@ -1817,14 +1860,15 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
     if(x=='fx'){const v=b.dataset.v;FX.has(v)?FX.delete(v):FX.add(v);draw();return}
     if(x=='col'){COLOR=b.dataset.v;draw();return}
     if(x=='lang'){LANG=b.dataset.v;draw();return}
-    if(x=='go'){const why=ready();if(why){toast(why);return}
-      WAITSEQ=Date.now()%1e9;b.classList.add('off');b.textContent='交给 AI 中…';
+    if(x=='go'){if(GOING)return;const why=ready();if(why){toast(why);return}   // 防连点：送出中不再送第二次
+      WAITSEQ=GOING=Date.now()%1e9;b.classList.add('off');b.textContent='交给 AI 中…';const g=GOING;setTimeout(()=>{if(GOING===g){GOING=0;draw()}},60000);   // 插件一直没回就 60 秒后放开
       const ok=await send({start:true,seq:WAITSEQ,files:FILES.map(f=>f.path),template:TPL,color:COLOR,lang:LANG,fx:[...FX],fxNote:box.querySelector('#njfx').value,note:box.querySelector('#njnote').value});
-      if(!ok){WAITSEQ=0;draw()}}
+      if(!ok){WAITSEQ=0;GOING=0;draw()}}
   });
   addEventListener('keydown',e=>{if(e.key=='Escape')box.classList.remove('on')});
   const _h=handle;handle=function(ev){
     if(ev.type!='picked'&&ev.type!='started')return _h(ev);
+    if(ev.type=='started'&&ev.seq===GOING)GOING=0;
     if(!WAITSEQ||ev.seq!==WAITSEQ)return;WAITSEQ=0;
     if(ev.type=='picked'){const fs=ev.files||[];if(fs.length)add(fs);
       if(ev.miss)toast(`有 ${ev.miss} 个档案找不到位置，请用「从电脑选档案…」`);else if(!fs.length)toast('没有选到档案');return}
@@ -2184,8 +2228,8 @@ let AISTATE='idle';
   const ZH={'轻快':'upbeat','开心':'happy','快乐':'happy','商务':'corporate','放松 lofi':'lofi','放松':'chill','钢琴':'piano','大片感':'cinematic','电影感':'cinematic','木吉他':'acoustic guitar','吉他':'guitar','悲伤':'sad','紧张':'tension','可爱':'cute','科技':'technology','节奏':'beat','鼓':'drums',
     '嗖一声':'whoosh','嗖':'whoosh','啵':'pop','点击':'click','滑鼠':'mouse click','鼠标':'mouse click','叮':'ding','刷过去':'swoosh','转场':'transition whoosh','拍照快门':'camera shutter','快门':'camera shutter','拍照':'camera shutter','打字声':'typing','打字':'typing','键盘':'keyboard typing','收银机':'cash register','钱':'cash register','金币':'coin','掌声':'applause','笑声':'laugh','爆炸':'explosion','心跳':'heartbeat','通知':'notification','错误':'error buzzer','答对':'correct answer','答错':'wrong answer','鼓声':'drum roll','鸟叫':'birds','下雨':'rain','雷':'thunder','门铃':'doorbell','电话':'phone ring','脚步':'footsteps','玻璃':'glass','水':'water splash','风':'wind'};
   const toEn=q=>{const t=String(q||'').trim();if(TAB=='video'||!/[\u4e00-\u9fff]/.test(t))return t;if(ZH[t])return ZH[t];let o=t;Object.keys(ZH).sort((a,b)=>b.length-a.length).forEach(k=>{o=o.split(k).join(' '+ZH[k]+' ')});return o.replace(/\s+/g,' ').trim()};
-  let TAB=(['video','music','sfx','card','motion'].includes(localStorage.getItem('lg_libtab'))?localStorage.getItem('lg_libtab'):'sfx'),SRC='pexels',Q={video:'',music:'',sfx:''},RES={},PAGE={},MORE={},SEQ=0,LOADING=false,MSG='',HAS={pexels:false,pixabay:false},GOT={},PEND={};
-  let CARD={style:'title',text:'',sub:'',sec:3,color:'f5c451'},CLIP=null,CSEQ=0,CBUSY=false,MIMG='',MST='in',MSEC=4;
+  let TAB=(['video','music','sfx','card','motion'].includes(localStorage.getItem('lg_libtab'))?localStorage.getItem('lg_libtab'):'sfx'),SRC='pexels',Q={video:'',music:'',sfx:''},RES={},PAGE={},MORE={},SEQ=0,LOADING=false,MSG='',HAS={pexels:false,pixabay:false},GOT={},PEND={},GSQ={};
+  let CARD={style:'title',text:'',sub:'',sec:3,color:'f5c451'},CLIP=null,CSEQ=0,CKIND='',CBUSY=false,MIMG='',MST='in',MSEC=4;
   const resKey=()=>TAB=='video'?'video:'+SRC:TAB;
   const at=()=>{const t=nowT();return Math.round(t*10)/10};
   const fmt=s=>{s=Math.round(s||0);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
@@ -2253,9 +2297,10 @@ let AISTATE='idle';
   addEventListener('keydown',e=>{if(e.key=='Escape'&&box.classList.contains('on'))close()});
   function itemOf(el){const r=el.closest('[data-id]');return r&&(RES[resKey()]||[]).find(x=>x.id==r.dataset.id)}
   async function get(it,place){if(GOT[it.id]==='get')return;
-    if(GOT[it.id]&&GOT[it.id]!=='get'){if(place)placeIt(GOT[it.id],place);else toast('已经在素材里了：'+GOT[it.id].name);return}
+    if(GOT[it.id]&&GOT[it.id]!=='get'){if(place)placeIt(GOT[it.id],{place:true,at:at()});else toast('已经在素材里了：'+GOT[it.id].name);return}
     GOT[it.id]='get';PEND[it.id]={place,at:at()};draw();
-    const ok=await LGPOST({lib:'get',seq:Date.now()%1e9,item:it});if(!ok){delete GOT[it.id];draw()}}
+    const sq=Date.now()%1e9;GSQ[sq]=it.id;/* 插件提早失败时只回 seq 没有 id，靠它找回是哪一项 */
+    const ok=await LGPOST({lib:'get',seq:sq,item:it});if(!ok){delete GOT[it.id];delete GSQ[sq];draw()}}
   function placeIt(g,p){const t=p.at,sec=Math.max(2,Math.min(8,Math.round(g.dur||4)));
     const txt=g.kind=='music'?`【素材库】我从素材库下载了背景音乐「素材/${g.name}」（${g.credit||''}）。请用它当整支片的背景音乐：音量压在人声下面、说话时再自动压低，开头淡入、结尾淡出，长度不够就循环。改好出新一版预览。`
       :g.kind=='sfx'?`【素材库】我从素材库下载了音效「音效/${g.name}」。请在成片 ${t} 秒加上这个音效（写进 events.json），音量不要盖过人声。改好出新一版预览。`
@@ -2277,9 +2322,9 @@ let AISTATE='idle';
     if(x=='cst'){CARD.style=v;draw();return}if(x=='ccol'){CARD.color=v;draw();return}if(x=='csec'){CARD.sec=+v;draw();return}
     if(x=='mimg'){MIMG=v;draw();return}if(x=='mst'){MST=v;draw();return}if(x=='msec'){MSEC=+v;draw();return}
     if(x=='cagain'){CLIP=null;draw();return}
-    if(x=='cplace'&&CLIP){placeIt({...CLIP,kind:TAB=='card'?'card':'motion'},{at:at()});return}
+    if(x=='cplace'&&CLIP){placeIt({...CLIP,kind:CLIP.kind||(TAB=='card'?'card':'motion')},{at:at()});return}
     if(x=='cmake'||x=='mmake'){if(CBUSY)return;if(x=='cmake'&&!CARD.text.trim()){toast(CARD.style=='num'?'先写数字':'先写字卡上的字');return}
-      CSEQ=Date.now()%1e9;CBUSY=true;CLIP=null;draw();
+      CSEQ=Date.now()%1e9;CKIND=x=='cmake'?'card':'motion';CBUSY=true;CLIP=null;draw();
       const ok=await LGPOST(x=='cmake'?{card:1,seq:CSEQ,style:CARD.style,text:CARD.text,sub:CARD.sub,sec:CARD.sec,color:CARD.color}:{motion:1,seq:CSEQ,path:MIMG,style:MST,sec:MSEC});
       if(!ok){CBUSY=false;draw()}return}
   });
@@ -2289,14 +2334,14 @@ let AISTATE='idle';
       if(ev.op=='saved'){MSG='';return}
       if(ev.op=='results'&&ev.seq===SEQ){const k=ev.src=='pexels'||ev.src=='pixabay'?'video:'+ev.src:ev.src;RES[k]=(ev.page>1?(RES[k]||[]):[]).concat(ev.items||[]);MORE[k]=!!ev.more;LOADING=false;MSG=(RES[k]||[]).length?'':'没找到，换个说法（用英文搜通常比较多）';draw();return}
       if(ev.op=='fail'&&ev.seq===SEQ){LOADING=false;MSG=ev.msg=='NOKEY'?'':ev.msg;if(ev.msg=='NOKEY'&&ev.src)HAS[ev.src]=false;draw();return}
-      if(ev.op=='fail'&&ev.id){delete GOT[ev.id];delete PEND[ev.id];toast(ev.msg||'下载失败');draw();return}
+      if(ev.op=='fail'&&(ev.id||GSQ[ev.seq])){const id=ev.id||GSQ[ev.seq];delete GSQ[ev.seq];if(GOT[id]==='get')delete GOT[id];delete PEND[id];toast(ev.msg||'下载失败');draw();return}
       if(ev.op=='fail'){toast(ev.msg||'素材库出错');return}
-      if(ev.op=='got'&&ev.id){const g={name:ev.name,path:ev.path,kind:ev.kind,credit:ev.credit,dur:0};const it=Object.values(RES).flat().find(x=>x.id==ev.id);if(it)g.dur=it.dur;GOT[ev.id]=g;
+      if(ev.op=='got'&&ev.id){delete GSQ[ev.seq];const g={name:ev.name,path:ev.path,kind:ev.kind,credit:ev.credit,dur:0};const it=Object.values(RES).flat().find(x=>x.id==ev.id);if(it)g.dur=it.dur;GOT[ev.id]=g;
         const p=PEND[ev.id];delete PEND[ev.id];toast('⬇ 下载好了：'+ev.name);snd.done&&snd.done();if(p&&p.place)placeIt(g,p);if(box.classList.contains('on'))draw();return}
       return}
     if(ev.type=='clip'){if(ev.seq!==CSEQ)return;
       if(ev.state=='run')return;CBUSY=false;
-      if(ev.state=='done'){CLIP={name:ev.name,path:ev.path,url:(ev.url||'file://'+encodeURI(ev.path))+'?v='+Date.now(),sec:ev.sec};toast('做好了，放进素材：'+ev.name);snd.done&&snd.done()}
+      if(ev.state=='done'){CLIP={name:ev.name,path:ev.path,url:(ev.url||'file://'+encodeURI(ev.path))+'?v='+Date.now(),sec:ev.sec,kind:CKIND};/* 记下当初是字卡还是动态，切分页后才不会用错说法 */toast('做好了，放进素材：'+ev.name);snd.done&&snd.done()}
       else toast(ev.msg||'没做成功');
       if(box.classList.contains('on'))draw();return}
     return _h(ev)};
@@ -2412,6 +2457,7 @@ let AISTATE='idle';
   /* 拖：移动 / 拉角放大缩小；中间会吸住对齐 */
   function rect(){return ov.getBoundingClientRect()}   // 画面放大时也对得准
   bx.addEventListener('pointerdown',e=>{if(e.button!==0||!CUR)return;e.preventDefault();e.stopPropagation();
+    /* 方向键微调还没存：先送出，拖动从微调后的位置开始 */if(DR&&DR.keys){clearTimeout(nudgeT);const k=DR,q=NP;NP=null;DR=null;commit(k.it,cp(q||k.p))}
     if(!v.paused)v.pause();SELC=true;try{select(CUR)}catch(_){}
     const R=rect(),p={...posOf(CUR)},h=e.target.classList.contains('h');
     const cx=R.left+p.x*R.width,cy=R.top+p.y*R.height;
@@ -2445,16 +2491,18 @@ let AISTATE='idle';
       else{CBV=nv;CBDIRTY=CBV!==CB;if(CBDIRTY){if(AUTO_ON&&BRIDGE&&AUTO_OK)autoKick();else toast('要打开「一停手自动改」才会套到影片上（在右边 ⋯ 里）')}}
       toast(nv?'字放到人后面：出草稿时会算人像，比平常久一点（只支援 Mac）':'字回到人前面');return}
     if(r&&CUR){if(SCOPE=='one'){const x0=getEdit(CUR);if(CUR.o&&CUR.o.font)x0.n.font=null;else delete x0.n.font}else{CFV=null;CFDIRTY=!!CF}
-      if(SCOPE=='one'){const x=getEdit(CUR);if(CUR.o&&CUR.o.pos)x.n.pos=null;else delete x.n.pos;dropIfSame(x);refreshEdit(CUR);updCount()}else commit(CUR,cp(DEF));toast('字幕回到原本的位置')}});
+      if(SCOPE=='one'){const x=getEdit(CUR);if(CUR.o&&CUR.o.pos)x.n.pos=null;else delete x.n.pos;dropIfSame(x);refreshEdit(CUR);updCount()}else{commit(CUR,cp(DEF));
+        /* 自动改没开：commit 已写成一条修改，不要再盖掉它的提示 */if(CPDIRTY&&!autoOn2()){toast('自动改没开：位置已写成一条修改，按「⚡ 交给 AI 改」'+(CFDIRTY?' · 字体要打开「一停手自动改」才会套到影片上':''));return}
+        /* 位置本来就在原位时 commit 不会送，字体还原要自己补送 */if(CFDIRTY&&!CPDIRTY){if(autoOn2())autoKick();else{toast('字幕回到原本的位置 · 字体要打开「一停手自动改」才会套到影片上（在右边 ⋯ 里）');return}}}toast('字幕回到原本的位置')}});   // 合成一句，免得后一个 toast 盖掉提示
   /* 点画面别的地方 / Esc：取消选取；选中时方向键微调（Shift 一次多移一点） */
-  fr.addEventListener('pointerdown',e=>{if(!bx.contains(e.target)&&!bar.contains(e.target))SELC=false});
+  document.addEventListener('pointerdown',e=>{if(!bx.contains(e.target)&&!bar.contains(e.target)&&!fpk.contains(e.target)&&!(e.target.closest&&e.target.closest('.pzbar [data-z]')))SELC=false},true);   // 点时间轴等别处也取消，←/→ 才不会去挪字幕
   let nudgeT=0,NP=null;
   window.addEventListener('keydown',e=>{if(!SELC||!CUR)return;if(/INPUT|TEXTAREA/.test((document.activeElement||{}).tagName||''))return;
     if(e.key=='Escape'){SELC=false;return}
     const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!d)return;
     e.preventDefault();e.stopImmediatePropagation();const st=e.shiftKey?.02:.004;
     const p={...(NP||posOf(CUR))};p.x=Math.max(.05,Math.min(.95,p.x+d[0]*st));p.y=Math.max(.04,Math.min(.96,p.y+d[1]*st));NP=p;
-    DR={it:CUR,p,h:false,moved:true,keys:true};clearTimeout(nudgeT);nudgeT=setTimeout(()=>{const p=NP;NP=null;DR=null;commit(CUR,cp(p))},700)},true);
+    const k=DR={it:CUR,p,h:false,moved:true,keys:true};clearTimeout(nudgeT);nudgeT=setTimeout(()=>{const p=NP;NP=null;if(DR===k)DR=null;commit(k.it,cp(p||k.p))},700)},true);   // 只清自己那次，别把滑鼠拖动清掉
   /* 轨道改动带上位置 */
   const _se=sameEdit;sameEdit=function(x){if(x.kind=='cap'&&x.n&&x.n.pos!==undefined&&!same(x.n.pos,x.o.pos||null))return false;if(x.kind=='cap'&&x.n&&x.n.font!==undefined&&fname(x.n.font)!==fname(x.o.font))return false;if(x.kind=='cap'&&x.n&&x.n.behind!==undefined&&x.n.behind!==(typeof x.o.behind=='boolean'?x.o.behind:undefined))return false;return _se(x)};
   const _ed=edDesc;edDesc=function(x){let r=_ed(x);if(x.kind=='cap'&&!x.del&&x.n&&x.n.pos!==undefined&&!same(x.n.pos,x.o.pos||null)){const p=x.n.pos;const d=p?`只有这一句移到画面横 ${Math.round(p.x*100)}%、高 ${Math.round(p.y*100)}%，字大小 ×${p.s}（写进 layout.json 这一句的 "pos":${JSON.stringify(p)}）`:'这一句回到跟其他字幕一样的位置（拿掉这一句的 pos）';r=/：$/.test(r)?r+d:r+'；'+d}
@@ -2480,15 +2528,16 @@ let AISTATE='idle';
       return `<div class="fr${cur&&cur.name==f.name?' on':''}" data-f="${f.id}"><div class="sm" style="font-family:'${f.name}','PingFang SC',sans-serif">${smp}</div>${st}<div class="nm">${(USE[f.name]||0)>=2?'<b style="color:var(--gold)">★ 你常用</b> · ':''}${esc(f.zh)} · ${esc(f.tag)}</div></div>`}).join('');
     fpk.innerHTML=`<h5>换字体（${SCOPE=='one'?'只这一句':'全部字幕'}）<small>免费 · 可商用</small></h5><div class="fr${!cur?' on':''}" data-f=""><div class="sm" style="font-family:'PingFang SC',sans-serif">${smp}</div><span class="st">原本</span><div class="nm">模板原本的字体</div></div>`+(FONTS?rows:'<div class="ft">读取字体清单…</div>')
       +'<div class="ft">字体来自 Google Fonts，开源授权 SIL OFL，可以免费商用、不用标出处。要别的免费字体，在左上角跟 AI 说一声就好。</div>'}
-  function useFont(f){const it=CUR;
-    if(SCOPE=='one'&&it){const x=getEdit(it);x.n.font=f?{name:f.name,file:f.file,url:f.url}:(it.o&&it.o.font?null:undefined);if(x.n.font===undefined)delete x.n.font;dropIfSame(x);refreshEdit(it);updCount()}
+  function useFont(f,tg){const it=tg?tg.it:CUR;   // tg：字体下载前记下的那一句和范围，下载完才不会套到别句
+    if(tg&&tg.one&&!(typeof capLive=='function'&&capLive().includes(it))){toast('那一句已经找不到了，字体下载好了，再点一次套用');drawFonts();return}
+    if(tg?tg.one:(SCOPE=='one'&&it)){const x=getEdit(it);x.n.font=f?{name:f.name,file:f.file,url:f.url}:(it.o&&it.o.font?null:undefined);if(x.n.font===undefined)delete x.n.font;dropIfSame(x);refreshEdit(it);updCount()}
     else{CFV=f?{name:f.name,file:f.file,url:f.url}:null;CFDIRTY=fname(CFV)!==fname(CF);if(CFDIRTY&&!(AUTO_ON&&BRIDGE&&AUTO_OK))toast('字体要打开「一停手自动改」才会套到影片上（在右边 ⋯ 里）');else if(CFDIRTY)autoKick()}
     if(f){try{const U=JSON.parse(localStorage.getItem('lg_font_use')||'{}');U[f.name]=(U[f.name]||0)+1;localStorage.setItem('lg_font_use',JSON.stringify(U))}catch(e){}}   // 记住习惯：常用的字体排前面（只存在这台电脑）
     if(f)loadFont(f);drawFonts();toast(f?'字体换成「'+f.name+'」，一停手就出新草稿':'回到模板原本的字体')}
   fpk.addEventListener('pointerdown',e=>e.stopPropagation());
   fpk.addEventListener('click',e=>{const r=e.target.closest('[data-f]');if(!r)return;const id=r.dataset.f;
     if(!id){useFont(null);return}const f=(FONTS||[]).find(x=>x.id==id);if(!f)return;
-    if(f.got)useFont({name:f.name,file:f.file,url:f.url});else{WANT=id;FG[id]=1;drawFonts();LGPOST({lib:'fontget',id,seq:Date.now()%1e9})}});
+    if(f.got)useFont({name:f.name,file:f.file,url:f.url});else{WANT={id,it:CUR,one:SCOPE=='one'&&!!CUR};FG[id]=1;drawFonts();LGPOST({lib:'fontget',id,seq:Date.now()%1e9})}});
   addEventListener('pointerdown',()=>fpk.classList.remove('on'));
   addEventListener('keydown',e=>{if(e.key=='Escape')fpk.classList.remove('on')});
   const _h=handle;handle=function(ev){
@@ -2499,7 +2548,7 @@ let AISTATE='idle';
     if(ev.type=='auto'&&CFSEQ&&ev.seq==CFSEQ){if(ev.state=='fail'){CFDIRTY=true;CFSEQ=0}else if(ev.state=='done')CFSEQ=0}
     if(ev.type=='lib'&&ev.op=='fonts'){FONTS=ev.list||[];drawFonts();return}
     if(ev.type=='lib'&&ev.op=='fontgetting'){FG[ev.id]=1;drawFonts();return}
-    if(ev.type=='lib'&&ev.op=='fontgot'){delete FG[ev.id];const f=(FONTS||[]).find(x=>x.id==ev.id);if(f){f.got=true;f.url=ev.url}drawFonts();if(WANT==ev.id){WANT='';useFont({name:ev.name,file:ev.file,url:ev.url})}return}
+    if(ev.type=='lib'&&ev.op=='fontgot'){delete FG[ev.id];const f=(FONTS||[]).find(x=>x.id==ev.id);if(f){f.got=true;f.url=ev.url}drawFonts();if(WANT&&WANT.id==ev.id){const tg=WANT;WANT='';useFont({name:ev.name,file:ev.file,url:ev.url},tg)}return}
     if(ev.type=='lib'&&ev.op=='fail'&&String(ev.id||'').startsWith('font:')){delete FG[ev.id.slice(5)];WANT='';drawFonts();toast(ev.msg||'字体下载失败');return}
     if(ev.type=='auto'&&CPSEQ&&ev.seq==CPSEQ){if(ev.state=='fail'){CPDIRTY=true;CPSEQ=0}else if(ev.state=='done')CPSEQ=0}
     if(ev.type=='cappos_nosupport'&&!NOSUP[ev.what||'pos']){NOSUP[ev.what||'pos']=true;
@@ -2598,7 +2647,7 @@ let AISTATE='idle';
    存在 layout.json 的 blur：[{s,e,x,y,w,h,mode}]，出片后插件自己套上（导出也一样） */
 (function(){
   const fr=$('frame'),host=document.querySelector('.fzin')||fr,pzb=document.querySelector('.pzbar');if(!fr)return;
-  let BL=[],BDIRTY=false,BSEQ=0,SELB=-1,DRAW=false,DR=null,CANDS=null,VSEQ=0,VBUSY='';
+  let BL=[],BDIRTY=false,BSEQ=0,SELB=-1,DRAW=false,DR=null,CANDS=null,VSEQ=0,VBUSY='',VTB=null;   // VTB：正在跟踪的框本身＋发出时的 s/e
   /* 有跟踪的框：照时间算出现在的位置 */
   function posAt(b,t){const k=b.track;if(!k||k.length<2)return b;if(t<=k[0][0])return {x:k[0][1],y:k[0][2],w:k[0][3],h:k[0][4]};const L=k[k.length-1];if(t>=L[0])return {x:L[1],y:L[2],w:L[3],h:L[4]};
     let i=0;while(i<k.length-2&&k[i+1][0]<t)i++;const a=k[i],z=k[i+1],f=(t-a[0])/((z[0]-a[0])||1);return {x:a[1]+(z[1]-a[1])*f,y:a[2]+(z[2]-a[2])*f,w:a[3]+(z[3]-a[3])*f,h:a[4]+(z[4]-a[4])*f}}
@@ -2613,23 +2662,23 @@ let AISTATE='idle';
   const D=()=>v.duration&&isFinite(v.duration)?v.duration:typeof DUR!='undefined'&&DUR>0?DUR/1.04:9999;
   const f1=t=>{t=Math.max(0,t);return Math.floor(t/60)+':'+(t%60).toFixed(1).padStart(4,'0')};
   const els=[];
-  function setDraw(on){DRAW=on;ov.classList.toggle('draw',on);btn.classList.toggle('on',on);if(on){SELB=-1;if(!v.paused)v.pause();toast('在画面上拉一个框，盖住要遮的地方（Esc 取消）')}}
+  function setDraw(on){if(on&&VBUSY=='track'){toast('正在跟踪，跟完再拉新框');return}if(on&&segBusy())return;DRAW=on;ov.classList.toggle('draw',on);btn.classList.toggle('on',on);if(on){SELB=-1;if(!v.paused)v.pause();toast('在画面上拉一个框，盖住要遮的地方（Esc 取消）')}}
   btn.addEventListener('pointerdown',e=>e.stopPropagation());
   btn.addEventListener('click',e=>{e.stopPropagation();setDraw(!DRAW)});
   function changed(){BDIRTY=true;
     if(AUTO_ON&&BRIDGE&&AUTO_OK)autoKick();else if(!changed.told){changed.told=1;toast('打码要打开「一停手自动改」才会套到影片上（在右边 ⋯ 里）')}}
   function render(){
     ov.style.setProperty('--iz',1/(window.__PZ||1));ov.style.setProperty('--pz',window.__PZ||1);
-    const t=nowT();
+    const t=nowT(),d=layAt(t),dq=d==null?t:d;   // d：播放头换成剪辑表时间（框的时间都存剪辑表时间）
     while(els.length<BL.length){const el=document.createElement('div');el.className='blr';el.innerHTML='<i class="h tl"></i><i class="h tr"></i><i class="h bl"></i><i class="h br"></i>';ov.insertBefore(el,bar);els.push(el);hook(el)}
     els.forEach((el,i)=>{const b=BL[i];if(!b){el.style.display='none';return}el.style.display='';
-      el.classList.toggle('on',t>=b.s&&t<b.e);el.classList.toggle('sel',i==SELB);el.classList.toggle('mosaic',b.mode=='mosaic');
-      const q=DR&&DR.i==i?b:posAt(b,t);el.classList.toggle('trk',!!b.track);
+      el.classList.toggle('on',d!=null&&d>=b.s&&d<b.e);el.classList.toggle('sel',i==SELB);el.classList.toggle('mosaic',b.mode=='mosaic');
+      const q=DR&&DR.i==i?b:posAt(b,dq);el.classList.toggle('trk',!!b.track);
       el.style.left=q.x*100+'%';el.style.top=q.y*100+'%';el.style.width=q.w*100+'%';el.style.height=q.h*100+'%';el.dataset.i=i});
-    const b0=BL[SELB],b=b0&&(DR?b0:{...b0,...posAt(b0,t)});
+    const b0=BL[SELB],b=b0&&(DR?b0:{...b0,...posAt(b0,dq)});
     const ch=bar.querySelector('.ch');ch.style.display=b&&(CANDS||VBUSY=='detect')?'flex':'none';
     if(b){bar.classList.add('on');bar.querySelector('.trk').classList.toggle('on',!!b0.track);if(VBUSY=='track')bar.querySelector('.trk').textContent='跟踪中…';else bar.querySelector('.trk').textContent=b0.track?'🎯 已跟踪 · 重跟':'🎯 跟踪';bar.style.top=((b.y+b.h)*100>72?Math.max(0,b.y*100-24):(b.y+b.h)*100)+'%';
-      bar.querySelectorAll('[data-m]').forEach(s=>s.classList.toggle('on',s.dataset.m==b.mode));bar.querySelector('.tm').textContent=f1(b.s)+' – '+f1(b.e)}
+      bar.querySelectorAll('[data-m]').forEach(s=>s.classList.toggle('on',s.dataset.m==b.mode));const [ps,pe]=panRange(b.s,b.e);bar.querySelector('.tm').textContent=f1(ps)+' – '+f1(pe)}
     else bar.classList.remove('on');
     if(!b||!CANDS){if(cel.childElementCount)cel.innerHTML=''}}
   /* 智能选：拉完框找框里有什么，框太大时让你挑要遮的是哪一个 */
@@ -2646,7 +2695,7 @@ let AISTATE='idle';
   function pick(i){const b=BL[SELB],c=CANDS&&CANDS[i];CANDS=null;cel.innerHTML='';if(!b||!c)return;
     const px=c.kind=='text'?.1:c.kind=='face'?.18:.05,py=c.kind=='text'?.6:c.kind=='face'?.18:.05;   // 文字框很贴字，放大一点才遮得住整块牌子
     const x=Math.max(0,c.x-c.w*px),y=Math.max(0,c.y-c.h*py);b.x=x;b.y=y;b.w=Math.min(1-x,c.w*(1+2*px));b.h=Math.min(1-y,c.h*(1+2*py));delete b.track;changed();toast('框好了：要它跟着动就按「🎯 跟踪」')}
-  cel.addEventListener('pointerdown',e=>{const d=e.target.closest('.blc');if(!d)return;e.preventDefault();e.stopPropagation();pick(+d.dataset.c)});
+  cel.addEventListener('pointerdown',e=>{const d=e.target.closest('.blc');if(!d)return;e.preventDefault();e.stopPropagation();if(segBusy())return;pick(+d.dataset.c)});
   cel.addEventListener('pointerover',e=>{const d=e.target.closest('.blc');bar.querySelectorAll('.ch b').forEach(x=>x.classList.toggle('hot',d&&x.dataset.c==d.dataset.c))});
   (function loop(){requestAnimationFrame(loop);try{render()}catch(e){}})();
   const R=()=>ov.getBoundingClientRect();
@@ -2659,41 +2708,44 @@ let AISTATE='idle';
     nb.x1=x;nb.y1=y;Object.assign(nb.el.style,{left:Math.min(nb.x0,x)*100+'%',top:Math.min(nb.y0,y)*100+'%',width:Math.abs(x-nb.x0)*100+'%',height:Math.abs(y-nb.y0)*100+'%'})});
   ov.addEventListener('pointerup',()=>{if(!nb)return;const n=nb;nb=null;n.el.remove();setDraw(false);
     if(n.x1==null||Math.abs(n.x1-n.x0)<.03||Math.abs(n.y1-n.y0)<.02){toast('框太小了，再拉大一点');return}
-    const t=nowT();BL.push({s:+t.toFixed(2),e:+Math.min(D(),t+3).toFixed(2),x:Math.min(n.x0,n.x1),y:Math.min(n.y0,n.y1),w:Math.abs(n.x1-n.x0),h:Math.abs(n.y1-n.y0),mode:'blur'});
+    const t=toLay(nowT());BL.push({s:+t.toFixed(2),e:+Math.min(layDur(D()),t+3).toFixed(2),x:Math.min(n.x0,n.x1),y:Math.min(n.y0,n.y1),w:Math.abs(n.x1-n.x0),h:Math.abs(n.y1-n.y0),mode:'blur'});
     SELB=BL.length-1;changed();CANDS=null;
     const nb2=BL[SELB];VBUSY='detect';bar.querySelector('.ch').innerHTML='<em>看看框里有什么…</em>';
     vpost({op:'detect',p:{t:+t.toFixed(3),box:{x:nb2.x,y:nb2.y,w:nb2.w,h:nb2.h},idx:SELB}}).then(ok=>{if(!ok)VBUSY=''});
     toast('先遮 3 秒：用下面「这里开始 / 这里结束」改时间，或按「整片」')});
   /* 移动、拉角 */
   function hook(el){
-    el.addEventListener('pointerdown',e=>{if(e.button!==0||DRAW)return;e.preventDefault();e.stopPropagation();const i=+el.dataset.i,b=BL[i];if(!b)return;
+    el.addEventListener('pointerdown',e=>{if(e.button!==0||DRAW)return;e.preventDefault();e.stopPropagation();const i=+el.dataset.i,b=BL[i];if(!b)return;if(segBusy()){SELB=i;return}
       SELB=i;if(!v.paused)v.pause();const h=e.target.classList.contains('h')?[...e.target.classList].find(c=>c.length==2):'';
       DR={i,h,x0:e.clientX,y0:e.clientY,b0:{...b},r:R(),moved:false};el.setPointerCapture&&(()=>{try{el.setPointerCapture(e.pointerId)}catch(_){}})()});
     el.addEventListener('pointermove',e=>{if(!DR)return;const b=BL[DR.i],o=DR.b0,dx=(e.clientX-DR.x0)/DR.r.width,dy=(e.clientY-DR.y0)/DR.r.height;if(Math.abs(dx)+Math.abs(dy)>.003)DR.moved=true;
-      if(DR.moved&&b.track){const q=posAt(b,nowT());delete b.track;Object.assign(b,q);DR.b0={...b};DR.x0=e.clientX;DR.y0=e.clientY;toast('手动移动后跟踪取消了；要的话再按一次「🎯 跟踪」');return}
+      if(DR.moved&&b.track){const q=posAt(b,toLay(nowT()));delete b.track;Object.assign(b,q);DR.b0={...b};DR.x0=e.clientX;DR.y0=e.clientY;toast('手动移动后跟踪取消了；要的话再按一次「🎯 跟踪」');return}
       if(!DR.h){b.x=cl(o.x+dx,0,1-o.w);b.y=cl(o.y+dy,0,1-o.h);return}
       let L=o.x,T=o.y,Rr=o.x+o.w,B=o.y+o.h;if(DR.h[1]=='l')L=cl(L+dx,0,Rr-.03);else Rr=cl(Rr+dx,L+.03,1);if(DR.h[0]=='t')T=cl(T+dy,0,B-.02);else B=cl(B+dy,T+.02,1);
       b.x=L;b.y=T;b.w=Rr-L;b.h=B-T});
     const end=()=>{if(!DR)return;const m=DR.moved;DR=null;if(m)changed()};el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end)}
   /* 工具列 */
   bar.addEventListener('pointerdown',e=>e.stopPropagation());
-  bar.addEventListener('click',e=>{e.stopPropagation();const b=BL[SELB];if(!b)return;const m=e.target.closest('[data-m]'),x=e.target.closest('[data-x]');
+  bar.addEventListener('click',e=>{e.stopPropagation();const b=BL[SELB];if(!b)return;if(e.target.closest('[data-m],[data-x],[data-c]')&&segBusy())return;const m=e.target.closest('[data-m]'),x=e.target.closest('[data-x]');
     const cb=e.target.closest('[data-c]');if(cb){const i=+cb.dataset.c;if(i<0){CANDS=null;cel.innerHTML=''}else pick(i);return}
     if(m){if(b.mode!=m.dataset.m){b.mode=m.dataset.m;changed()}return}
-    if(!x)return;const t=+nowT().toFixed(2);
-    if(x.dataset.x=='s'){if(t>=b.e-.1){toast('开始要在结束之前：先把播放头拉到前面');return}b.s=t;changed()}
-    else if(x.dataset.x=='e'){if(t<=b.s+.1){toast('结束要在开始之后：先把播放头拉到后面');return}b.e=t;changed()}
-    else if(x.dataset.x=='all'){b.s=0;b.e=+D().toFixed(2);changed();toast('整支片都会遮')}
-    else if(x.dataset.x=='del'){BL.splice(SELB,1);SELB=-1;changed();toast('打码删掉了')}
-    else if(x.dataset.x=='track'){if(VBUSY=='track')return;let t0=nowT();if(t0<b.s||t0>=b.e-.2)t0=b.s;const q=posAt(b,t0);
-      if(!v.paused)v.pause();VBUSY='track';const idx=SELB;
+    if(!x)return;if(setSE(b,x.dataset.x,.1,changed))return;
+    else if(x.dataset.x=='all'){b.s=0;b.e=+layDur(D()).toFixed(2);changed();toast('整支片都会遮')}
+    else if(x.dataset.x=='del'){if(VBUSY=='track'){toast('正在跟踪，跟完再删');return}BL.splice(SELB,1);SELB=-1;changed();toast('打码删掉了')}
+    else if(x.dataset.x=='track'){if(VBUSY=='track')return;let t0=toLay(nowT());if(t0<b.s||t0>=b.e-.2)t0=b.s;const q=posAt(b,t0);
+      if(!v.paused)v.pause();VBUSY='track';const idx=SELB;VTB={b,s:b.s,e:b.e,sg:SEGN};
       vpost({op:'track',p:{idx,s:+t0.toFixed(3),e:b.e,box:{x:q.x,y:q.y,w:q.w,h:q.h}}}).then(ok=>{if(!ok)VBUSY=''});
-      toast('从 '+f1(t0)+' 开始跟踪到 '+f1(b.e)+'…')}});
+      /* 保险：插件最久要编译 5 分钟＋跟踪 10 分钟，再多等一点还没回才放开，免得永远删不掉 */const sq=VSEQ;setTimeout(()=>{if(VBUSY=='track'&&VSEQ===sq){VBUSY='';VTB=null;VSEQ=-1;render();toast('跟踪没有回应，可以再试一次')}},960000);
+      const p0=toPanel(t0),p1=toPanel(b.e);toast('从 '+f1(p0==null?t0:p0)+' 开始跟踪到 '+f1(p1==null?b.e:p1)+'…')}});
   /* 点别的地方取消选取；Esc；Delete 删除 */
-  fr.addEventListener('pointerdown',e=>{if(!e.target.closest('.blr,.blbar'))SELB=-1});
+  document.addEventListener('pointerdown',e=>{if(!e.target.closest||!e.target.closest('.blr,.blbar,.blc,#lanes,.transport,.pzbar [data-z]'))SELB=-1},true);   // 整页 capture：点画面元素、大字（会挡冒泡）也取消；时间轴和播放列不取消（要拉播放头改时间）
   addEventListener('keydown',e=>{if(/INPUT|TEXTAREA/.test((document.activeElement||{}).tagName||''))return;
     if(e.key=='Escape'&&(DRAW||SELB>=0)){setDraw(false);SELB=-1;return}
-    if((e.key=='Delete'||e.key=='Backspace')&&SELB>=0){e.preventDefault();e.stopImmediatePropagation();BL.splice(SELB,1);SELB=-1;changed();toast('打码删掉了')}},true);
+    if((e.key=='Delete'||e.key=='Backspace')&&SELB>=0){e.preventDefault();e.stopImmediatePropagation();if(VBUSY=='track'){toast('正在跟踪，跟完再删');return}if(segBusy())return;BL.splice(SELB,1);SELB=-1;changed();toast('打码删掉了')}},true);
+  /* 插件换了进程（bkey 变了），旧的跟踪不会再回来，放开 */
+  let VKEY='';const _LV=window.__LIVE;window.__LIVE=d=>{const k=(d&&d.bkey)||'';if(k){if(VKEY&&k!==VKEY&&VBUSY){VBUSY='';render()}VKEY=k}return _LV(d)};
+  /* 选了时间轴片段就取消打码框选取，Delete 才不会删错 */
+  const _sel=select;select=function(it){if(it)SELB=-1;return _sel.apply(this,arguments)};
   /* 跟「一停手自动改」同一条路 */
   const out=()=>BL.map(b=>({s:+b.s.toFixed(2),e:+b.e.toFixed(2),x:+b.x.toFixed(3),y:+b.y.toFixed(3),w:+b.w.toFixed(3),h:+b.h.toFixed(3),mode:b.mode,...(b.track?{track:b.track}:{})}));
   const _ap=autoPayload;autoPayload=function(){const P=_ap();if(BDIRTY){P.blur=out();BSEQ=P.seq;BDIRTY=false}return P};
@@ -2703,12 +2755,17 @@ let AISTATE='idle';
     if(ev.type=='vision'){if(ev.seq!==VSEQ||ev.state=='run')return;const op=ev.op;VBUSY='';
       if(ev.state=='fail'){toast(ev.msg||'没成功');if(op=='detect'){CANDS=null;cel.innerHTML=''}return}
       if(op=='detect'){if(SELB!==ev.idx)return;showCands(ev.cands||[],ev.idx);return}
-      if(op=='track'){const b=BL[ev.idx];if(!b||!ev.kf||ev.kf.length<2){toast('跟不到：换个框再试一次');return}
+      if(op=='track'){/* 用发出时记下的框找现在的位置，不靠旧的 idx */const tb=VTB;VTB=null;const b=tb&&tb.b;if(!b||BL.indexOf(b)<0){toast('跟踪期间这个框被删了（或片段改过对不上），结果没有套用');return}
+        if(Math.abs(b.s-tb.s)>.011||Math.abs(b.e-tb.e)>.011){toast('这个框的时间改过了，这次结果作废：请重新跟踪');return}
+        if(tb.sg!==SEGN){toast('跟踪期间片段改过了，这次结果作废：等这版好了重新跟踪');return}   // 关键帧是旧剪辑表时间，片段一改就对不上
+        if(!ev.kf||ev.kf.length<2){toast('跟不到：换个框再试一次');return}
         let kf=ev.kf;const t0=kf[0][0];if(b.track&&t0>b.s+.05)kf=b.track.filter(k=>k[0]<t0).concat(kf);else if(t0>b.s+.05)kf=[[b.s,kf[0][1],kf[0][2],kf[0][3],kf[0][4]]].concat(kf);
         b.track=kf;const k0=kf[0];b.x=k0[1];b.y=k0[2];b.w=k0[3];b.h=k0[4];changed();snd.done&&snd.done();
-        toast(ev.lost!=null?'跟到 '+f1(ev.lost)+' 跟丢了（东西出画面或被挡住），后面停在最后的位置；可以把播放头拉到那里重新框一次再跟踪':'✓ 跟住了：'+f1(kf[0][0])+' – '+f1(kf[kf.length-1][0]));return}
+        const fp=t=>{const p=toPanel(t);return f1(p==null?t:p)};   // 提示用面板时间，关键帧照旧存剪辑表时间
+        toast(ev.lost!=null?'跟到 '+fp(ev.lost)+' 跟丢了（东西出画面或被挡住），后面停在最后的位置；可以把播放头拉到那里重新框一次再跟踪':'✓ 跟住了：'+fp(kf[0][0])+' – '+fp(kf[kf.length-1][0]));return}
       return}
-    if(ev.type=='blur'){if(!BDIRTY&&!DR){BL=(ev.list||[]).map(b=>({...b}));if(SELB>=BL.length)SELB=-1}return}
+    if(ev.type=='blur'){if(!BDIRTY&&!DR){const ob=VBUSY=='track'&&VTB?VTB.b:null;BL=(ev.list||[]).map(b=>({...b}));if(SELB>=BL.length)SELB=-1;
+      /* 跟踪中整份换掉了：用 s/e 把正在跟踪的框对回来，对不上（被删或片段剪过）就记成没有 */if(ob){let best=null,bd=9;BL.forEach(b=>{if(Math.abs(b.s-VTB.s)<.011&&Math.abs(b.e-VTB.e)<.011){const d=Math.abs(b.x-ob.x)+Math.abs(b.y-ob.y);if(d<bd){bd=d;best=b}}});VTB.b=best}}return}
     if(ev.type=='auto'&&BSEQ&&ev.seq==BSEQ){if(ev.state=='fail')BDIRTY=true;BSEQ=0}
     return _h(ev)};
 })();
@@ -2743,12 +2800,12 @@ let AISTATE='idle';
   const tag=document.createElement('div');tag.className='rawtag';tag.innerHTML='<span class="spin" style="display:inline-block;width:10px;height:10px;border:2px solid #666;border-top-color:#f5c451;border-radius:50%;animation:vsp 1s linear infinite;vertical-align:-1px;margin-right:6px"></span>先放原素材 · AI 正在剪，剪好会自动换上';fr.parentNode.appendChild(tag);
   function say(h){if(h){msg.innerHTML=h;msg.classList.add('on')}else msg.classList.remove('on')}
   let CUR=null,tried={};   // 现在画面放的是哪个档：{path,kind,proxy}
-  function useRaw(ev){CUR={path:ev.path,kind:'src',proxy:!!ev.proxy};tried={};v.dataset.raw='1';v.src=ev.url;v.loop=true;v.muted=true;v.play().catch(()=>{});
+  function useRaw(ev){CUR={path:ev.path,kind:'src',proxy:!!ev.proxy};tried={};PVNAME=ev.name||'';v.dataset.raw='1';v.src=ev.url;v.loop=true;v.muted=true;v.play().catch(()=>{});
     const w=$('wait');if(w)w.style.display='none';tag.classList.add('on');say('')}
   const _hp=handle;handle=function(ev){
     if(SAFARI)fix(ev,0);
     if(ev.type=='srcpreview'){if(!hasVideo&&ev.url)useRaw(ev);return}
-    if(ev.type=='proxy'){
+    if(ev.type=='proxy'){if(ev.kind==='live')return;   // 即时画面要的代理档不要盖到主预览上（转失败由即时画面那边处理）
       if(ev.state=='busy')say('<span class="spin"></span>'+(ev.msg||'正在转成可以看的预览…'));
       else if(ev.state=='fail')say('<b>这支影片在这里播不出来</b>'+(ev.msg||'')+'<br>剪片不受影响，导出的成片照样会好');
       else say('');return}
@@ -2895,7 +2952,7 @@ let AISTATE='idle';
   bar.addEventListener('pointerdown',e=>e.stopPropagation());bar.addEventListener('wheel',e=>e.stopPropagation());
   btn.addEventListener('pointerdown',e=>e.stopPropagation());
   btn.addEventListener('click',e=>{e.stopPropagation();const on=!bar.classList.contains('on');bar.classList.toggle('on',on);if(on){pickSel();draw()}});
-  function pickSel(){const t=nowT();SEL=KL.findIndex(k=>t>=k.s&&t<k.e);if(SEL<0&&KL.length==1)SEL=0}
+  function pickSel(){const t=layAt(nowT());SEL=t==null?-1:KL.findIndex(k=>t>=k.s&&t<k.e);if(SEL<0&&KL.length==1)SEL=0}
   function medias(){const M=typeof MEDIA=='object'?MEDIA:{};return Object.keys(M).filter(n=>/\.(mp4|mov|m4v|webm|jpe?g|png|webp)$/i.test(n)).map(n=>({name:n,...M[n]}))}
   function changed(){KDIRTY=true;draw();if(AUTO_ON&&BRIDGE&&AUTO_OK)autoKick();else if(!changed.told){changed.told=1;toast('抠像要打开「一停手自动改」才会套到影片上（在右边 ⋯ 里）')}}
   function draw(){
@@ -2908,27 +2965,26 @@ let AISTATE='idle';
       <div class="row"><span class="lb">背景换成</span><span class="op ${k.bg=='blur'?'on':''}" data-bg="blur">模糊背景</span><span class="op ${k.bg=='color'?'on':''}" data-bg="color">纯色</span><span class="op ${k.bg=='media'?'on':''}" data-bg="media">用素材</span></div>
       ${k.bg=='color'?`<div class="row">${SW.map(c=>`<span class="sw ${k.color==c?'on':''}" data-c="${c}" style="background:${c}"></span>`).join('')}<input type="color" value="${k.color||'#00b140'}" style="width:26px;height:22px;border:0;background:none;padding:0;cursor:pointer"></div>`:''}
       ${k.bg=='media'?(ms.length?`<div class="md">${ms.map(m=>`<div class="${k.media==m.path?'on':''}" data-m="${esc(m.path)}" title="${esc(m.name)}" style="background-image:url('${esc(m.thumb||(/\.(jpe?g|png|webp)$/i.test(m.name)?m.url:''))}')">${(window.PPL||{})[m.path]>0?'<em class="ppl">有人</em>':''}<i>${esc(m.name.replace(/\.[^.]+$/,''))}</i></div>`).join('')}</div>${(window.PPL||{})[k.media]>0?`<div class="kwarn">⚠ 这个背景里也有人，抠完画面会变成<b>两个人</b>。请换一个没有人的素材（空景、风景、图卡），或 <span class="op" data-bg="blur">改用模糊背景</span></div>`:''}`:`<div class="note">素材框里还没有图或影片：先拖进来，或用「📚 素材库」下载一个背景。</div>`):''}
-      <div class="row"><span class="lb">时间 <span class="tm">${f1(k.s)} – ${f1(k.e)}</span></span><span class="op" data-x="s">⇤ 这里开始</span><span class="op" data-x="e">这里结束 ⇥</span><span class="op" data-x="all">整片</span><span class="op" data-x="del">🗑 拿掉</span></div>
+      <div class="row"><span class="lb">时间 <span class="tm">${panRange(k.s,k.e).map(f1).join(' – ')}</span></span><span class="op" data-x="s">⇤ 这里开始</span><span class="op" data-x="e">这里结束 ⇥</span><span class="op" data-x="all">整片</span><span class="op" data-x="del">🗑 拿掉</span></div>
       <div class="note">${KDIRTY?'改好了：一停手自动出新草稿（抠像要多花一点时间）':'下一版草稿会套上；导出成片会用更细的边缘再抠一次'}</div>`}
   /* 插件数好每个素材里有几个人：背景里有人会变「两个人」，挑的时候就提醒 */
   window.PPL=window.PPL||{};const _hk=handle;handle=function(ev){if(ev.type=='keyppl'){PPL[ev.media]=+ev.ppl||0;if(bar.classList.contains('on'))draw();return}return _hk(ev)};
   bar.addEventListener('click',e=>{const m0=e.target.closest('[data-m]');if(m0&&(window.PPL||{})[m0.dataset.m]>0)toast('⚠ 这个素材里有人，当背景会变成两个人：建议换一个没有人的');},true);
   bar.addEventListener('click',e=>{e.stopPropagation();const x=e.target.closest('[data-x]'),bg=e.target.closest('[data-bg]'),c=e.target.closest('[data-c]'),m=e.target.closest('[data-m]');const k=KL[SEL];
     if(x&&x.dataset.x=='close'){bar.classList.remove('on');return}
-    if(x&&x.dataset.x=='new'){const d=D();if(!d){toast('等第一版预览出来再抠像');return}KL.push({s:0,e:+d.toFixed(2),bg:'blur'});SEL=KL.length-1;changed();toast('整支片都抠：要只抠一段，用「这里开始 / 这里结束」');return}
+    if((x||bg||c||m)&&segBusy())return;
+    if(x&&x.dataset.x=='new'){const d=D();if(!d){toast('等第一版预览出来再抠像');return}KL.push({s:0,e:+layDur(d).toFixed(2),bg:'blur'});SEL=KL.length-1;changed();toast('整支片都抠：要只抠一段，用「这里开始 / 这里结束」');return}
     if(!k)return;
     if(bg){if(k.bg!=bg.dataset.bg){k.bg=bg.dataset.bg;if(k.bg=='color'&&!k.color)k.color=SW[0];if(k.bg=='media'&&!k.media){const ms=medias();if(ms.length){k.media=ms[0].path}else{draw();return}}changed()}return}
     if(c){k.color=c.dataset.c;changed();return}
     if(m){k.media=m.dataset.m;changed();return}
-    if(!x)return;const t=+nowT().toFixed(2);
-    if(x.dataset.x=='s'){if(t>=k.e-.2){toast('开始要在结束之前：先把播放头拉到前面');return}k.s=t;changed()}
-    else if(x.dataset.x=='e'){if(t<=k.s+.2){toast('结束要在开始之后：先把播放头拉到后面');return}k.e=t;changed()}
-    else if(x.dataset.x=='all'){k.s=0;k.e=+D().toFixed(2);changed()}
+    if(!x)return;if(setSE(k,x.dataset.x,.2,changed))return;   // 抠像段存剪辑表时间
+    else if(x.dataset.x=='all'){k.s=0;k.e=+layDur(D()).toFixed(2);changed()}
     else if(x.dataset.x=='del'){KL.splice(SEL,1);SEL=-1;changed();toast('抠像拿掉了，下一版草稿回到原本的背景')}});
-  bar.addEventListener('input',e=>{const k=KL[SEL];if(k&&e.target.type=='color'){k.color=e.target.value;clearTimeout(bar._t);bar._t=setTimeout(changed,400)}});
+  bar.addEventListener('input',e=>{const k=KL[SEL];if(k&&e.target.type=='color'){if(segBusy()){draw();return}k.color=e.target.value;clearTimeout(bar._t);bar._t=setTimeout(changed,400)}});
   // 画面右上角小提示：现在这里有抠像
   const BGN={blur:'模糊背景',color:'纯色背景',media:'素材背景'};
-  setInterval(()=>{const t=nowT(),k=KL.find(k=>t>=k.s&&t<k.e);chip.classList.toggle('on',!!k);if(k){const ct='✂ 抠像 · '+BGN[k.bg]+(KDIRTY?' · 下一版草稿生效':'');if(chip.dataset.t!==ct){chip.dataset.t=ct;chip.textContent=ct}}},300);
+  setInterval(()=>{const t=layAt(nowT()),k=t!=null&&KL.find(k=>t>=k.s&&t<k.e);chip.classList.toggle('on',!!k);if(k){const ct='✂ 抠像 · '+BGN[k.bg]+(KDIRTY?' · 下一版草稿生效':'');if(chip.dataset.t!==ct){chip.dataset.t=ct;chip.textContent=ct}}},300);
   // 跟「一停手自动改」同一条路
   const out=()=>KL.map(k=>({s:+k.s.toFixed(2),e:+k.e.toFixed(2),bg:k.bg,...(k.bg=='color'?{color:k.color}:{}),...(k.bg=='media'?{media:k.media}:{})}));
   const _ap=autoPayload;autoPayload=function(){const P=_ap();if(KDIRTY){P.key=out();KSEQ=P.seq;KDIRTY=false;setTimeout(draw,0)}return P};
@@ -3101,7 +3157,7 @@ let AISTATE='idle';
   (function loop(){requestAnimationFrame(loop);
     const st=window.__CBNOW;
     const want=!!(st&&st.on&&(st.moved||st.sel));
-    if(!want){cv.classList.remove('on');tip.classList.remove('on');return}
+    if(!want){cv.classList.remove('on');tip.classList.remove('on');if(!nv.paused)nv.pause();if(!mv.paused)mv.pause();return}   // 取消选取就停掉两台隐藏影片，省解码
     if(!ready||tainted){cv.classList.remove('on');
       if(st.moved||st.sel)showTip(tainted?'预览不到人像（浏览器不让读档），出完草稿就看得到效果':'人像还没算好：这一版草稿出好后（第一次约半分钟），拖字就能马上看到字躲到人后面');return}
     sync();
@@ -3287,6 +3343,7 @@ requestAnimationFrame(()=>tick());window.__STRIPS=STRIPS;
     if(k=='w'||k=='W'){e.preventDefault();trimTo('e');return}});
   /* 用其它方式播放（空白键、按钮）时，把 J/L 的速度归零 */
   v.addEventListener('pause',()=>{if(shut>0){shut=0;v.playbackRate=1}});
+  v.addEventListener('play',()=>{if(shut<0){shut=0;stopRev()}});   // 倒退中按播放：停掉倒退，免得边播边被拉回
 })();
 </script>
 <style>
@@ -3809,7 +3866,9 @@ body:has(.frp.on) .frame video{filter:brightness(.4)}
     SKIP=new Set();if(pre!=null){F.value=pre;T.value=''}drawSg();draw();box.classList.add('on');setTimeout(()=>{(F.value?T:F).focus();(F.value?T:F).select()},30)}
   function close(){box.classList.remove('on')}
   function go(){const f=F.value,t=T.value,on=HITS.filter(h=>!SKIP.has(h.it));if(!f||!t||t===f||!on.length)return;if(typeof applying=='function'&&applying()){toast('正在套用改动，等一下下再改');return}
-    batch(()=>on.forEach(({it})=>{const n=capText(it).replace(rx(f),()=>t);if(n===capText(it))return;const x=getEdit(it);x.n.t=n;it.el.textContent=n;dropIfSame(x);refreshEdit(it)}));
+    batch(()=>on.forEach(({it})=>{const n=capText(it).replace(rx(f),()=>t);if(n===capText(it))return;const k=capK(it),x=getEdit(it);x.n.t=n;
+      if(k&&!n.includes(k)){const k2=k.replace(rx(f),()=>t);x.n.k=k2&&n.includes(k2)?k2:''}   // 重点字被换掉了：跟着换，换不了就清掉
+      it.el.textContent=n;dropIfSame(x);refreshEdit(it)}));
     typeof runCheck=='function'&&runCheck();snd.kick&&snd.kick(1.3,.55);close();toast(`✓ ${on.length} 句的「${f}」都换成「${t}」了 · ⌘Z 一次还原`)}
   F.addEventListener('input',()=>{SKIP=new Set();draw()});T.addEventListener('input',draw);
   [F,T].forEach(x=>x.addEventListener('keydown',e=>{e.stopPropagation();if(e.key=='Escape'){close();return}if(e.key=='Enter'&&!e.isComposing){e.preventDefault();if(x===F&&!T.value)T.focus();else go()}}));
@@ -3930,23 +3989,28 @@ body:has(.frp.on) .frame video{filter:brightness(.4)}
   function cut(s,e){for(const t of [s,e]){const g=segs().find(a=>t>a.s+.15&&t<a.e-.15);if(g)splitAt(t)}
     segs().forEach(a=>{if(a.s>=s-.16&&a.e<=e+.16){const x=getEdit(a);if(!x.rep){x.del=true;refreshEdit(a)}}})}
   function delIts(L){if(!L.length)return 0;if(typeof applying=='function'&&applying()){toast('正在套用改动，等一下下再改');return 0}
+    if(window.__trackLocked&&(__trackLocked('lv')||__trackLocked('lc'))){toast('画面轨或字幕轨锁住了：点左边的锁打开才能删');return 0}
     /* 连在一起的句子合成一段一起删，中间不会留下碎片 */
     const R=[];L.slice().sort((a,b)=>a.s-b.s).forEach(it=>{const r=R[R.length-1];if(r&&it.s-r.e<.35)r.e=Math.max(r.e,it.e);else R.push({s:it.s,e:it.e})});
     batch(()=>{R.forEach(r=>cut(r.s,r.e));L.forEach(it=>{const x=getEdit(it);x.del=true;refreshEdit(it)})});return R.length}
-  function undoIts(L){batch(()=>L.forEach(it=>{const x=EDITS.find(y=>y.it===it&&!y.sent);if(x){x.del=false;dropIfSame(x);refreshEdit(it)}
-      segs().forEach(a=>{if(a.s>=it.s-.16&&a.e<=it.e+.16){const y=EDITS.find(z=>z.it===a&&!z.sent);if(y&&y.del){y.del=false;dropIfSame(y);refreshEdit(a)}}})}))}
-  function doDel(){const L=[...SELS].filter(it=>!isDel(it));if(!L.length)return;const n=delIts(L);SELS=new Set();draw();snd.kick&&snd.kick(1.2,.6);
+  function undoIts(L){/* 跟 delIts 一样先把连着的句子合成一段，跨两句的画面片段才找得回来 */
+    const R=[];L.slice().sort((a,b)=>a.s-b.s).forEach(it=>{const r=R[R.length-1];if(r&&it.s-r.e<.35)r.e=Math.max(r.e,it.e);else R.push({s:it.s,e:it.e})});
+    batch(()=>{L.forEach(it=>{const x=EDITS.find(y=>y.it===it&&!y.sent);if(x){x.del=false;dropIfSame(x);refreshEdit(it)}});
+      segs().forEach(a=>{if(R.some(r=>a.s>=r.s-.16&&a.e<=r.e+.16)){const y=EDITS.find(z=>z.it===a&&!z.sent);if(y&&y.del){y.del=false;dropIfSame(y);refreshEdit(a)}}})})}
+  function doDel(){const L=[...SELS].filter(it=>!isDel(it));if(!L.length)return;const n=delIts(L);if(!n)return;SELS=new Set();draw();snd.kick&&snd.kick(1.2,.6);
     toast(`✂ 删掉 ${L.length} 句（画面＋字幕一起）· 想要回来：选中按「改回来」或 ${MK}Z`)}
   TX.addEventListener('click',e=>{const sp=e.target.closest('.ts');if(!sp)return;const i=+sp.dataset.i,it=LIST[i];
     if(e.shiftKey&&ANC>=0){const [a,b]=[Math.min(ANC,i),Math.max(ANC,i)];SELS=new Set(LIST.slice(a,b+1))}
     else if(e.metaKey||e.ctrlKey){SELS.has(it)?SELS.delete(it):SELS.add(it);ANC=i}else{SELS=new Set([it]);ANC=i}
     try{v.pause()}catch(_){}seekTo(it.s+.02);typeof followPh=='function'&&followPh(it.s);draw()});
   DG.addEventListener('click',doDel);
-  RS.addEventListener('click',()=>{const L=[...SELS].filter(isDel);undoIts(L);SELS=new Set();draw();toast(`已改回来 ${L.length} 句`)});
-  RP.querySelector('i').addEventListener('click',()=>{const L=[...DUP];delIts(L);SELS=new Set();draw();toast(`✂ 删掉 ${L.length} 句重讲的，留下最后一遍 · ${MK}Z 一次还原`)});
+  RS.addEventListener('click',()=>{const L=[...SELS].filter(isDel);if(window.__trackLocked&&(__trackLocked('lv')||__trackLocked('lc'))){toast('画面轨或字幕轨锁住了：点左边的锁打开才能改回来');return}undoIts(L);SELS=new Set();draw();toast(`已改回来 ${L.length} 句`)});
+  RP.querySelector('i').addEventListener('click',()=>{const L=[...DUP];if(!delIts(L))return;SELS=new Set();draw();toast(`✂ 删掉 ${L.length} 句重讲的，留下最后一遍 · ${MK}Z 一次还原`)});
   box.querySelector('.th em').addEventListener('click',()=>close());
   box.addEventListener('pointerdown',e=>e.stopPropagation());
-  function open(){if(typeof applying=='function'&&applying()){toast('正在套用改动，等一下下再改');return}SELS=new Set();ANC=-1;draw();place();box.classList.add('on');
+  /* 最后一下点在照字幕剪里，Delete 才归它管；点时间轴或右键菜单就让给时间轴 */
+  let INBOX=false;addEventListener('pointerdown',e=>{INBOX=box.contains(e.target)},true);
+  function open(){if(typeof applying=='function'&&applying()){toast('正在套用改动，等一下下再改');return}SELS=new Set();ANC=-1;INBOX=true;draw();place();box.classList.add('on');
     const n=TX.querySelector('.now');n&&n.scrollIntoView({block:'center'})}
   /* 摆在左边、跟画面区一样高：不挡影片，也不挡下面的播放键和时间轴 */
   function place(){const st=document.querySelector('.stage'),r=st?st.getBoundingClientRect():null;if(!r||!r.height)return;
@@ -3955,7 +4019,7 @@ body:has(.frp.on) .frame video{filter:brightness(.4)}
   function close(){box.classList.remove('on')}
   addEventListener('keydown',e=>{if(!box.classList.contains('on')||/TEXTAREA|INPUT/.test(e.target.tagName))return;
     if(e.key=='Escape'){close();e.stopImmediatePropagation();return}
-    if((e.key=='Delete'||e.key=='Backspace')&&SELS.size){e.preventDefault();e.stopImmediatePropagation();doDel();return}
+    if((e.key=='Delete'||e.key=='Backspace')&&SELS.size&&INBOX){e.preventDefault();e.stopImmediatePropagation();doDel();return}
     if(e.key==' '){e.preventDefault();e.stopImmediatePropagation();v.paused?v.play().catch(()=>{}):v.pause();return}},true);
   /* 播放时跟着亮目前这一句；时间轴改了也跟着更新 */
   let lastNow=-1;v.addEventListener('timeupdate',()=>{if(!box.classList.contains('on'))return;const t=v.currentTime,i=LIST.findIndex(it=>t>=it.s&&t<it.e);if(i===lastNow)return;lastNow=i;TX.querySelectorAll('.ts.now').forEach(x=>x.classList.remove('now'));const sp=TX.querySelector('.ts[data-i="'+i+'"]');if(sp){sp.classList.add('now')}});
@@ -4027,12 +4091,13 @@ body:has(.frp.on) .frame video{filter:brightness(.4)}
   const _dr=doRedo;doRedo=function(){const u=REDO[REDO.length-1],un=UNDO.length;const r=_dr.apply(this,arguments);
     if(u&&UNDO.length>un){const z=UNDO[UNDO.length-1];z.label=u.label;z.t=u.t}if(box.classList.contains('on'))draw();return r};
   const no=i=>UNDO.slice(0,i+1).filter(u=>u.kind=='panel').length;
-  const busy=()=>(typeof ed!='undefined'&&ed)||(typeof bd!='undefined'&&bd)||document.querySelector('.capin')||(typeof UNDO_WAIT!='undefined'&&UNDO_WAIT);
+  const busy=()=>(typeof ed!='undefined'&&ed)||(typeof bd!='undefined'&&bd)||document.querySelector('.capin')||(typeof UNDO_WAIT!='undefined'&&UNDO_WAIT)||(typeof AUTO_INFLIGHT!='undefined'&&AUTO_INFLIGHT);
+  const bmsg=()=>(typeof AUTO_INFLIGHT!='undefined'&&AUTO_INFLIGHT)?'自动改正在进行，好了再跳':'先把正在改的字打完，再跳';
   /* 跳到某一步：i = 回到「做完第 i 步」的样子（-1 = 最开始）；往前跳多步也只算一次画面重画 */
-  function back(i){if(busy())return toast('先把正在改的字打完，再跳');let cur=snapNow(),k=UNDO.length-1,n=0;
+  function back(i){if(busy())return toast(bmsg());let cur=snapNow(),k=UNDO.length-1,n=0;
     while(k>i){const u=UNDO[k];if(u.kind!='panel')break;REDO.push({kind:'panel',snap:cur,label:u.label,t:u.t});cur=u.snap;UNDO.pop();k--;n++}
     if(!n)return;restore(cur);drawUndo();snd.pop(.7);toast(`↶ 回到${i<0?'最开始':'第 '+no(i)+' 步'}（撤销了 ${n} 步）`);draw()}
-  function fwd(j){if(busy())return toast('先把正在改的字打完，再跳');let cur=snapNow(),n=0;
+  function fwd(j){if(busy())return toast(bmsg());let cur=snapNow(),n=0;
     while(REDO.length>j){const u=REDO.pop();UNDO.push({kind:'panel',snap:cur,label:u.label,t:u.t});cur=u.snap;n++}
     if(!n)return;restore(cur);drawUndo();snd.pop(.9);toast(`↷ 做回 ${n} 步`);draw()}
   const box=document.createElement('div');box.className='hist';
@@ -4179,7 +4244,7 @@ body:has(.mutb.vis) .sndhint{display:none!important}
     +'<div class="bd"><div class="big"><img alt=""><span></span></div><div class="gr"></div></div>'
     +'<div class="tf"><span>点一格就跳过去看 · 存好的图片放在「下载」文件夹</span><i class="rs" data-x="now">用现在这一格</i><i class="go" data-x="save">存成封面图片</i></div>';
   const big=box.querySelector('.big img'),bigT=box.querySelector('.big span'),gr=box.querySelector('.gr'),saveB=box.querySelector('[data-x=save]');
-  let CANDS=[],SEL=-1,KEY='',BUSY=false,cv=null;
+  let CANDS=[],SEL=-1,KEY='',BUSY=false,cv=null,GEN=0;
   const f1=t=>{t=Math.max(0,t);return Math.floor(t/60)+':'+(t%60).toFixed(1).padStart(4,'0')};
   const srcOf=()=>{const s=v.currentSrc||v.src;if(!s)return '';if(/^file:/i.test(s)&&window.__viaBridge){const b=window.__viaBridge(s);if(b)return b}return s};
   function vid(){if(!cv){cv=document.createElement('video');cv.muted=true;cv.playsInline=true;cv.preload='auto';cv.crossOrigin='anonymous';cv.style.display='none';document.body.appendChild(cv)}
@@ -4201,17 +4266,18 @@ body:has(.mutb.vis) .sndhint{display:none!important}
   async function scan(){
     if(!hasVideo||!(v.currentSrc||v.src)){toast('等第一版预览出来再挑封面');return}
     const key=srcOf()+'|'+(v.style.filter||'');if(key===KEY&&CANDS.length){draw();return}
+    const my=++GEN;   // 关掉再开会开新一轮：旧那轮看到代号不同就退出，不抢同一个影片
     BUSY=true;box.classList.add('busy');gr.innerHTML='<div class="ld">AI 正在一格一格看画面…<i><b></b></i><small>不会动到你的片子</small></div>';const bar=gr.querySelector('.ld b');big.style.visibility='hidden';bigT.style.display='none';saveB.classList.add('off');
     try{const x=vid();await ready(x);const D=x.duration&&isFinite(x.duration)?x.duration:v.duration;if(!(D>0))throw new Error('dur');
       const N=Math.max(8,Math.min(24,Math.round(D*1.2))),A=[];
-      for(let k=0;k<N;k++){const t=Math.min(D-.15,.3+(D-.6)*(k+.5)/N);await seek(x,t);if(!box.classList.contains('on'))throw new Error('closed');
+      for(let k=0;k<N;k++){const t=Math.min(D-.15,.3+(D-.6)*(k+.5)/N);await seek(x,t);if(!box.classList.contains('on')||my!==GEN)throw new Error('closed');
         const [w,h]=shot(x,90);let s,Y0;try{s=score(w,h);Y0=sx.getImageData(0,0,w,h).data}catch(e){throw new Error('taint')}
         const p=shot(x,240);const u=sc.toDataURL('image/jpeg',.82);
         /* 人在晃吗：再看 0.1 秒后的那一格，差越多 = 动得越大（手挥到糊的、转头的会被扣分） */
-        await seek(x,Math.min(D-.05,t+.1));shot(x,90);const Y1=sx.getImageData(0,0,w,h).data;let mv=0;for(let i=0;i<Y0.length;i+=4)mv+=Math.abs(Y0[i+1]-Y1[i+1]);mv/=Y0.length/4*255;s-=mv*14;A.push({t:+t.toFixed(2),s,mv,u,ai:1});bar.style.width=Math.round((k+1)/N*100)+'%'}
+        await seek(x,Math.min(D-.05,t+.1));if(my!==GEN)throw new Error('closed');shot(x,90);const Y1=sx.getImageData(0,0,w,h).data;let mv=0;for(let i=0;i<Y0.length;i+=4)mv+=Math.abs(Y0[i+1]-Y1[i+1]);mv/=Y0.length/4*255;s-=mv*14;A.push({t:+t.toFixed(2),s,mv,u,ai:1});bar.style.width=Math.round((k+1)/N*100)+'%'}
       A.sort((a,b)=>b.s-a.s);const gap=Math.max(.8,D/14),P=[];for(const c of A){if(P.every(p=>Math.abs(p.t-c.t)>=gap))P.push(c);if(P.length>=6)break}
       CANDS=P;SEL=0;KEY=key;BUSY=false;box.classList.remove('busy');draw();if(P[0]){v.pause();seekTo(P[0].t)}}
-    catch(e){BUSY=false;box.classList.remove('busy');if(e.message=='closed')return;CANDS=[];SEL=-1;
+    catch(e){if(my!==GEN)return;BUSY=false;box.classList.remove('busy');if(e.message=='closed')return;CANDS=[];SEL=-1;
       gr.innerHTML='<div class="ld">'+(e.message=='taint'?'这个版本读不到画面<br><small>请从 /longge-live 打开工作台再试</small>':'影片还没准备好，等一下再按一次')+'</div>'}}
   async function useNow(){if(!hasVideo){toast('等第一版预览出来再挑封面');return}if(BUSY)return;
     const t=+v.currentTime.toFixed(2);try{const x=vid();await ready(x);await seek(x,t);shot(x,240);const u=sc.toDataURL('image/jpeg',.82);
@@ -4334,7 +4400,7 @@ body:has(.dfp.on) .toast2{position:fixed;z-index:9991}
     const pv=PREV&&PREV!==CURP&&LIST.find(p=>p.dir===PREV);bk.classList.toggle('on',!!pv);if(pv)bk.textContent='↩ 回到上一支：'+pv.name}
   function open(why){box.classList.add('on');btn.classList.add('on');dfb.classList.add('on');say(why||'',false,true);if(!linked())say(NOLINK,true);draw();ASKT=Date.now();send({projop:'list'});setTimeout(()=>{if(box.classList.contains('on')&&!q.value)q.blur()},0)}
   function close(){box.classList.remove('on');btn.classList.remove('on');dfb.classList.remove('on')}
-  async function go(dir){if(!dir||dir===CURP||WANT)return;WANT=dir;go.asked=dir;WT=Date.now();draw();
+  async function go(dir){if(!dir||dir===CURP)return;if(WANT){if(dir!==WANT)toast('还在换到刚才点的那支，等它换好再点');return}WANT=dir;go.asked=dir;WT=Date.now();draw();
     if(AIST=='busy')toast('AI 还在剪现在这支，不会停；换回来就看得到进度');
     if(!(await send({projop:'switch',dir}))){WANT='';draw();return}
     setTimeout(()=>{if(WANT===dir&&Date.now()-WT>=19000){WANT='';draw();toast('换不过去，等一下再试一次')}},20000)}
@@ -4350,7 +4416,8 @@ body:has(.dfp.on) .toast2{position:fixed;z-index:9991}
     if(p&&p!==CURP){if(CURP){PREV=CURP;clearBin();try{setZoom(1);lanes.scrollLeft=0}catch(e){}}CURP=p;btn.querySelector('b').textContent=nm(p);btn.title='现在在剪：'+nm(p)+' · 点一下打开草稿，换到别支';
       if(WANT===p||go.asked===p){WANT='';go.asked='';close();toast('换到「'+nm(p)+'」了')}else if(box.classList.contains('on')&&AUTOOPEN)close();draw()}
     for(const e of d.events||[]){if(e.type=='ai')AIST=e.state;if(e.type=='projects'&&e.t&&e.t>LT){LT=e.t;LIST=e.list||[];
-      if(e.wait)say(e.wait);else if(msg.classList.contains('on')&&!msg.classList.contains('bad')&&!STICKY)say('');
+      if(e.wait){say(e.wait);if(WANT){const w=WANT;WT=Date.now();   // 后台还在等草稿出完（最多 5 分钟）：别 20 秒就说换不过去
+          setTimeout(()=>{if(WANT===w&&Date.now()-WT>=300000){WANT='';draw();toast('换不过去，等一下再试一次')}},305000)}}else if(msg.classList.contains('on')&&!msg.classList.contains('bad')&&!STICKY)say('');
       if(e.fail){WANT='';toast(e.fail);say(e.fail,true)}draw()}}
     return _L(d)};
   /* 打开工作台、还没有在剪的影片：自动打开草稿（像剪映一打开就是草稿页）；正在开新片就不打扰 */
@@ -4404,7 +4471,7 @@ body:has(.dfp.on) .toast2{position:fixed;z-index:9991}
     pp.innerHTML=v.paused?PLAY:PAUSE;mu.innerHTML=v.muted?MUTED:SOUND;mu.title=v.muted?'打开声音（M）':'关掉声音（M）';tm.textContent=m1(t)+' / '+m1(d);fill.style.width=(p*100)+'%';dot.style.left=(p*100)+'%'}
   ['timeupdate','play','pause','seeked','loadedmetadata','volumechange'].forEach(k=>v.addEventListener(k,draw));
   let idle=0;function wake(){fr.classList.remove('fsidle');clearTimeout(idle);idle=setTimeout(()=>{if(isFs()&&!v.paused){if(bar.matches(':hover')){wake();return}fr.classList.add('fsidle')}},2500)}
-  async function enter(){if(!hasVideo||!(v.currentSrc||v.src)){toast('等第一版预览出来再全屏看');return}
+  async function enter(){if(!hasVideo||!(v.currentSrc||v.src||(window.__lv&&__lv.on))){toast('等第一版预览出来再全屏看');return}   /* 即时画面开着就能全屏（草稿可能正在重新载入，例如刚切换影片）*/
     if(v.videoWidth)fr.style.setProperty('--far',v.videoWidth+'/'+v.videoHeight);
     /* 浏览器不让全屏（例如嵌在别的视窗里）→ 铺满整个工作台视窗 */
     /* 有些视窗对全屏请求一直不回应 → 最多等 0.6 秒，没进去就改成铺满 */
@@ -4649,18 +4716,19 @@ body:has(.mcnt.on) .kwbar{visibility:hidden!important}
       if(MS.size===1){const one=[...MS][0];MS.clear();select(one)}else if(MS.size>1){select([...MS].pop());snd&&snd.kick&&snd.kick(1.3,.4);toast(`选了 ${MS.size} 个 · 按 Delete 一起删 · 拖其中一个会一起移动 · Esc 取消`)}
       draw();return}
     if(G){const moved=typeof ed!='undefined'&&ed&&ed.moved&&ed.mode=='m',list=G.list;G=null;
-      if(moved){setTimeout(()=>{for(const g of list){if(Math.abs(g.a.s-g.s0)<.005)continue;const x=getEdit(g.a);x.n.s=g.a.s;x.n.e=g.a.e;dropIfSame(x);refreshEdit(g.a)}
-        listMarks();updCount();draw()},0)}}},true);
+      // 同步先记好其他几个的改动，赶在主角那边 updCount 之前，整次拖动才只算一步撤销
+      if(moved){for(const g of list){if(Math.abs(g.a.s-g.s0)<.005)continue;const x=getEdit(g.a);x.n.s=g.a.s;x.n.e=g.a.e;dropIfSame(x);refreshEdit(g.a)}
+        setTimeout(()=>{listMarks();updCount();draw()},0)}}},true);
   // 2) Delete：一起删（再按一次一起改回来）；Esc：取消多选
   addEventListener('keydown',e=>{if(/TEXTAREA|INPUT|SELECT/.test(e.target.tagName)||e.target.isContentEditable)return;
     if(e.key=='Escape'&&MS.size>1){clear();return}
     if((e.key=='Delete'||e.key=='Backspace')&&MS.size>1){e.preventDefault();e.stopImmediatePropagation();
       const L=[...MS].filter(a=>a.el.isConnected),olds=L.filter(a=>!a.isNew),news=L.filter(a=>a.isNew);
       const allDel=olds.length&&olds.every(a=>{const x=EDITS.find(y=>y.it===a&&!y.sent);return x&&x.del});
-      news.forEach(a=>{MS.delete(a);dropNew(a)});
+      RESTORING=true;try{news.forEach(a=>{MS.delete(a);dropNew(a)})}finally{RESTORING=false}   // 中间不记步骤，下面 updCount 一次记成一步
       olds.forEach(a=>{const x=getEdit(a);x.del=!allDel;dropIfSame(x);refreshEdit(a)});
       listMarks();updCount();snd&&snd.pop&&snd.pop(.8);draw();
-      toast(allDel?`${olds.length} 个都改回来了`:`${L.length} 个一起标成删除 · 再按 Delete 一起改回来`)}},true);
+      toast(allDel?`${olds.length} 个都改回来了`:`${L.length} 个一起标成删除 · `+(news.length?'⌘Z 可以撤销':'再按 Delete 一起改回来'))}},true);
   // 剪辑表重读后，选中的东西可能已经换掉了
   const _hM=handle;handle=function(ev){const r=_hM(ev);if(['reset','applied','cap','seg'].includes(ev.type)){[...MS].forEach(a=>{if(!a.el.isConnected)MS.delete(a)});draw()}return r};
   window.__msel={get list(){return [...MS]},clear,add(it){add(it);draw()}};
@@ -5017,7 +5085,7 @@ body:has(.mcnt.on) .kwbar{visibility:hidden!important}
   if(typeof snapPts!='function'||typeof pausesNow!='function')return;
   let CACHE=null,CKEY='';
   function voicePts(){
-    const key=(typeof segLive=='function'?segLive().map(a=>a.s.toFixed(2)+a.e.toFixed(2)).join(','):'')+'|'+DUR;
+    const key=(typeof segLive=='function'?segLive().map(a=>a.s.toFixed(2)+a.e.toFixed(2)).join(','):'')+'|'+DUR+'|'+(typeof WAVES=='object'?Object.keys(WAVES).length:0);   // 又载好一段波形就重算
     if(CACHE&&CKEY===key)return CACHE;
     const keep=PZ_MIN;let P=[];
     try{PZ_MIN=.1;const L=pausesNow();
@@ -5082,11 +5150,12 @@ body:has(.mcnt.on) .kwbar{visibility:hidden!important}
   let told=false;
   lanes.addEventListener('wheel',e=>{
     if(e.ctrlKey||e.metaKey||e.altKey)return;
+    if(e.shiftKey){const tl=lanes.closest('.tl');if(tl&&tl.scrollHeight-tl.clientHeight>1){const k=e.deltaMode==1?40:e.deltaMode==2?tl.clientHeight:1;e.preventDefault();tl.scrollTop+=(Math.abs(e.deltaY)>=Math.abs(e.deltaX)?e.deltaY:e.deltaX)*k}return}   // Shift+滚轮：轨道叠很多排时上下捲
     if(lanes.scrollWidth-lanes.clientWidth<2)return;            // 没放大：整条都看得到，不用捲
     if(Math.abs(e.deltaX)>=Math.abs(e.deltaY))return;            // 触控板左右滑：浏览器自己会捲
     const k=e.deltaMode==1?40:e.deltaMode==2?lanes.clientWidth:1;
     e.preventDefault();lanes.scrollLeft+=e.deltaY*k;
-    if(!told&&!localStorage.getItem('longge_wheelTold')){told=true;try{localStorage.setItem('longge_wheelTold','1')}catch(_){};toast('滚轮可以左右捲时间轴 · 按住 '+(/Mac/i.test(navigator.platform)?'⌘':'Ctrl')+' 滚是放大缩小')}
+    if(!told&&!localStorage.getItem('longge_wheelTold')){told=true;try{localStorage.setItem('longge_wheelTold','1')}catch(_){};toast('滚轮可以左右捲时间轴 · 按住 Shift 滚是上下捲 · 按住 '+(/Mac/i.test(navigator.platform)?'⌘':'Ctrl')+' 滚是放大缩小')}
   },{passive:false});
 })();
 </script>
@@ -5299,9 +5368,11 @@ body:has(.frame.lvon) .rawtag{display:none!important}
     pause:{value:()=>{if(PLAY){PLAY=false;A.pause();B.pause();fire('pause')}}},
     requestVideoFrameCallback:{value:cb=>requestAnimationFrame(n=>cb(n,{mediaTime:T,presentedFrames:0,width:v.videoWidth,height:v.videoHeight}))}};
   function seek(t){T=Math.max(0,Math.min(t,Math.max(dur(),(DUR||0)/1.04)));   /* 片段还在载入时 dur 会暂时变短：不要因此把跳的位置夹回去 */show(false);fire('seeking');fire('timeupdate');setTimeout(()=>fire('seeked'),0)}
+  let OWN=null;
   function enable(){if(ON)return;
     let t0=0,wasPlay=false;try{if(v.getAttribute('src')&&RD('readyState').get.call(v)>0){t0=realGet('currentTime');wasPlay=!RD('paused').get.call(v)}MUTED=realGet('muted');VOL=realGet('volume');RATE=realGet('playbackRate')||1}catch(e){}
     try{HTMLMediaElement.prototype.pause.call(v)}catch(e){}
+    OWN={};for(const k in DEFS){const d=Object.getOwnPropertyDescriptor(v,k);if(d)OWN[k]=d}   // 先存下 v 自己装过的（第三十四批的 currentTime/play/pause），关掉时装回去
     for(const k in DEFS)Object.defineProperty(v,k,{configurable:true,...DEFS[k]});
     A.muted=B.muted=MUTED;A.volume=B.volume=VOL;A.playbackRate=B.playbackRate=RATE;
     ON=true;T=Math.min(t0,dur());PLAY=wasPlay;last=performance.now();actSeg=null;fr.classList.add('lvon');
@@ -5310,7 +5381,7 @@ body:has(.frame.lvon) .rawtag{display:none!important}
     tag.classList.remove('dim');clearTimeout(enable.t);enable.t=setTimeout(()=>tag.classList.add('dim'),6000);
     show(false);fire('timeupdate');window.__gradeApply&&__gradeApply()}
   function disable(){if(!ON)return;const t=T,p=PLAY;ON=false;PLAY=false;
-    for(const k in DEFS)delete v[k];
+    for(const k in DEFS){if(OWN&&OWN[k])Object.defineProperty(v,k,OWN[k]);else delete v[k]}
     A.pause();B.pause();fr.classList.remove('lvon');msg.classList.remove('on');
     if(SETHV&&!v.getAttribute('src')){hasVideo=false;SETHV=false}
     if(v.getAttribute('src')){const go=()=>{try{v.currentTime=Math.min(t,Math.max(0,(v.duration||t)-.05))}catch(e){}if(p)v.play().catch(()=>{})};v.readyState>0?go():v.addEventListener('loadedmetadata',go,{once:true})}
@@ -5386,7 +5457,8 @@ body:has(.frame.lvon) .rawtag{display:none!important}
       try{HTMLMediaElement.prototype.pause.call(v)}catch(e){}return r}
     const r=_h(ev);
     if(ev.type=='seg'){const it=ALL.filter(a=>a.lane=='lv').pop();if(it){it.url=ev.url||'';it.fp=ev.fp||''}}
-    if(ev.type=='liveproxy'&&ev.path&&ev.url){PROXY[ev.path]=ev.url;for(const k in BAD)if(BAD[k]==2)delete BAD[k];actSeg=null}
+    if(ev.type=='liveproxy'&&ev.path&&ev.url){PROXY[ev.path]=ev.url;for(const k in BAD)if(BAD[k]==2&&PATH[k]===ev.path)delete BAD[k];actSeg=null}   // 只清转好的那个档
+    if(ev.type=='proxy'&&ev.kind==='live'&&ev.state=='fail'){for(const k in BAD)if(BAD[k]==2&&(!ev.path||PATH[k]===ev.path))BAD[k]=1;actSeg=null}   // 即时画面的代理档转失败：只改那个档显示「播不出来」（旧版插件没带 path 才全部改）
     if(ev.type=='reset'&&ON)actSeg=null;
     if((ev.type=='reset'&&(ev.lanes||[]).includes('lv'))||ev.type=='seg')window.__lvLoadT=performance.now();
     return r};
@@ -5465,6 +5537,7 @@ body:has(.frame.lvon) .rawtag{display:none!important}
     if(SEL&&!on.has(SEL)&&!DR)SEL=null}
   (function loop(){requestAnimationFrame(loop);try{draw()}catch(e){}})();
   function down(e,id,el){if(e.button!==0)return;e.preventDefault();e.stopPropagation();
+    if(DR&&DR.keys){clearTimeout(nT);const k=DR;DR=null;commit(k.id,k.p)}   // 方向键微调还没送出：先记下，再开始拖
     if(!v.paused)v.pause();SEL=id;const b=BIG.find(x=>x.id===id);if(!b)return;
     const R=ov.getBoundingClientRect(),p={...posOf(b)},h=e.target.classList.contains('h');
     const cx=R.left+p.x*R.width,cy=R.top+p.y*R.height;
@@ -5487,7 +5560,7 @@ body:has(.frame.lvon) .rawtag{display:none!important}
     if(AUTO_ON&&BRIDGE&&AUTO_OK)autoKick();
     else{const note=`大字「${b.label}」（id ${id}）：我在画面上拖好了，移到画面横 ${Math.round(q.x*100)}%、高 ${Math.round(q.y*100)}%，大小 ×${q.s}。请把 layout.json 的 big 里 id 是 "${id}" 那一组的 x、y、s 改成 ${JSON.stringify(q)}（其他栏位不动），再出一版草稿。`;
       MARKS=MARKS.filter(m=>!(m.bigid===id&&!m.sent));const mid=MARKS.reduce((a,m)=>Math.max(a,m.id),0)+1;MARKS.push({id:mid,t:b.t0,note,ctx:ctxAt(b.t0),pv:pvName(),sent:false,bigid:id});MARKS.sort((a,b)=>a.t-b.t);saveMarks();updCount();toast('自动改没开：已写成一条修改，按「⚡ 交给 AI 改」')}}
-  fr.addEventListener('pointerdown',e=>{if(!e.target.closest||!e.target.closest('.bgx'))SEL=null});
+  document.addEventListener('pointerdown',e=>{if(!e.target.closest||!e.target.closest('.bgx,.pzbar [data-z]'))SEL=null},true);   // 点时间轴等别处也取消，←/→ 才会回去逐帧走
   let nT=0;
   window.addEventListener('keydown',e=>{if(!SEL)return;if(/INPUT|TEXTAREA/.test((document.activeElement||{}).tagName||''))return;
     if(e.key=='Escape'){SEL=null;return}
@@ -5495,7 +5568,7 @@ body:has(.frame.lvon) .rawtag{display:none!important}
     const b=BIG.find(x=>x.id===SEL);if(!b)return;
     e.preventDefault();e.stopImmediatePropagation();const st=e.shiftKey?.02:.004;
     const p={...(DR&&DR.keys?DR.p:posOf(b))};p.x=r4(Math.max(0,Math.min(1,p.x+d[0]*st)));p.y=r4(Math.max(0,Math.min(1,p.y+d[1]*st)));
-    DR={id:SEL,p,keys:true};clearTimeout(nT);nT=setTimeout(()=>{const q=DR&&DR.keys?DR:null;DR=null;if(q)commit(q.id,q.p)},700)},true);
+    const k=DR={id:SEL,p,keys:true};clearTimeout(nT);nT=setTimeout(()=>{if(DR===k)DR=null;commit(k.id,k.p)},700)},true);   // 只清自己这次的 DR，别把滑鼠拖动清掉
   /* 跟其他改动一起送给插件：只送改过的那几组的 id、x、y、s */
   const _ap=autoPayload;autoPayload=function(){const P=_ap();
     if(DIRTY){P.big=Object.keys(PEND).map(id=>({id,...PEND[id]}));Object.assign(SENT,PEND);PEND={};BSEQ=P.seq;DIRTY=false}return P};
@@ -5506,7 +5579,7 @@ body:has(.frame.lvon) .rawtag{display:none!important}
       for(const id of Object.keys(SENT)){const b=BIG.find(x=>x.id===id),q=SENT[id];if(!b||Math.abs(b.x-q.x)<1e-3&&Math.abs(b.y-q.y)<1e-3&&Math.abs((b.s||1)-q.s)<1e-3)delete SENT[id]}
       for(const id of Object.keys(PEND))if(!BIG.some(x=>x.id===id))delete PEND[id];
       return}
-    if(ev.type=='auto'&&BSEQ&&ev.seq==BSEQ){if(ev.state=='fail'){Object.assign(PEND,SENT);SENT={};DIRTY=Object.keys(PEND).length>0;BSEQ=0}else if(ev.state=="done"){BSEQ=0;setTimeout(()=>{SENT={}},60000)}}
+    if(ev.type=='auto'&&BSEQ&&(ev.seq==BSEQ||!ev.seq&&ev.state!='done')){if(ev.state=='fail'||ev.state=='none'){Object.assign(PEND,SENT);SENT={};DIRTY=Object.keys(PEND).length>0;BSEQ=0}else if(ev.state=="done"){BSEQ=0;setTimeout(()=>{SENT={}},60000)}}   // 不带 seq 的 fail、none 也算没写进去
     return _h(ev)};
   window.__BIG=()=>({BIG,PEND,SENT,DIRTY,SEL});   // 测试用
   window.__BIGQ={n:()=>Object.keys(PEND).filter(id=>{const b=BIG.find(x=>x.id===id);return b&&!SENT[id]}).length,arm:()=>{if(Object.keys(PEND).length)DIRTY=true},clear:()=>{PEND={}}};
@@ -5639,9 +5712,9 @@ body:has(.frame.lvon) .rawtag{display:none!important}
     const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[ev.key];if(!d)return;
     const e=all().find(x=>x.id===SEL);if(!e)return;ev.preventDefault();ev.stopImmediatePropagation();
     const st=ev.shiftKey?.02:.004,p={...cur(e)};p.x=r4(p.x+d[0]*st);p.y=r4(p.y+d[1]*st);toLive();put(SEL,p)},true);
-  fr.addEventListener('pointerdown',ev=>{if(!ev.target.closest||!ev.target.closest('.elx,.elbar'))SEL=null});
+  document.addEventListener('pointerdown',ev=>{if(!ev.target.closest||!ev.target.closest('.elx,.elbar,.pzbar [data-z]'))SEL=null},true);   // 点时间轴等别处也取消，←/→、Delete 才不会被元素抢走
   /* 按了「一键修改」才跟其他改动一起送给插件 */
-  const _ap=autoPayload;autoPayload=function(){const P=_ap();if(GO){P.els=payload();SENT={seq:P.seq,PEND,ADDS};GO=false}return P};
+  const _ap=autoPayload;autoPayload=function(){const P=_ap();if(GO){P.els=payload();const s=SENT={seq:P.seq,PEND,ADDS};GO=false;setTimeout(()=>{if(SENT===s){SENT=null;toast('等太久没回应：元素位置可以再按一次一键修改')}},300000)}return P};   // 保底：5 分钟没回应就放开
   const _aw=autoWanted;autoWanted=function(){return _aw()||GO};
   const _h=handle;handle=function(ev){
     if(ev.type=='els'){ELS=(Array.isArray(ev.list)?ev.list:[]).map(e=>({...e}));
@@ -5649,8 +5722,8 @@ body:has(.frame.lvon) .rawtag{display:none!important}
       ADDS=ADDS.filter(a=>!ELS.some(x=>x.id===a.id)&&ELS.some(x=>x.id===a.from));
       for(const id of Object.keys(PEND)){const e=ELS.find(x=>x.id===id);if(e&&!changed(e))delete PEND[id]}
       return}
-    if(ev.type=='auto'&&SENT&&ev.seq==SENT.seq){
-      if(ev.state=='fail'){SENT=null;toast('元素位置没写进去：'+(ev.msg||'请看上面的提示'))}
+    if(ev.type=='auto'&&SENT&&(ev.seq==SENT.seq||!ev.seq&&ev.state!='done')){   // 不带 seq 的 fail、none 也要放开
+      if(ev.state=='fail'||ev.state=='none'){SENT=null;toast('元素位置没写进去：'+(ev.msg||'请看上面的提示'))}
       else if(ev.state=='done'){SENT=null;HIST=[];
         for(const id of Object.keys(PEND)){const e=ELS.find(x=>x.id===id);if(!e||!changed(e))delete PEND[id]}
         ADDS=ADDS.filter(a=>!ELS.some(x=>x.id===a.id))}}
@@ -5666,6 +5739,7 @@ body:has(.frame.lvon) .rawtag{display:none!important}
   async function go(){if(b.classList.contains('run'))return;
     if(!BRIDGE){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return}
     /* 还没套用的改动先套用，草稿才会是最新的 */
+    if(!(typeof AUTO_INFLIGHT!='undefined'&&AUTO_INFLIGHT)&&EDITS.some(x=>!x.sent&&!x.left)&&!(typeof AUTO_ON!='undefined'&&AUTO_ON&&AUTO_OK)){toast('改动还没套用：先按一键修改或打开自动改');return}   // 自动改关着不会套用，别空等
     if((typeof AUTO_INFLIGHT!='undefined'&&AUTO_INFLIGHT)||EDITS.some(x=>!x.sent&&!x.left)){lab('先套用改动…');b.classList.add('run');if(typeof AUTO_ON!='undefined'&&AUTO_ON)autoKick();
       for(let i=0;i<300&&((typeof AUTO_INFLIGHT!='undefined'&&AUTO_INFLIGHT)||EDITS.some(x=>!x.sent&&!x.left));i++)await new Promise(r=>setTimeout(r,400));
       b.classList.remove('run');lab('✂ 剪映');if(EDITS.some(x=>!x.sent&&!x.left)){toast('改动还没套用：先按一键修改');return}}
@@ -5807,8 +5881,8 @@ body.rp1 .capov,body.rp1 .elov,body.rp2 .elov{visibility:hidden!important}
   let MARK=[],until=0;
   function find(c){const out=[];
     (c.segs||[]).forEach(id=>document.querySelectorAll('#lv .it.seg').forEach(el=>{const sp=el.querySelector('span');if(sp&&sp.textContent===String(id))out.push(el)}));
-    if(c.caps&&c.caps.length){const L=[...document.querySelectorAll('#lc .it')];c.caps.forEach(i=>L[i]&&out.push(L[i]))}
-    if(c.sfs&&c.sfs.length){const L=[...document.querySelectorAll('#ls .it')];c.sfs.forEach(i=>L[i]&&out.push(L[i]))}
+    if(c.caps&&c.caps.length){const L=[...document.querySelectorAll('#lc .it:not(.isnew)')];c.caps.forEach(i=>L[i]&&out.push(L[i]))}
+    if(c.sfs&&c.sfs.length){const L=[...document.querySelectorAll('#ls .it:not(.isnew)')];c.sfs.forEach(i=>L[i]&&out.push(L[i]))}
     (c.els||[]).forEach(id=>document.querySelectorAll('.elx').forEach(el=>{if(el.dataset.id===String(id))out.push(el)}));
     return out}
   function paint(){if(performance.now()>until){document.querySelectorAll('.aichg').forEach(e=>e.classList.remove('aichg'));MARK=[];return}

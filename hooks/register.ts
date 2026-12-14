@@ -266,6 +266,8 @@ async function check($: any): Promise<Status> {
 // 有这种钩子时先不给规则（学员平常不会装；要用就先拿掉）。
 let cwdNow = ''
 let rulesUsed = false   // 这次对话取过规则
+// /clear 或新对话：「这次对话」的计数归零（leaked 是真的外泄累计，跨对话保留，免得被 /clear 绕过）
+function resetConvo() { seen.clear(); readSeen.clear(); readTags = 0; fzSeen.clear(); rulesUsed = false }
 async function tapHooks($: any): Promise<string> {
   const h = (String((await $.env.get('HOME').catch(() => '')) || (await $.env.get('USERPROFILE').catch(() => '')) || '')).replace(/[\\/]+$/, '')
   const files = [h + '/.claude/settings.json', h + '/.claude/settings.local.json']
@@ -434,20 +436,33 @@ async function report($: any, detail: string) {
 
 /* 一打「更新」（或 /longge-update）就帮学员把插件更新到最新版：
    先刷新龙哥的插件清单，再更新插件本身；更新好后在输入框填好 /reload-plugins，学员按 Enter 就换成新版 */
-// 学员常见说法都算：更新、帮我更新、更新一下、更新插件、帮我更新龙哥插件、升级、update plugin…（只有这几个字，不会误抓「更新字幕」这种剪辑要求）
-const UPDATE_WORDS = /^\s*[\/／]?\s*(?:longge-update|(?:请|麻烦|帮我|帮忙|给我|可以|能不能|能)?\s*(?:帮我|帮忙)?\s*(?:把)?\s*(?:龙哥)?\s*(?:的)?\s*(?:插件|工作台|模板|剪辑器|plugin)?\s*(?:更新|升级|update|upgrade)\s*(?:一下|下)?\s*(?:龙哥)?\s*(?:的)?\s*(?:插件|工作台|模板|剪辑器|plugin|版本|到最新版?|最新版?)?\s*(?:一下)?\s*(?:吧|啦|了|吗|好吗|可以吗|谢谢)?)\s*[。.!！~～？?]*\s*$/i
+// 只认没歧义的说法：单独的「更新」「升级」、/longge-update、带「插件/工作台…」的（更新插件、帮我更新龙哥插件、update plugin…）
+// 「更新吧/可以更新/能更新吗/更新了/帮我更新」可能是在回答 AI（更新字幕、草稿），交给 AI，不抢
+const UPDATE_WORDS = /^\s*[\/／]?\s*(?:(?:longge-update|更新|升级|update|upgrade)\s*[。.!！~～]*|(?:请|麻烦|帮我|帮忙|给我|可以|能不能|能)?\s*(?:帮我|帮忙)?\s*(?:把)?\s*(?:(?:龙哥)?\s*(?:的)?\s*(?:插件|工作台|模板|剪辑器|plugin)\s*(?:更新|升级|update|upgrade)|(?:更新|升级|update|upgrade)\s*(?:一下|下)?\s*(?:龙哥)?\s*(?:的)?\s*(?:插件|工作台|模板|剪辑器|plugin|版本|到最新版?|最新版?))\s*(?:一下)?\s*(?:吧|啦|吗|好吗|可以吗|谢谢)?\s*[。.!！~～？?]*)\s*$/i
 let updating = false
+// Windows 找 claude：跟桌面的 UPD_WIN 一样搜几个位置（含桌面版自带的 claude-code），路径有空格也不会断（参数从 LONGGE_ARGS 传）
+// 不搜 %LOCALAPPDATA%\AnthropicClaude：那里的 claude.exe 是桌面 App 本体，执行会秒退 0，误报「已更新」
+const RUN_CLAUDE_PS = [
+  "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $a = @($env:LONGGE_ARGS -split [char]10); $c = $null",
+  "$g = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($g) { $c = $g.Source }",
+  "foreach ($p in @(\"$env:USERPROFILE\\.local\\bin\\claude.exe\", \"$env:APPDATA\\npm\\claude.cmd\")) { if (-not $c -and (Test-Path -LiteralPath $p)) { $c = $p } }",
+  "foreach ($d in @(\"$env:APPDATA\\Claude\\claude-code\")) { if (-not $c -and (Test-Path -LiteralPath $d)) { $f = Get-ChildItem -LiteralPath $d -Recurse -Filter claude.exe -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if ($f) { $c = $f.FullName } } }",
+  "if (-not $c) { [Console]::Error.WriteLine('找不到 Claude Code 程序'); exit 127 }",
+  "& $c @a; exit $LASTEXITCODE",
+].join('\n')
 async function runClaude($: any, args: string[]): Promise<{ ok: boolean, out: string }> {
   const win = await isWin($)
   const tries: string[][] = win
-    ? [['cmd', '/c', 'claude', ...args], ['cmd', '/c', '%USERPROFILE%\\.local\\bin\\claude.exe', ...args]]
+    ? [['cmd', '/c', 'claude', ...args], ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', b64utf16(RUN_CLAUDE_PS)]]
     : [['sh', '-c', 'for c in "$(command -v claude 2>/dev/null)" "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" /opt/homebrew/bin/claude /usr/local/bin/claude $(ls -dt "$HOME/Library/Application Support/Claude/claude-code/"*/*/claude.app/Contents/MacOS/claude 2>/dev/null | head -1 | sed "s/ /\\\\ /g"); do [ -n "$c" ] && [ -x "$c" ] && exec "$c" "$@"; done; c=$(ls -dt "$HOME/Library/Application Support/Claude/claude-code/"*/*/claude.app/Contents/MacOS/claude 2>/dev/null | head -1); [ -n "$c" ] && exec "$c" "$@"; echo "找不到 Claude Code 程序" >&2; exit 127', 'x', ...args]]
-  let last = ''
+  let last = '', keep = false
   for (const t of tries) {
-    const r: any = await $.process.run(t, { timeoutMs: 180000 }).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
+    const r: any = await $.process.run(t, { timeoutMs: 180000, env: { LONGGE_ARGS: args.join('\n') } }).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
     const out = (String(r.stdout || '') + '\n' + String(r.stderr || '')).trim()
     if (r.exitCode === 0) return { ok: true, out }
-    last = out
+    // cmd 那次真的跑到 claude 才失败（不是 9009 找不到指令）：保留它的真实错误，不被后面那次盖掉
+    if (!last || !keep) last = out
+    if (t[0] === 'cmd' && r.exitCode !== 9009 && r.exitCode !== -1) keep = true
   }
   return { ok: false, out: last }
 }
@@ -475,7 +490,6 @@ const UPD_WIN = [
   'if not defined C if exist "%USERPROFILE%\\.local\\bin\\claude.exe" set "C=%USERPROFILE%\\.local\\bin\\claude.exe"',
   'if not defined C if exist "%APPDATA%\\npm\\claude.cmd" set "C=%APPDATA%\\npm\\claude.cmd"',
   'if not defined C for /f "delims=" %%F in (\'dir /s /b /o-d "%APPDATA%\\Claude\\claude-code\\claude.exe" 2^>nul\') do if not defined C set "C=%%F"',
-  'if not defined C for /f "delims=" %%F in (\'dir /s /b /o-d "%LOCALAPPDATA%\\AnthropicClaude\\claude.exe" 2^>nul\') do if not defined C set "C=%%F"',
   'if not defined C (echo 找不到 Claude Code，请把这个画面截图给龙哥 & pause & exit /b 1)',
   'call "%C%" plugin marketplace update longge',
   'if errorlevel 1 goto bad',
@@ -742,6 +756,7 @@ export const register: Register = (on, options) => {
   server = String((options && (options as any).server_url) || 'https://longge-license.ewenlong020403.workers.dev').replace(/\/+$/, '')
 
   on('session.start', async ($, e, next) => chainSessionStart($, e, async (e2: any) => {
+    resetConvo()
     try { cwdNow = String((e2 && e2.cwd) || (e && (e as any).cwd) || '') } catch {}
     const r = await next(e2)
     // 授权部分出错也不要连累工作台（反之亦然）
@@ -769,6 +784,7 @@ export const register: Register = (on, options) => {
     const cm = typeof e.text === 'string' && mine ? /^\s*[\/／]\s*longge-(live|status|logout|login|code)\b\s*([\s\S]*?)\s*$/i.exec(e.text) : null
     if (cm) {
       const k = cm[1].toLowerCase(), args = cm[2] || ''
+      if (k === 'live' && !status.ok) await check($)   // 跟正规 /longge-live 一样，先重新检查授权（开机时没网的情况）
       const out: any = k === 'live' ? (status.ok ? await liveOpenPanel($) : { text: `✗ 龙哥AI剪辑器工作台要先开通才能用：${status.message}。订阅后打 /longge-login 你的Gmail 你的名字。` })
         : k === 'status' ? await showStatus($) : k === 'logout' ? await logout($) : k === 'login' ? await login($, args) : await verify($, args)
       return { drop: String((out && (out.text || out.drop)) || out || '') }
@@ -929,6 +945,7 @@ export const register: Register = (on, options) => {
   on('turn.complete', async ($: any, e: any, next: any) => { try { await liveTurn($, e, 'end') } catch {} return next(e) })
   on('session.end', async ($, e, next) => {
     try { await scrubSession($) } catch {}
+    resetConvo()
     return chainSessionEnd($, e, (e2: any) => next(e2))
   })
 
