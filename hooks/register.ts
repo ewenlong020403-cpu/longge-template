@@ -504,28 +504,46 @@ let updating = false
 // Windows 找 claude：跟桌面的 UPD_WIN 一样搜几个位置（含桌面版自带的 claude-code），路径有空格也不会断（参数从 LONGGE_ARGS 传）
 // 不搜 %LOCALAPPDATA%\AnthropicClaude：那里的 claude.exe 是桌面 App 本体，执行会秒退 0，误报「已更新」
 const RUN_CLAUDE_PS = [
-  "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $a = @($env:LONGGE_ARGS -split [char]10); $c = $null",
-  "$g = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($g) { $c = $g.Source }",
-  "foreach ($p in @(\"$env:USERPROFILE\\.local\\bin\\claude.exe\", \"$env:APPDATA\\npm\\claude.cmd\")) { if (-not $c -and (Test-Path -LiteralPath $p)) { $c = $p } }",
-  "foreach ($d in @(\"$env:APPDATA\\Claude\\claude-code\")) { if (-not $c -and (Test-Path -LiteralPath $d)) { $f = Get-ChildItem -LiteralPath $d -Recurse -Filter claude.exe -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if ($f) { $c = $f.FullName } } }",
-  "if (-not $c) { [Console]::Error.WriteLine('找不到 Claude Code 程序'); exit 127 }",
-  "& $c @a; exit $LASTEXITCODE",
+  // 关掉进度条：不然 Windows 内建 PowerShell 会在错误输出塞一大段 #< CLIXML 进度资料（学员只看到 XML）
+  "$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; $a = @($env:LONGGE_ARGS -split [char]10); $c = $null",
+  // 每个候选都先跑 --version 试一下，能用才用：旧的 claude.cmd、装一半的 claude 会只说「The system cannot find the path specified」，跳过它换下一个
+  "$cs = @(Get-Command claude -All -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $_.Source } | Where-Object { $_ -match '\\.(exe|cmd|bat)$' })",
+  "$cs += @(\"$env:USERPROFILE\\.local\\bin\\claude.exe\", \"$env:APPDATA\\npm\\claude.cmd\")",
+  "foreach ($d in @(\"$env:APPDATA\\Claude\\claude-code\")) { if (Test-Path -LiteralPath $d) { $cs += @(Get-ChildItem -LiteralPath $d -Recurse -Filter claude.exe -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName }) } }",
+  "foreach ($p in $cs) { if (-not $c -and $p -and (Test-Path -LiteralPath $p)) { try { $v = (& $p --version 2>$null | Out-String); if ($LASTEXITCODE -eq 0 -and $v -match '\\d+\\.\\d+\\.\\d+') { $c = $p } } catch {} } }",
+  "if (-not $c) { [Console]::Error.WriteLine('找不到能用的 Claude Code 程序：请把 Claude 更新到最新版再试，还是不行就联络龙哥'); exit 127 }",
+  // claude 的输出直接写成纯文字：不然 5.1 会把它的错误包进 #< CLIXML（学员看不到真正原因）；启动失败也不会误报「已更新」
+  "try { & $c @a 2>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { [Console]::Error.WriteLine($_.ToString()) } else { [Console]::Out.WriteLine([string]$_) } } } catch { [Console]::Error.WriteLine('启动 Claude Code 失败：' + $_); exit 1 }",
+  "exit $LASTEXITCODE",
 ].join('\n')
 async function runClaude($: any, args: string[]): Promise<{ ok: boolean, out: string }> {
   const win = await isWin($)
   const tries: string[][] = win
-    ? [['cmd', '/c', 'claude', ...args], ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', b64utf16(RUN_CLAUDE_PS)]]
+    ? [['cmd', '/d', '/c', 'claude', ...args], ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', b64utf16(RUN_CLAUDE_PS)]]
     : [['sh', '-c', 'for c in "$(command -v claude 2>/dev/null)" "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" /opt/homebrew/bin/claude /usr/local/bin/claude $(ls -dt "$HOME/Library/Application Support/Claude/claude-code/"*/*/claude.app/Contents/MacOS/claude 2>/dev/null | head -1 | sed "s/ /\\\\ /g"); do [ -n "$c" ] && [ -x "$c" ] && exec "$c" "$@"; done; c=$(ls -dt "$HOME/Library/Application Support/Claude/claude-code/"*/*/claude.app/Contents/MacOS/claude 2>/dev/null | head -1); [ -n "$c" ] && exec "$c" "$@"; echo "找不到 Claude Code 程序" >&2; exit 127', 'x', ...args]]
   let last = '', keep = false
   for (const t of tries) {
     const r: any = await $.process.run(t, { timeoutMs: 180000, env: { LONGGE_ARGS: args.join('\n') } }).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
-    const out = (String(r.stdout || '') + '\n' + String(r.stderr || '')).trim()
+    const out = cleanPsOut(String(r.stdout || '') + '\n' + String(r.stderr || ''))
     if (r.exitCode === 0) return { ok: true, out }
-    // cmd 那次真的跑到 claude 才失败（不是 9009 找不到指令）：保留它的真实错误，不被后面那次盖掉
-    if (!last || !keep) last = out
-    if (t[0] === 'cmd' && r.exitCode !== 9009 && r.exitCode !== -1) keep = true
+    // cmd 那次真的跑到 claude 才失败（不是 9009 找不到指令）：记住它的错误
+    if (t[0] === 'cmd') { last = out; keep = r.exitCode !== 9009 && r.exitCode !== -1; continue }
+    // PowerShell 那次会跳过坏掉的 claude、找能用的：它的错误最准，接在 cmd 的后面（学员看到的是最后一行）；它自己没跑起来（-1）就留 cmd 的
+    if (r.exitCode !== -1 || !last) last = keep ? (out ? last + '\n' + out : last) : (out || last)
   }
-  return { ok: false, out: last }
+  return { ok: false, out: last.trim() }
+}
+// PowerShell 5.1 输出被转走时会夹一段 #< CLIXML：进度资料要删（里面的 1.1.0.1 还会被当成版本号），
+// 但 <S S="Error"> 里可能是真正的错误，先抽出来还原成文字；换行统一成 \n
+function cleanPsOut(s: string): string {
+  const dec = (t: string) => t.replace(/_x([0-9A-Fa-f]{4})_/g, (_m, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
+  return s.replace(/\r\n?/g, '\n')
+    // 只在 XML 抽出来的错误里去掉 PowerShell 的装饰行（At line…、+ …、CategoryInfo），claude 自己的输出一行都不动
+    .replace(/(?:#< CLIXML\n?)?<Objs [\s\S]*?(?:<\/Objs>|$)/g, (blk) => Array.from(blk.matchAll(/<S S="Error">([\s\S]*?)<\/S>/g), (m) => dec(m[1])).join('').replace(/\r\n?/g, '\n')
+      .split('\n').filter((l) => !/^(At line:\d+ char:\d+|\+ .*|\s+\+ (CategoryInfo|FullyQualifiedErrorId).*)$/.test(l)).join('\n'))
+    .replace(/#< CLIXML\n?/g, '')
+    .trim()
 }
 /* 桌面放一个「更新龙哥插件」：学员双击就更新（不用开终端机打指令）。
    插件本身坏掉、打「更新」没反应时也能用 —— 它是独立的小档案，不靠插件跑。 */
@@ -547,17 +565,20 @@ echo ""; read -k1 "?按任意键关闭这个视窗"
 `
 const UPD_WIN = [
   '@echo off', 'chcp 65001 >nul', 'title 更新龙哥插件', 'echo 正在更新龙哥插件，请等一下...', 'echo.', 'set "C="',
-  'where claude >nul 2>nul && set "C=claude"',
-  'if not defined C if exist "%USERPROFILE%\\.local\\bin\\claude.exe" set "C=%USERPROFILE%\\.local\\bin\\claude.exe"',
-  'if not defined C if exist "%APPDATA%\\npm\\claude.cmd" set "C=%APPDATA%\\npm\\claude.cmd"',
-  'if not defined C for /f "delims=" %%F in (\'dir /s /b /o-d "%APPDATA%\\Claude\\claude-code\\claude.exe" 2^>nul\') do if not defined C set "C=%%F"',
-  'if not defined C (echo 找不到 Claude Code，请把这个画面截图给龙哥 & pause & exit /b 1)',
+  // 每个候选先试 --version，能用才用（旧的 claude.cmd、装一半的 claude 会报「找不到路径」）
+  'for /f "delims=" %%F in (\'where claude 2^>nul\') do if not defined C call :try "%%F"',
+  'if not defined C call :try "%USERPROFILE%\\.local\\bin\\claude.exe"',
+  'if not defined C call :try "%APPDATA%\\npm\\claude.cmd"',
+  'if not defined C for /f "delims=" %%F in (\'dir /s /b /o-d "%APPDATA%\\Claude\\claude-code\\claude.exe" 2^>nul\') do if not defined C call :try "%%F"',
+  'if not defined C (echo 找不到能用的 Claude Code：请把 Claude 更新到最新版，还是不行就把这个画面截图给龙哥 & pause & exit /b 1)',
   'call "%C%" plugin marketplace update longge',
   'if errorlevel 1 goto bad',
   'call "%C%" plugin update longge-template@longge',
   'if errorlevel 1 goto bad',
   'echo.', 'echo 更新好了！请把 Claude（Claude Code）完全关掉，再重新打开。', 'echo.', 'pause', 'exit /b 0',
-  ':bad', 'echo.', 'echo 更新没成功，请把这个画面截图给龙哥。', 'echo.', 'pause', 'exit /b 1', '',
+  ':bad', 'echo.', 'echo 更新没成功，请把这个画面截图给龙哥。', 'echo.', 'pause', 'exit /b 1',
+  ':try', 'if /i not "%~x1"==".exe" if /i not "%~x1"==".cmd" if /i not "%~x1"==".bat" exit /b 0', 'if not exist "%~1" exit /b 0',
+  'call "%~1" --version >nul 2>nul', 'if errorlevel 1 echo 跳过不能用的 Claude："%~1"& exit /b 0', 'set "C=%~1"', 'exit /b 0', '',
 ].join('\r\n')
 async function ensureUpdater($: any) {
   const win = await isWin($)
