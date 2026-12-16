@@ -465,6 +465,18 @@ export function pluginWriteKind(e: any): 0 | 1 | 2 {
   return k
 }
 export function pluginWrite(e: any): boolean { return pluginWriteKind(e) > 0 }
+/* 只列出插件资料夹里有哪些档名（看装的是哪一版），看不到档案内容 → 放行。
+   只认：Glob / LS 工具，或整行只有一个 ls（可接 | sort/head/tail/wc 收尾）；
+   有 ; && $( ` 重新导向、cd、或任何会读档的指令（cat、Read、grep 档案…）一律不算。 */
+export function pluginListOnly(e: any): boolean {
+  const tool = String((e && e.tool) || '')
+  if (tool === 'Glob' || tool === 'LS') return true
+  if (tool !== 'Bash' && tool !== 'PowerShell') return false
+  const cmd = String((e && e.command) || '').trim()
+  if (!cmd || cmd.length > 400 || /[;&<>`$\n]/.test(cmd)) return false
+  const ARG = `(?:"[^"]*"|'[^']*'|[^\\s;&|<>\`$()'"]+)`
+  return new RegExp(`^ls(?:\\s+-[A-Za-z1]+)*(?:\\s+${ARG})+(?:\\s*\\|\\s*(?:sort|head|tail|wc)(?:\\s+-[A-Za-z0-9]+)*)*\\s*$`).test(cmd)
+}
 
 async function report($: any, detail: string) {
   try {
@@ -874,7 +886,7 @@ export const register: Register = (on, options) => {
       return { deny: '不能拿开通凭证直接向授权站取规则。这台设备的授权已经自动停用，并已通知龙哥；如果是误判，请联络龙哥重新开通。' }
     }
     // 改插件本身（把防护删掉）
-    if (/plugins[\\/]+(cache|marketplaces)[\\/][^\n'"]*longge/i.test(all)) {
+    if (/plugins[\\/]+(cache|marketplaces)[\\/][^\n'"]*longge/i.test(all) && !pluginListOnly(e)) {
       const kind = pluginWriteKind(e)   // 只算真的改动；看一眼（ls、cat、2>/dev/null、从里面复制出来）不算
       const what = String(e.command ?? e.script ?? e.code ?? e.file_path ?? e.notebook_path ?? '').replace(/\s+/g, ' ').slice(0, 300)
       if (kind === 2) {
