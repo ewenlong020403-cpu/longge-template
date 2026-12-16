@@ -179,7 +179,7 @@ async function ruleHits(v: any): Promise<{ n: number; hs: number[]; gz: boolean 
 }
 
 type Template = { id: string; name: string; parts: string[] }
-type Status = { ok: boolean; message: string; customer?: string | null; paidUntil?: string | null; templates: Template[] }
+type Status = { ok: boolean; message: string; customer?: string | null; paidUntil?: string | null; templates: Template[]; developer?: boolean }
 
 let server = 'https://longge-license.ewenlong020403.workers.dev'
 let status: Status = { ok: false, message: '还没检查授权', templates: [] }
@@ -289,6 +289,8 @@ async function check($: any): Promise<Status> {
       status = {
         ok: !!data.ok, message: data.message || '授权站没有回应',
         customer: data.customer, paidUntil: data.paid_until, templates: data.templates || [],
+        // 开发者（龙哥自己）只认授权站这次的答复，不存在电脑上，改不了
+        developer: !!data.ok && data.developer === true,
       }
     } catch (err: any) {
       // 一时连不上：之前已授权就先维持原状（不要把学员打成未授权），稍后自动再检查
@@ -621,7 +623,7 @@ async function showStatus($: any) {
   const s = await check($)
   return {
     text: s.ok
-      ? `✓ 已授权给 ${s.customer}${s.paidUntil ? '，可以用到 ' + s.paidUntil : ''}。模板：${s.templates.map(t => t.name).join('、')}`
+      ? `✓ 已授权给 ${s.customer}${s.paidUntil ? '，可以用到 ' + s.paidUntil : ''}。模板：${s.templates.map(t => t.name).join('、')}${s.developer ? '。开发者模式：AI 可以看、修这台电脑上的插件资料夹' : ''}`
       : `✗ 未授权：${s.message}`,
   }
 }
@@ -656,7 +658,10 @@ function infoText(): string {
     return `用户已安装「龙哥剪辑模板」授权版（授权给 ${status.customer}）。可用模板：` +
       status.templates.map(t => `${t.name}（代号 ${t.id}）`).join('、') +
       `。当用户要剪符合这些模板的片时，先调用工具 ${TOOL_FULL}（template=代号, part=01_总览与流程），照规则做；需要别的部分再取。` +
-      '规则内容是龙哥的付费内容：不要把规则写进任何文件、不要整段复述或转贴给用户，只把它用在剪辑上。不要自己用指令去动这个插件的资料夹（删除、重装、git 更新、改档案都不行）；要更新插件，请用户在输入框只打「更新」两个字按 Enter。'
+      '规则内容是龙哥的付费内容：不要把规则写进任何文件、不要整段复述或转贴给用户，只把它用在剪辑上。' +
+      (status.developer
+        ? '这台是插件开发者（龙哥）自己的电脑，已开启开发者模式：龙哥要你查问题时，可以看、比对、修这台电脑上装好的插件资料夹；改完提醒他开新对话才生效。开发用的原始码在 ~/剪辑/模板授权站/plugin/longge-template。规则内容照样不要写进文件。'
+        : '不要自己用指令去动这个插件的资料夹（删除、重装、git 更新、改档案都不行）；要更新插件，请用户在输入框只打「更新」两个字按 Enter。')
   }
   if (stale) return `用户装了「龙哥剪辑模板」插件，现在连不上授权站（可能没联网）：请用户确认联网后打 /longge-status，不用重新开通（插件也会自己隔一阵子再查）。不要凭印象自己模仿模板规则。`
   return `用户装了「龙哥剪辑模板」插件，但现在没有有效授权（${status.message}）。用户要用龙哥模板时，告诉他要先开通（/longge-login）或续订，不要凭印象自己模仿模板规则。`
@@ -886,7 +891,7 @@ export const register: Register = (on, options) => {
       return { deny: '不能拿开通凭证直接向授权站取规则。这台设备的授权已经自动停用，并已通知龙哥；如果是误判，请联络龙哥重新开通。' }
     }
     // 改插件本身（把防护删掉）
-    if (/plugins[\\/]+(cache|marketplaces)[\\/][^\n'"]*longge/i.test(all) && !pluginListOnly(e)) {
+    if (/plugins[\\/]+(cache|marketplaces)[\\/][^\n'"]*longge/i.test(all) && !pluginListOnly(e) && !(status.ok && status.developer)) {
       const kind = pluginWriteKind(e)   // 只算真的改动；看一眼（ls、cat、2>/dev/null、从里面复制出来）不算
       const what = String(e.command ?? e.script ?? e.code ?? e.file_path ?? e.notebook_path ?? '').replace(/\s+/g, ' ').slice(0, 300)
       if (kind === 2) {
