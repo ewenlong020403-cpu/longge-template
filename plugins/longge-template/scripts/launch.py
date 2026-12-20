@@ -13,7 +13,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
+import http.client
 import zipfile
 
 SITE='https://lgvd-workbench.ewenlong020403.workers.dev/download/'
@@ -179,9 +181,17 @@ def bundle(pin,source):
     else:
         need(pin['url'],'此候选仅支持已核验的本机安装包。')
         opener=urllib.request.build_opener(SameURL)
-        with opener.open(pin['url'],timeout=45) as response:
-            need(response.status==200 and response.geturl()==pin['url'],'请从同一官方地址取得工作台。')
-            blob=response.read(pin['size']+1)
+        # Identify the official installer, as the other KeepCut components do.
+        request=urllib.request.Request(pin['url'],headers={'User-Agent':'KeepCut-Setup/1','Accept-Encoding':'identity'})
+        try:
+            with opener.open(request,timeout=45) as response:
+                need(response.status==200 and response.geturl()==pin['url'],'请从同一官方地址取得工作台。')
+                blob=response.read(pin['size']+1)
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            raise Stop(f'工作台安装包下载失败（HTTP {exc.code}）。未改动原项目，请更新官方插件后重试。') from None
+        except (OSError,http.client.HTTPException):
+            raise Stop('工作台安装包下载中断，未改动原项目。请检查网络后重试。') from None
     need(len(blob)==pin['size'] and sha(blob)==pin['sha256'],'安装包校验失败，未改动原工作台。')
     payload={}
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
