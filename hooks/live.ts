@@ -3,6 +3,8 @@
 // 把它变成「代理事件」写进 ~/.longge-live/live.js；旁边的窗口每 0.4 秒读一次，照着做动画。
 // 所有东西只留在这台电脑，不上传。
 
+import { mediaCommand, rendererEnv } from './preflight'
+
 type Ev = Record<string, unknown> & { n?: number; type: string }
 
 const WATCH = /(^|[\\/])(timeline|layout|events|captions|sfx)\.json$/
@@ -52,6 +54,13 @@ async function okProject($: any, d: string): Promise<boolean> {
   if (tplOk(id)) return true
   $.ui.status('龙哥AI剪辑器：这个项目不是用你开通的模板剪的，工作台不显示')
   return false
+}
+// Do not use a project merely restored from another conversation.
+export async function liveSpeechProject($: any) {
+  const dir = [...projects][0] || ''
+  if (!dir || !touched.has(dir) || !sessionTpl || !tplOk(sessionTpl) || !await okProject($, dir)) return null
+  const id = String(await $.fs.read(dir + MARKER).catch(() => '')).trim()
+  return id === sessionTpl ? {dir, template: id} : null
 }
 // 用授权模板剪的项目 → 在项目里留一个记号，工作台才会显示它
 async function claim($: any, d: string) {
@@ -577,7 +586,7 @@ async function projThumb($: any, p: string, t: number): Promise<string> {
   if (await $.fs.stat(out).catch(() => null)) return fileUrl(out)
   try {
     await $.fs.write(dir + '/.keep', '')
-    const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-ss', '1', '-i', p, '-frames:v', '1', '-vf', 'scale=240:-2', out], { timeoutMs: 20000 })
+    const r = await $.process.run([mediaCommand('ffmpeg'), '-v', 'error', '-y', '-ss', '1', '-i', p, '-frames:v', '1', '-vf', 'scale=240:-2', out], { timeoutMs: 20000 })
     if (r.exitCode === 0 && await $.fs.stat(out).catch(() => null)) return fileUrl(out)
   } catch {}
   return ''
@@ -978,7 +987,7 @@ async function waveJob($: any, p: string) {
   try {
     const raw = dir + '/' + id + '.raw'
     await $.fs.write(dir + '/.keep', '')
-    const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', p, '-map', '0:a:0', '-af', 'aformat=channel_layouts=mono,aeval=abs(val(0)),aresample=50', '-f', 's16le', '-acodec', 'pcm_s16le', raw], { timeoutMs: 300000 })
+    const r = await $.process.run([mediaCommand('ffmpeg'), '-v', 'error', '-y', '-i', p, '-map', '0:a:0', '-af', 'aformat=channel_layouts=mono,aeval=abs(val(0)),aresample=50', '-f', 's16le', '-acodec', 'pcm_s16le', raw], { timeoutMs: 300000 })
     if (r.exitCode !== 0) return
     const b = await $.fs.read(raw, { as: 'bytes' })
     const wtxt = `window.__WAVE&&window.__WAVE(${JSON.stringify(base(p))},{rate:50,b64:${JSON.stringify(b.base64)}});`
@@ -997,7 +1006,7 @@ async function ensureLoud($: any, p: string) {
   const k = p + '|' + st.mtimeMs + '|' + st.size
   if (loudDone.has(k)) { const x = loudDone.get(k)!; if (x > -900) emit($, { type: 'loud', name: base(p), path: p, lufs: x, tp: loudPk.get(k) ?? -99 }, 'loud|' + p); return }
   loudDone.set(k, -999)   // 算的中间不重复算
-  const r = await $.process.run(['ffmpeg', '-hide_banner', '-nostats', '-i', p, '-map', '0:a:0', '-af', 'ebur128=peak=true', '-f', 'null', '-'], { timeoutMs: 300000 })
+  const r = await $.process.run([mediaCommand('ffmpeg'), '-hide_banner', '-nostats', '-i', p, '-map', '0:a:0', '-af', 'ebur128=peak=true', '-f', 'null', '-'], { timeoutMs: 300000 })
   const t = String(r.stderr || '') + String(r.stdout || '')
   const I = [...t.matchAll(/\bI:\s*(-?[\d.]+|-inf)\s*LUFS/g)].pop(), P = [...t.matchAll(/Peak:\s*(-?[\d.]+|-inf)\s*dBFS/g)].pop()
   if (r.exitCode !== 0 || !I) { loudDone.delete(k); return }
@@ -1026,14 +1035,14 @@ async function stripJob($: any, p: string) {
   await mediaSlot()
   try {
     await $.fs.write(dir + '/.keep', '')
-    const pr = await $.process.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', p], { timeoutMs: 30000 })
+    const pr = await $.process.run([mediaCommand('ffprobe'), '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', p], { timeoutMs: 30000 })
     const d = parseFloat(String(pr.stdout || '').trim())
     if (!(d > 0)) return
     const step = Math.max(1, d / 300), n = Math.ceil(d / step) + 1
     // 长素材只解关键帧（快十几倍）；短的逐帧解，格子更准
-    const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', ...(d > 180 ? ['-skip_frame', 'nokey'] : []), '-i', p, '-an', '-vf', `fps=1/${step},scale=-2:80,tile=${n}x1`, '-frames:v', '1', '-q:v', '5', jpg + '.tmp.jpg'], { timeoutMs: 600000 })
+    const r = await $.process.run([mediaCommand('ffmpeg'), '-v', 'error', '-y', ...(d > 180 ? ['-skip_frame', 'nokey'] : []), '-i', p, '-an', '-vf', `fps=1/${step},scale=-2:80,tile=${n}x1`, '-frames:v', '1', '-q:v', '5', jpg + '.tmp.jpg'], { timeoutMs: 600000 })
     if (r.exitCode !== 0) return
-    const wr = await $.process.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', jpg + '.tmp.jpg'], { timeoutMs: 30000 })
+    const wr = await $.process.run([mediaCommand('ffprobe'), '-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', jpg + '.tmp.jpg'], { timeoutMs: 30000 })
     const [W = 0, H = 0] = String(wr.stdout || '').trim().split(',').map(Number)
     if (!(W > 0 && H > 0)) return
     const m = { n, step: +step.toFixed(4), fw: W / n, h: H }
@@ -1052,7 +1061,7 @@ async function thumbOf($: any, p: string): Promise<string> {
   if (await $.fs.stat(out).catch(() => null)) return fileUrl(out)
   try {
     await $.fs.write(dir + '/.keep', '')
-    const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-ss', '1', '-i', p, '-frames:v', '1', '-vf', 'scale=360:-2', out])
+    const r = await $.process.run([mediaCommand('ffmpeg'), '-v', 'error', '-y', '-ss', '1', '-i', p, '-frames:v', '1', '-vf', 'scale=360:-2', out])
     if (r.exitCode === 0 && await $.fs.stat(out).catch(() => null)) return fileUrl(out)
   } catch {}
   return ''
@@ -1508,7 +1517,7 @@ async function genImage($: any, raw: string) {
     // 放大成影片用的尺寸：竖版 1080×1920、小图标 1024×1024（比例不对就从中间裁），放大失败就留原图
     const [W, H] = kind === 'icon' ? [1024, 1024] : [1080, 1920]
     let size = ''
-    const up = await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', best, '-vf', `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}`, '-frames:v', '1', path], { timeoutMs: 60000 }).catch(() => ({ exitCode: 1 }))
+    const up = await $.process.run([mediaCommand('ffmpeg'), '-v', 'error', '-y', '-i', best, '-vf', `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}`, '-frames:v', '1', path], { timeoutMs: 60000 }).catch(() => ({ exitCode: 1 }))
     if (up.exitCode === 0) size = `${W}×${H}`
     emit($, { type: 'gen', state: 'done', seq, path, url: fileUrl(path), name, size, kind: GEN_KINDS[kind]!.name, msg: '图画好了，放进素材' })
     status($, `ChatGPT 画好一张${GEN_KINDS[kind]!.name}：${name}`)
@@ -1618,6 +1627,8 @@ async function waitOther($: any, proj: string, say: (m: string) => void) {
   }
 }
 async function runLong($: any, argv: string[], init: any = {}): Promise<any> {
+  if (argv.length) argv = [mediaCommand(argv[0]!), ...argv.slice(1)]
+  init = await rendererEnv($, init).catch(() => init)
   const ms = Math.round(Number(init.timeoutMs) || 30000)
   if (ms <= 600000) return $.process.run(argv, { ...init, timeoutMs: Math.max(1, Math.min(600000, ms)) })
   const { timeoutMs, stdin, ...rest } = init
@@ -1968,7 +1979,7 @@ async function behindApply($: any, proj: string, rend: string[], file: string, f
   }
   if (!final) emit($, { type: 'bmask', nc: fileUrl(nc), mk: fileUrl(mk), id })   // 面板拿去即时预览：拖字幕时马上看到字躲到人后面
   let W = 0, H = 0
-  try { const q = await $.process.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { cwd: proj, timeoutMs: 30000 }); const a = String(q.stdout || '').trim().split(','); W = Number(a[0]); H = Number(a[1]) } catch {}
+  try { const q = await $.process.run([mediaCommand('ffprobe'), '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { cwd: proj, timeoutMs: 30000 }); const a = String(q.stdout || '').trim().split(','); W = Number(a[0]); H = Number(a[1]) } catch {}
   if (!W || !H) return ' · 字在人后没做：读不到影片大小'
   const en = rng.map(([s, e]) => `between(t,${s.toFixed(3)},${e.toFixed(3)})`).join('+')
   const tmp = '.behind_tmp.mp4'
@@ -2004,7 +2015,7 @@ async function blurApply($: any, proj: string, rend: string[], file: string, fin
   if (!list.length) return ''
   if (await scriptKnows($, proj, rend, readsLy('blur'))) return ''   // 出片程序真的读 layout 的 blur 才跳过；只是出现 blur 这个字不算
   let W = 0, H = 0
-  try { const q = await $.process.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { cwd: proj, timeoutMs: 30000 }); const m = String(q.stdout || '').trim().split(','); W = Number(m[0]); H = Number(m[1]) } catch {}
+  try { const q = await $.process.run([mediaCommand('ffprobe'), '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { cwd: proj, timeoutMs: 30000 }); const m = String(q.stdout || '').trim().split(','); W = Number(m[0]); H = Number(m[1]) } catch {}
   if (!W || !H) return '（打码没套上：读不到影片大小）'
   const ev2 = (n: number) => Math.max(2, Math.round(n / 2) * 2)
   const fc: string[] = [`[0:v]split=${list.length + 1}[base]` + list.map((_, i) => `[c${i}]`).join('')]
@@ -2877,7 +2888,7 @@ async function exportFinal($: any, raw: string) {
   try { await $.fs.rename(rootOut, dest) } catch { final = rootOut }
   let dur = 0, wh = ''
   try {
-    const q = await $.process.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', final], { timeoutMs: 30000 })
+    const q = await $.process.run([mediaCommand('ffprobe'), '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', final], { timeoutMs: 30000 })
     const j = JSON.parse(String(q.stdout || '{}')); dur = Number(j.format && j.format.duration) || 0
     const v0 = j.streams && j.streams[0]; if (v0 && v0.width) wh = v0.width + '×' + v0.height
   } catch {}
@@ -3069,7 +3080,7 @@ async function jianyingExport($: any, raw: string) {
       if (/No module named .?pyJianYingDraft/.test(last) && argv[0] !== 'uv' && argv[0] !== vpy && !inst) {   // 没有导出工具：建 venv 自动装一次
         await say({ state: 'run', msg: '第一次用：安装剪映导出工具（要几分钟）' })
         let m: any = { exitCode: 0 }
-        if (!(await hasV())) m = await runLong($, [argv[0], '-m', 'venv', venv], { timeoutMs: 300000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+        if (!(await hasV())) m = await runLong($, [argv[0]!, '-m', 'venv', venv], { timeoutMs: 300000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
         if (m.exitCode === 0) m = await runLong($, [vpy, '-m', 'pip', 'install', '-q', '--disable-pip-version-check', 'pyJianYingDraft'], { timeoutMs: 900000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
         inst = m.exitCode === 0 ? 'ok' : String(m.stderr || m.stdout || '装不上').trim()
         if (m.exitCode === 0) {
@@ -3161,7 +3172,7 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
     } finally { if (kp) await kp.restore() }
     ok = r.exitCode === 0
     if (ok) gradeNote = (kp ? kp.note : '') + bNote + await gradeFallback($, proj, rend, 'preview_draft.mp4', false)
-    if (ok) { try { await $.process.run(['ffmpeg', '-v', 'error', '-y', '-i', 'preview_draft.mp4', '-c', 'copy', '.longge_clean.mp4'], { cwd: proj, timeoutMs: 120000 }) } catch {} }   // 没打码的版本：跟踪、智能选用
+    if (ok) { try { await $.process.run([mediaCommand('ffmpeg'), '-v', 'error', '-y', '-i', 'preview_draft.mp4', '-c', 'copy', '.longge_clean.mp4'], { cwd: proj, timeoutMs: 120000 }) } catch {} }   // 没打码的版本：跟踪、智能选用
     if (ok) gradeNote += await blurApply($, proj, rend, 'preview_draft.mp4', false)
     if (ok && (await layoutHasFont($, proj)) && !(await scriptKnows($, proj, rend, /capFont/))) { gradeNote += ' · 字体已存好，但这个项目的出片程序还不会换字体'; emit($, { type: 'cappos_nosupport', seq, what: 'font' }) }
     if (ok && (await layoutHasEls($, proj)) && !(await scriptKnows($, proj, rend, /\bels\b/))) { gradeNote += ' · 元素位置已存好，但这个项目的出片程序还不会照 els 叠图层'; emit($, { type: 'cappos_nosupport', seq, what: 'els' }) }
@@ -3658,7 +3669,7 @@ async function makeClip($: any, raw: string) {
       args = ['-f', 'lavfi', '-i', `color=c=${bg}:s=1080x1920:d=${sec}:r=30`, '-vf', vf + ',format=yuv420p']
     }
     const out = dir + '/' + name
-    const r = await $.process.run(['ffmpeg', '-v', 'error', '-y', ...args, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-r', '30', '-t', String(sec), '-an', out + '.part.mp4'], { timeoutMs: 180000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+    const r = await $.process.run([mediaCommand('ffmpeg'), '-v', 'error', '-y', ...args, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-r', '30', '-t', String(sec), '-an', out + '.part.mp4'], { timeoutMs: 180000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
     if (r.exitCode !== 0) return say({ state: 'fail', msg: '做不出来：' + String(r.stderr || '').trim().split('\n').pop()!.slice(0, 140) })
     await $.fs.rename(out + '.part.mp4', out)
     await rescan($)

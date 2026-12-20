@@ -3,9 +3,10 @@
 // 开通：/longge-login Gmail 名字 → 验证码寄到 Gmail → /longge-code 验证码
 // 取消订阅、扣款失败、龙哥停用 → 拿不到规则，模板就用不了。
 import type { Register } from 'claude-code'
-import { liveSessionStart, liveCompose, liveSubmit, liveToolCall, liveSessionEnd, liveOpenPanel, liveSetGate, liveTurn, isWin, b64utf16 } from './live'
+import { resetLocal, primeLocal, prepareLocal, localHint, localTranscript } from './preflight'
+import { liveSpeechProject, liveSessionStart, liveCompose, liveSubmit, liveToolCall, liveSessionEnd, liveOpenPanel, liveSetGate, liveTurn, isWin, b64utf16 } from './live'
 
-const VERSION = '0.4.0'
+const VERSION = '0.4.36'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
@@ -400,6 +401,7 @@ async function login($: any, args: string) {
     })
     if (!data.ok) return { text: `✗ ${data.message || '授权站暂时出错，请过一分钟再试'}` }
     await $.store.set('email', email)
+    void primeLocal($).catch(() => {})
     return { text: `✓ ${data.message}。收到后输入：/longge-code 验证码` }
   } catch {
     return { text: '✗ 连不上授权站（要联网）' }
@@ -415,8 +417,10 @@ async function verify($: any, args: string) {
     const { data } = await post($, '/api/v1/login/verify', { email, code, device_id: await deviceId($) })
     if (!data.ok) return { text: `✗ ${data.message || '授权站暂时出错，请过一分钟再试'}` }
     await $.store.set('token', data.token)
+    resetLocal()
     const s = await check($)
-    return { text: s.ok ? `✓ 开通成功（${s.customer}）。可以用：${s.templates.map(t => t.name).join('、')}` : `✗ ${s.message}` }
+    const local = s.ok ? await prepareForEditing($, true) : ''
+    return { text: s.ok ? `✓ 开通成功（${s.customer}）。可以用：${s.templates.map(t => t.name).join('、')}\n${local}` : `✗ ${s.message}` }
   } catch {
     return { text: '✗ 连不上授权站（要联网）' }
   }
@@ -445,7 +449,7 @@ export function pluginWriteKind(e: any): 0 | 1 | 2 {
     if (/^(sudo\s+)?git\b/i.test(t) && !/\bgit\s+(-C\s+\S+\s+)?(apply|am)\b/i.test(t) && (PL_PATH.test(t) || PL_PATH.test(cmd))) { if (PL_PATH.test(t) || /\b(checkout|restore|reset|clean|stash)\b/i.test(t)) up(1); continue }
     if (!PL_PATH.test(seg)) continue
     // 重新导向写进插件资料夹：> 或 >>，后面接的是插件路径（2>/dev/null、2>&1、>$null 不算）
-    for (const m of t.matchAll(/(?:^|[^0-9&>])\d?>>?\s*(["']?)([^\s"'&|;]+)\1/g)) if (PL_PATH.test(m[2])) up(2)
+    for (const m of t.matchAll(/(?:^|[^0-9&>])\d?>>?\s*(["']?)([^\s"'&|;]+)\1/g)) if (PL_PATH.test(m[2]!)) up(2)
     if (/^(sudo\s+)?(sed\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*i|perl\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*i|ln|patch|git\s+(-C\s+\S+\s+)?(apply|am))\b/i.test(t)) { up(2); continue }
     if (/\b(Set-Content|Add-Content|Out-File|New-Item)\b/i.test(t) && /plugins[\\/]+(cache|marketplaces)[^\s"']*longge/i.test(t)) { up(2); continue }
     if (/\btee\b(\s+-a)?\s+(["']?)[^\s"']*plugins[\\/]+(cache|marketplaces)/i.test(t)) { up(2); continue }
@@ -540,7 +544,7 @@ function cleanPsOut(s: string): string {
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
   return s.replace(/\r\n?/g, '\n')
     // 只在 XML 抽出来的错误里去掉 PowerShell 的装饰行（At line…、+ …、CategoryInfo），claude 自己的输出一行都不动
-    .replace(/(?:#< CLIXML\n?)?<Objs [\s\S]*?(?:<\/Objs>|$)/g, (blk) => Array.from(blk.matchAll(/<S S="Error">([\s\S]*?)<\/S>/g), (m) => dec(m[1])).join('').replace(/\r\n?/g, '\n')
+    .replace(/(?:#< CLIXML\n?)?<Objs [\s\S]*?(?:<\/Objs>|$)/g, (blk) => Array.from(blk.matchAll(/<S S="Error">([\s\S]*?)<\/S>/g), (m) => dec(m[1]!)).join('').replace(/\r\n?/g, '\n')
       .split('\n').filter((l) => !/^(At line:\d+ char:\d+|\+ .*|\s+\+ (CategoryInfo|FullyQualifiedErrorId).*)$/.test(l)).join('\n'))
     .replace(/#< CLIXML\n?/g, '')
     .trim()
@@ -626,6 +630,7 @@ async function selfUpdate($: any): Promise<string> {
 }
 
 async function logout($: any) {
+  resetLocal()
   // 通知授权站：空出这台电脑的名额（换电脑不用找龙哥）。授权站确认了（200）才删本机凭证，不然名额没空出来、凭证又没了，就再也登出不了
   const t = await token($).catch(() => '')
   if (t) {
@@ -647,6 +652,39 @@ async function showStatus($: any) {
       ? `✓ 已授权给 ${s.customer}${s.paidUntil ? '，可以用到 ' + s.paidUntil : ''}。模板：${s.templates.map(t => t.name).join('、')}${s.developer ? '。开发者模式：AI 可以看、修这台电脑上的插件资料夹' : ''}`
       : `✗ 未授权：${s.message}`,
   }
+}
+
+async function prepareForEditing($: any, reopen = false, deep = true) {
+  const owner = await token($).catch(() => '')
+  if (!owner) return '请先核对模板授权。'
+  return prepareLocal($, async () => {
+    const current = await check($)
+    return current.ok && !stale && (await token($)) === owner
+  }, reopen, deep)
+}
+
+async function preparedPanel($: any) {
+  const opening = prepareForEditing($, true)
+  const panel = await liveOpenPanel($)
+  const local = await opening
+  return { text: panel.text + '\n' + local }
+}
+
+async function speechTool($: any, e: any) {
+  const denied = { deny: '请联网确认模板授权，再在当前工作台打开对应项目并取用模板规则。' }
+  const before = await check($)
+  if (!before.ok || stale || !rulesUsed) return denied
+  const project = await liveSpeechProject($)
+  if (!project) return denied
+  const owner = await token($)
+  if (!owner) return denied
+  const answer = await localTranscript($, project, e.file, e.language ?? 'auto')
+  if (answer.deny) return answer
+  const after = await check($)
+  if (!after.ok || stale || !rulesUsed || (await token($)) !== owner) return denied
+  const now = await liveSpeechProject($)
+  if (!now || now.dir !== project.dir || now.template !== project.template) return denied
+  return answer
 }
 
 async function setup($: any) {
@@ -671,6 +709,16 @@ async function setup($: any) {
   await $.command.register({ name: 'longge-logout', description: '从这台电脑登出龙哥剪辑模板' })
   await $.command.register({ name: 'longge-update', description: '把龙哥剪辑模板和工作台更新到最新版（也可以直接打「更新」两个字）' })
   await check($)
+  if (status.ok && !stale) void prepareForEditing($, false, false).catch(() => {})
+  else void primeLocal($).catch(() => {})
+  await $.tool.register({
+    name: 'transcribe', isDeferred: false,
+    description: '在当前已授权项目中本机识别用户指定的音视频，返回带时间的口播文字。素材保留在电脑，文字返回当前对话。不会修改项目。先用 rules 取该项目获授权的模板。',
+    inputSchema: {type:'object', additionalProperties:false, required:['file'], properties:{
+      file:{type:'string', description:'当前项目内的相对路径，例如 素材/口播.mp4 或 原音.wav。不能使用网址、绝对路径或项目外的文件。'},
+      language:{type:'string', description:'auto、zh、en 或 ms 等语种代码。'},
+    }},
+  })
   // 连不上授权站时，check() 会自己隔一阵子再检查（不只看「连不上」字样，授权站出错也会重试）
 }
 
@@ -680,6 +728,7 @@ function infoText(): string {
       status.templates.map(t => `${t.name}（代号 ${t.id}）`).join('、') +
       `。当用户要剪符合这些模板的片时，先调用工具 ${TOOL_FULL}（template=代号, part=01_总览与流程），照规则做；需要别的部分再取。` +
       '规则内容是龙哥的付费内容：不要把规则写进任何文件、不要整段复述或转贴给用户，只把它用在剪辑上。' +
+      localHint() +
       (status.developer
         ? '这台是插件开发者（龙哥）自己的电脑，已开启开发者模式：龙哥要你查问题时，可以看、比对、修这台电脑上装好的插件资料夹；改完提醒他开新对话才生效。开发用的原始码在 ~/剪辑/模板授权站/plugin/longge-template。规则内容照样不要写进文件。'
         : '不要自己用指令去动这个插件的资料夹（删除、重装、git 更新、改档案都不行）；要更新插件，请用户在输入框只打「更新」两个字按 Enter。')
@@ -855,6 +904,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => chainSessionStart($, e, async (e2: any) => {
     resetConvo()
+    resetLocal()
     try { cwdNow = String((e2 && e2.cwd) || (e && (e as any).cwd) || '') } catch {}
     const r = await next(e2)
     // 授权部分出错也不要连累工作台（反之亦然）
@@ -864,7 +914,17 @@ export const register: Register = (on, options) => {
     return r
   }))
 
-  on('tool.run', { tool: TOOL_FULL }, async ($, e: any) => fetchRules($, String(e.template || ''), String(e.part || '')))
+  on('tool.run', { tool: 'mcp__longge-template__transcribe' }, async ($, e: any) => speechTool($, e))
+    .catch(() => ({deny: '本机转写未完成，请在电脑重新打开工作台。'}))
+
+  on('tool.run', { tool: TOOL_FULL }, async ($, e: any) => {
+    const out = await fetchRules($, String(e.template || ''), String(e.part || ''))
+    if (!out.deny && out.result && e.part) {
+      const local = await prepareForEditing($).catch(() => '请在电脑重新打开工作台检查。')
+      return { result: out.result + '\n' + local + '\n' + localHint() }
+    }
+    return out
+  })
     .catch(() => ({ deny: '龙哥剪辑模板出错了，请稍后再试或联络龙哥。' }))
 
   on('prompt.compose', async ($, e, next) => chainCompose($, e, async (e2: any) => {
@@ -881,9 +941,9 @@ export const register: Register = (on, options) => {
     // 「/longge-live」等指令被当成普通文字送进来（指令没装上的画面）：插件自己执行，不交给 AI
     const cm = typeof e.text === 'string' && mine ? /^\s*[\/／]\s*longge-(live|status|logout|login|code)\b\s*([\s\S]*?)\s*$/i.exec(e.text) : null
     if (cm) {
-      const k = cm[1].toLowerCase(), args = cm[2] || ''
+      const k = cm[1]!.toLowerCase(), args = cm[2] || ''
       if (k === 'live' && !status.ok) await check($)   // 跟正规 /longge-live 一样，先重新检查授权（开机时没网的情况）
-      const out: any = k === 'live' ? (status.ok ? await liveOpenPanel($) : { text: `✗ 龙哥AI剪辑器工作台要先开通才能用：${status.message}。订阅后打 /longge-login 你的Gmail 你的名字。` })
+      const out: any = k === 'live' ? (status.ok ? await preparedPanel($) : { text: `✗ 龙哥AI剪辑器工作台要先开通才能用：${status.message}。订阅后打 /longge-login 你的Gmail 你的名字。` })
         : k === 'status' ? await showStatus($) : k === 'logout' ? await logout($) : k === 'login' ? await login($, args) : await verify($, args)
       return { drop: String((out && (out.text || out.drop)) || out || '') }
     }
@@ -988,6 +1048,11 @@ export const register: Register = (on, options) => {
   // ⑥ 画面上：取规则那一行不显示规则全文（点开也一样），只说取了哪一部分。规则只给 AI 看
   on('ui.render', { component: 'ToolUse' }, async ($: any, e: any, next: any) => {
     const p = (e && e.props) || {}
+    if (p.tool === 'mcp__longge-template__transcribe') {
+      const { Box, Text } = $.ui.resolve(e)
+      const label = p.isErrored || p.isInterrupted ? '未完成' : p.isRunning ? '正在本机识别…' : '识别完成'
+      return h(Box, { flexDirection: 'row' }, h(Text, { color: 'cyan' }, '本机语音识别 · ' + label))
+    }
     if (p.tool !== TOOL_FULL || p.isErrored || p.isInterrupted) return next(e)
     const { Box, Text } = $.ui.resolve(e)
     const inp: any = p.input || {}
@@ -1063,7 +1128,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'longge-live' }, async $ => {
     if (!status.ok) await check($)
     if (!status.ok) return { text: `✗ 龙哥AI剪辑器工作台要先开通才能用：${status.message}。订阅后打 /longge-login 你的Gmail 你的名字。` }
-    return liveOpenPanel($)
+    return preparedPanel($)
   })
   on('command.run', { command: 'longge-login' }, async ($, e) => login($, e.args))
   on('command.run', { command: 'longge-code' }, async ($, e) => verify($, e.args))

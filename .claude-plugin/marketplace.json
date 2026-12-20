@@ -1,5 +1,6 @@
 {
   "name": "longge",
+  "metadata": { "description": "龙哥 AI 剪辑工作台与授权模板，支持本机语音识别和剪辑工具检查。" },
   "owner": { "name": "龙哥" },
   "plugins": [
     {
