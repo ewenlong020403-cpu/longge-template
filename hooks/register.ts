@@ -6,7 +6,9 @@ import type { Register } from 'claude-code'
 import { resetLocal, primeLocal, prepareLocal, localHint, localTranscript } from './preflight'
 import { liveSpeechProject, liveSessionStart, liveCompose, liveSubmit, liveToolCall, liveSessionEnd, liveOpenPanel, liveSetGate, liveTurn, isWin, b64utf16 } from './live'
 
-const VERSION = '0.4.36'
+import { workbench, registerWorkbench, workbenchHint } from './workbench'
+
+const VERSION = '0.4.37'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
@@ -688,6 +690,11 @@ async function speechTool($: any, e: any) {
 }
 
 async function setup($: any) {
+  // The shared local workbench checks its own session. Its entry must remain
+  // available even when the separate legacy account has not been set up.
+  try { await registerWorkbench($) } catch {
+    try { $.ui.status('双端工作台入口未加载，请更新 Claude Code 并重新加载插件。') } catch {}
+  }
   await $.tool.register({
     name: TOOL,
     description:
@@ -914,6 +921,9 @@ export const register: Register = (on, options) => {
     return r
   }))
 
+  on('tool.run', { tool: 'mcp__longge-template__workbench' }, async ($, e: any) => workbench($, e))
+    .catch(() => ({ deny: '本机工作台未返回结果。请先在本机查看当前进度，避免重复提交。' }))
+
   on('tool.run', { tool: 'mcp__longge-template__transcribe' }, async ($, e: any) => speechTool($, e))
     .catch(() => ({deny: '本机转写未完成，请在电脑重新打开工作台。'}))
 
@@ -927,11 +937,16 @@ export const register: Register = (on, options) => {
   })
     .catch(() => ({ deny: '龙哥剪辑模板出错了，请稍后再试或联络龙哥。' }))
 
-  on('prompt.compose', async ($, e, next) => chainCompose($, e, async (e2: any) => {
-    const r = await next(e2)
-    if (!checked) return r
-    return { sections: [...r.sections, { id: 'longge-template:info', text: infoText(), scope: 'session' as const }] }
-  }))
+  on('prompt.compose', async ($, e, next) => {
+    const result = await chainCompose($, e, async (e2: any) => {
+      const r = await next(e2)
+      const legacy = checked ? '\n【仅限旧版 /longge-live 与原生规则工具】' + infoText() : ''
+      return { sections: [...r.sections, { id: 'longge-template:info', text: workbenchHint() + legacy, scope: 'session' as const }] }
+    })
+    const sections = result.sections.map((s: any) => s.id === 'longge-live:rule'
+      ? {...s,text:'【以下工作台说明仅限旧版 /longge-live，双端工作台使用 workbench 工具】\n' + s.text} : s)
+    return {...result,sections}
+  })
 
   // 只打「更新」两个字：直接帮学员更新插件，不送给 AI
   on('prompt.submit', async ($, e: any, next) => {

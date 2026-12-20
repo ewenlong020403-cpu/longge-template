@@ -1,0 +1,408 @@
+"""Shared KeepCut entry. Trusted package pins only. No account data or template logic."""
+import argparse
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+
+SITE='https://lgvd-workbench.ewenlong020403.workers.dev/download/'
+OPS=('open','plan','install','doctor','menu','history','status','switch','next','speech-status',
+     'transcribe','analyze','asset','arrange','library','import','submit','import-project','checkout','sync-native','render-native')
+PATHS={'import','submit','asset','import-project','sync-native','render-native'}
+SPEECH={'transcribe','analyze','arrange'}
+VIA=PATHS|SPEECH|{'next'}
+ACTIONS=('music','sfx','cuts','captions','titles','visuals')
+MOODS=('auto','tech','gentle','beat','warm','cinematic','bright')
+DOCUMENTS={'.txt','.md','.png','.jpg','.jpeg','.pdf','.mp4','.mov','.json','.webp','.wav','.mp3','.m4a','.flac','.ogg','.webm','.mkv','.m4v'}
+
+class Stop(ValueError):pass
+
+class Parser(argparse.ArgumentParser):
+    def error(self,message):
+        # argparse errors can echo a private path, glossary, or a live ticket.
+        raise Stop('命令或参数格式不正确，请按当前工作台版本重新核对。')
+
+def need(ok,text):
+    if not ok:raise Stop(text)
+
+def sha(raw):return hashlib.sha256(raw).hexdigest()
+
+def safe(path,folder=False,missing=False):
+    p=Path(path).absolute()
+    need('..' not in p.parts and not (os.name=='nt' and str(p).startswith('\\\\')),'请选择本机实际文件夹。')
+    for d in (*reversed(p.parents),p):
+        try:st=d.lstat()
+        except FileNotFoundError:
+            if missing:continue
+            raise
+        kind=stat.S_ISDIR(st.st_mode) if d!=p or folder else stat.S_ISREG(st.st_mode) and st.st_nlink==1
+        need(kind and not (getattr(st,'st_file_attributes',0)&0x400),'请使用不含链接和重解析点的实际安装目录。')
+    return p
+
+def read(f,n=4194304):
+    p=safe(f)
+    need(p.stat().st_size<=n,'工作台程序文件大小异常，原版已保留。')
+    with p.open('rb') as stream:
+        data=stream.read(n+1)
+        need(len(data)<=n,'程序文件超出预期，请重新获取官方插件。')
+        return data
+
+def release():
+    f=Path(__file__).absolute().with_name('release.json')
+    need(f.is_file(),'缺少正式发行清单，请检查官方插件是否已完整安装。')
+    pin=json.loads(read(f))
+    v=pin['version']
+    need(v in ('1.0.1','1.1.0') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
+         and 1000<=pin['size']<=8*1024**2 and re.fullmatch('[a-f0-9]{64}',pin['sha256']),
+         '发行清单无效，未做改动。')
+    for ver,files in {**pin['previous'],v:pin['files']}.items():
+        need(ver in ('1.0.0','1.0.1','1.1.0') and 10<=len(files)<=128
+             and {'studio.py','version.py','login.html','account.py','guard.py'}<=set(files)
+             and len(set(k.casefold() for k in files))==len(files),'工作台程序清单有误。')
+        for name,h in files.items():
+            need(not re.search(r'[\\:\x00-\x1f]',name) and not {'','.','..','.local','我的剪辑'}&set(name.split('/'))
+                 and re.fullmatch('[a-f0-9]{64}',h),'工作台程序清单包含异常内容。')
+    return pin
+
+def standard_root():
+    home=Path.home()
+    base=home/'.local/share'
+    if sys.platform=='darwin':base=home/'Library/Application Support'
+    if os.name=='nt':base=Path(os.environ.get('LOCALAPPDATA',home/'AppData/Local'))
+    return base/'KeepCut/LGVD-Studio'
+
+def choose(explicit):
+    if explicit:return safe(Path(explicit).expanduser(),True,True)
+    cwd=Path.cwd()
+    if (cwd/'studio.py').exists() and ((cwd/'login.html').exists() or (cwd/'我的剪辑').exists()):
+        return safe(cwd,True)
+    default=standard_root()
+    options=[]
+    # Older customers may have used Windows "Extract All", which adds a
+    # second folder named after the ZIP. Only inspect these exact locations.
+    folders=(cwd,*(Path.home()/sub for sub in ('Downloads','Desktop','Documents')))
+    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0')
+    for path in (default,*(base/name for base in folders for name in names)):
+        if not os.path.lexists(path):continue
+        item=safe(path,True)
+        inner=item/'LGVD-Studio'
+        if os.path.lexists(inner):
+            need(not any(os.path.lexists(item/key) for key in ('studio.py','version.py','我的剪辑','.local')),
+                 '工作台文件夹内还有另一份工作台，请本人核对原目录。不会自动合并或覆盖。')
+            item=safe(inner,True)
+        if not any(item.samefile(other) for other in options):options.append(item)
+    need(len(options)<=1,'找到多份工作台，请本人选择原来的文件夹。不会合并或覆盖工程。')
+    return options[0] if options else safe(default,True,True)
+
+def review_folder(folder):
+    # A relative analyze --output in the application folder must not prevent
+    # the next launch. Permit only the exact non-code preview file pattern.
+    safe(folder,True)
+    if folder.name.startswith('.'):return False
+    count=0
+    for item in folder.iterdir():
+        if item.name in ('.DS_Store','Thumbs.db','desktop.ini'):
+            safe(item);continue
+        count+=1
+        if count>12 or not re.fullmatch(r'frame-(?:0[1-9]|1[0-2])\.jpg',item.name):return False
+        safe(item)
+    return count>0
+
+def verify(root,files):
+    safe(root,True)
+    for rel,h in files.items():
+        need(sha(read(root/rel))==h,'原工作台文件已变动，已保留原件和所有项目。请检查所选版本。')
+    for d in ('.local','我的剪辑'):
+        if os.path.lexists(root/d):safe(root/d,True)
+    for k in ('host.lock','instance.json'):
+        if os.path.lexists(root/'.local'/k):safe(root/'.local'/k)
+    # Ordinary documents stay untouched. Do not import unverified sibling code.
+    folders={Path(k).parts[0] for k in files if '/' in k}|{'.local','我的剪辑','__pycache__','__MACOSX'}
+    for p in root.iterdir():
+        if p.name in files or p.name in folders:continue
+        if p.is_dir():
+            safe(p,True)
+            if re.fullmatch(r'\.keepcut-program-[A-Za-z0-9_-]+',p.name) or review_folder(p):continue
+        elif p.suffix.lower() in DOCUMENTS or p.name in ('.DS_Store','desktop.ini','Thumbs.db'):
+            safe(p);continue
+        raise Stop('工作台目录有额外程序或文件夹，保留原件并停止。')
+
+def identify(root,pin):
+    if not os.path.lexists(root):return None
+    safe(root,True)
+    try:version=sha(read(root/'version.py'))
+    except FileNotFoundError:raise Stop('目标文件夹已存在，但不是完整的工作台。请选择原来的程序目录。') from None
+    for v,files in {pin['version']:pin['files'],**pin['previous']}.items():
+        if files['version.py']!=version:continue
+        verify(root,files)
+        for extra in pin['files'].keys()-files.keys():
+            need(not os.path.lexists(root/extra),'工作台内有同名文件，已保留原件。')
+        return v
+    raise Stop('当前版本与插件不匹配。请用匹配的正式入口，原工程不会被覆盖或降级。')
+
+def inspect(root,pin):
+    previous=identify(root,pin)
+    state='ready' if previous==pin['version'] else ('upgrade_required' if previous else 'install_required')
+    active=bool(previous and os.path.lexists(root/'.local/instance.json'))
+    report={'state':state,'version':pin['version'],'installed':previous,'running_record':active,'root':str(root),
+            'sha256':pin['sha256'],'url':pin['url'],'bytes':pin['size']}
+    if state!='ready':
+        # Invalidate a prior close approval when another app instance has started.
+        binding={}
+        for alias,path in [('install',root),('instance',root/'.local/instance.json')]:
+            if (alias=='install' and previous) or (alias=='instance' and active):
+                st=path.lstat()
+                binding[alias]=[st.st_dev,st.st_ino]+([st.st_size,st.st_mtime_ns] if alias=='instance' else [])
+        report['approval_id']=sha(json.dumps([report,binding],sort_keys=True).encode())
+        report['message']=('请确认这是首次安装，其他位置没有旧的工作台。' if not previous else
+                           '原位置升级会保留已保存的作品，不需要重新购买。')
+        if active:report['message']+=' 请先保存，等当前任务完成，确认可关闭原工作台后再继续。'
+    return report
+
+class SameURL(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args):raise Stop('下载地址变化，已停止。')
+
+def bundle(pin,source):
+    if source:
+        blob=read(Path(source).expanduser(),pin['size'])
+    else:
+        need(pin['url'],'此候选仅支持已核验的本机安装包。')
+        opener=urllib.request.build_opener(SameURL)
+        with opener.open(pin['url'],timeout=45) as response:
+            need(response.status==200 and response.geturl()==pin['url'],'请从同一官方地址取得工作台。')
+            blob=response.read(pin['size']+1)
+    need(len(blob)==pin['size'] and sha(blob)==pin['sha256'],'安装包校验失败，未改动原工作台。')
+    payload={}
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        need(sorted(z.namelist())==sorted('LGVD-Studio/'+k for k in pin['files']),'安装包清单不符。')
+        for k,h in pin['files'].items():
+            entry=z.getinfo('LGVD-Studio/'+k)
+            need(stat.S_ISREG(entry.external_attr>>16) and entry.file_size<=4194304,'安装包包含无效项目。')
+            raw=z.read(entry)
+            need(sha(raw)==h,'程序文件校验失败。')
+            payload[k]=raw
+    return payload
+
+def unpack(path,payload,pin):
+    safe(path.parent,True)
+    made=[];dirs=[]
+    try:
+        path.mkdir(mode=0o700,exist_ok=False)
+        dirs.append(path)
+        for name,data in payload.items():
+            p=path/name
+            for d in reversed(p.parents):
+                if d==path or path not in d.parents:continue
+                if not os.path.lexists(d):
+                    d.mkdir(mode=0o700);dirs.append(d)
+                safe(d,True)
+            with p.open('xb') as stream:stream.write(data)
+            made.append((p,sha(data)))
+            if name.endswith('.command') and os.name!='nt':p.chmod(0o700)
+        verify(path,pin['files'])
+    except BaseException:
+        for f,h in reversed(made):
+            with contextlib.suppress(OSError,Stop):
+                if sha(read(f))==h:f.unlink()
+        for d in reversed(dirs):
+            with contextlib.suppress(OSError):d.rmdir()
+        raise
+
+def env():
+    keys={'HOME','USERPROFILE','LOCALAPPDATA','APPDATA','SYSTEMROOT','WINDIR','PROGRAMFILES','PROGRAMFILES(X86)',
+          'TEMP','TMP','TMPDIR','LANG','LC_ALL','LC_CTYPE','DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR',
+          'DBUS_SESSION_BUS_ADDRESS','BROWSER','SSL_CERT_FILE','SSL_CERT_DIR','HOMEDRIVE','HOMEPATH',
+          'PATHEXT','COMSPEC','USERNAME','USER','KEEPCUT_RUNTIME_ROOT','KEEPCUT_WHISPER_MODEL','KEEPCUT_WHISPER_CLI'}
+    d={k:v for k,v in os.environ.items() if k.upper() in keys}
+    d['PATH']=os.pathsep.join(x for x in os.environ.get('PATH',os.defpath).split(os.pathsep) if x and os.path.isabs(x))
+    return d
+
+def call(root,tool,*args):
+    flags=['-I','-B'] if tool=='update_keepcut.py' else ['-E','-s','-B']
+    p=subprocess.run([sys.executable,*flags,str(root/tool),*map(str,args)],cwd=root,env=env(),
+                     capture_output=True,stdin=subprocess.DEVNULL,timeout=100)
+    try:d=json.loads(p.stdout)
+    except (TypeError,ValueError,UnicodeError):d={}
+    need(not p.returncode and isinstance(d,dict) and d.get('ok') is True,
+         '升级未完成。先保存当前工作、等任务结束并正常退出；如有文件冲突，请保留原项目和程序备份。')
+    return d
+
+def upgrade(root,payload,pin,approval):
+    # The verified installer is separate from the old project and never receives
+    # credentials. It enforces the app lock, writes a program-only backup and
+    # rolls back its own changes on failure.
+    with tempfile.TemporaryDirectory(prefix='.keepcut-stage-',dir=root.parent) as tmp:
+        staging=Path(tmp)/'LGVD-Studio'
+        unpack(staging,payload,pin)
+        call(staging,'update_keepcut.py',root)
+        now=inspect(root,pin)
+        need(now.get('approval_id')==approval,'工作台状态已有变化，请重新核对。')
+        if now['running_record']:
+            call(root,'studio.py','stop')
+            until=time.monotonic()+12
+            while os.path.lexists(root/'.local/instance.json') and time.monotonic()<until:
+                time.sleep(.1)
+            need(not os.path.lexists(root/'.local/instance.json'),'原工作台仍在退出，暂不更新。')
+            time.sleep(.15)
+        verify(staging,pin['files'])
+        verify(root,pin['previous'][now['installed']])
+        res=call(staging,'update_keepcut.py',root,'--approve')
+        need(res.get('version')==pin['version'],'请确认升级已完成。')
+        verify(root,pin['files'])
+
+def reply(data):
+    print(json.dumps(data,ensure_ascii=False,allow_nan=False),flush=True)
+
+def local_path(value):
+    need(value and value.strip() and not value.startswith(('//','\\')) and
+         all(c.isprintable() for c in value) and not re.match(r'[A-Za-z][A-Za-z0-9+.-]*://',value),
+         '请指定当前电脑上的实际文件或目录。')
+    try:p=Path(value).expanduser().absolute()
+    except RuntimeError:raise Stop('无法识别该电脑上的位置。') from None
+    need('..' not in p.parts and not str(p).startswith(('//','\\')),'请使用没有上级跳转的本机路径。')
+    return str(p)
+
+def command(args):
+    op=args.op
+    extra=[]
+    need(args.value is None or op not in ('open','install','plan','menu','doctor','speech-status'),'此操作不需要额外参数。')
+    if op in PATHS:
+        extra.append(local_path(args.value))
+    elif args.value is not None:
+        need(re.fullmatch(r'P[a-f0-9]{12}',args.value),'项目编号格式不符。')
+        extra.append(args.value)
+    if op in VIA:
+        need(args.via in ('codex','claude'),'请指定当前客户端。')
+    if args.via is not None:
+        need(op in VIA|{'library','history','status','checkout','switch','menu','speech-status'},'此命令不接收客户端参数。')
+        extra+=['--via',args.via]
+    if args.ticket is not None:
+        need(op in SPEECH|{'submit'} and re.fullmatch('[0-9a-f]{24}',args.ticket),'请使用当前任务票据。')
+        extra+=['--ticket',args.ticket]
+    if args.wait is not None:
+        need(op=='next' and 0<=args.wait<=120,'请将等待接单时间设为 0 到 120 秒。')
+        extra+=['--wait',str(args.wait)]
+    if args.frames is not None or (args.output is not None and op=='analyze'):
+        need(op=='analyze' and args.frames is not None and 1<=args.frames<=12 and args.output,
+             '本机分析请同时指定 1 至 12 张镜头小图和新输出目录。')
+        extra+=['--frames',str(args.frames)]
+    if args.output is not None:
+        need(op in ('render-native','analyze'),'仅接续渲染和本机镜头分析可指定输出。')
+        extra+=['--output',local_path(args.output)]
+    need(op!='render-native' or args.output,'请指定接续渲染的输出文件名。')
+    if args.language is not None:
+        need(op in SPEECH and re.fullmatch('auto|[A-Za-z]{2,3}(?:[-_][A-Za-z]{2})?',args.language),'请选择有效的转写语言。')
+        extra+=['--language',args.language]
+    if args.subject is not None:
+        value=args.subject
+        need(op in SPEECH and len(value)<=120 and all(c.isprintable() or c=='\u3000' for c in value)
+             and not re.search(r"[/\\@]|(?:https?|file):|www\.|(?:^|\s)--|<\||\|>",value,re.I),
+             '请只填写本片主题或专有名词，限单行 120 字，不含网址、路径或邮箱。')
+        value=' '.join(value.split())
+        if value:extra+=['--subject='+value]
+    if args.base is not None or args.edition is not None:
+        need(op in SPEECH and args.value and re.fullmatch(r'v[0-9]{6}-[a-f0-9]{64}',args.base or '')
+             and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,179}',args.edition or ''),
+             '请同时提供正确的项目编号、当前版本和授权信息。')
+        extra+=['--base',args.base,'--edition',args.edition]
+    if op=='asset' or args.project is not None or args.kind is not None:
+        need(op=='asset' and re.fullmatch(r'P[0-9a-f]{12}',args.project or ''),'导入本机素材需要有效的工程编号。')
+        extra+=['--project',args.project,'--kind',args.kind or 'auto']
+    creative=(args.outline,args.actions,args.style,args.mood)
+    if any(x is not None for x in creative) or args.free_media or args.local_only:
+        need(op=='arrange','素材和剪辑设置只用于安排剪辑。')
+    if op=='arrange':
+        if args.outline is not None:extra+=['--outline',local_path(args.outline)]
+        if args.style is not None:extra+=['--style',args.style]
+        if args.mood is not None:extra+=['--mood',args.mood]
+        if args.actions:
+            need(len(set(args.actions))==len(args.actions),'剪辑动作不可重复。')
+            extra+=['--actions',*args.actions]
+        # Offline by default. Explicit opt-in is required for licensed downloads.
+        extra+=['--free-media' if args.free_media else '--local-only']
+    return [op,*extra]
+
+def parse(argv):
+    seen=set()
+    for item in argv:
+        if item.startswith('--'):
+            option=item.partition('=')[0]
+            need(option not in seen,'同一参数只能提供一次。')
+            seen.add(option)
+    p=Parser(allow_abbrev=False)
+    p.add_argument('op',choices=OPS,nargs='?',default='open')
+    p.add_argument('value',nargs='?')
+    for name in ('root','source','approved-plan','ticket','output','language','base','edition','subject','project','outline'):
+        p.add_argument('--'+name)
+    p.add_argument('--saved-and-close',action='store_true')
+    p.add_argument('--via',choices=('codex','claude'))
+    p.add_argument('--wait',type=int)
+    p.add_argument('--frames',type=int)
+    p.add_argument('--kind',choices=('music','sfx','visual','auto'))
+    p.add_argument('--style',choices=('adaptive','mobile','daily','dialogue'))
+    p.add_argument('--mood',choices=MOODS)
+    p.add_argument('--actions',nargs='+',choices=ACTIONS)
+    network=p.add_mutually_exclusive_group()
+    network.add_argument('--free-media',action='store_true')
+    network.add_argument('--local-only',action='store_true')
+    args=p.parse_args(argv)
+    if args.root is not None:args.root=local_path(args.root)
+    if args.approved_plan is not None:
+        need(args.op in ('open','install') and re.fullmatch('[0-9a-f]{64}',args.approved_plan),
+             '安装同意只用于本次核验过的打开或安装请求。')
+    if args.source is not None:
+        need(args.approved_plan,'安装前请先确认当前方案。')
+        args.source=local_path(args.source)
+    need(not args.saved_and_close or args.approved_plan,'请先由本人确认已保存并且可以关闭。')
+    return args
+
+def main():
+    os.umask(0o077)
+    need(sys.version_info>=(3,10),'请先在电脑上安装 Python 3.10 或更新版本。')
+    args=parse(sys.argv[1:])
+    cmd=command(args)
+    pin=release()
+    root=choose(args.root)
+    plan=inspect(root,pin)
+    if plan['state']=='ready' and args.approved_plan:
+        raise Stop('该程序现已就绪。之前的安装确认已失效，请重新打开工作台。')
+    if args.op=='plan':
+        reply(plan);return 0
+    if plan['state']!='ready':
+        if not args.approved_plan:
+            reply(plan);return 0 if args.op in ('open','install') else 2
+        need(args.approved_plan==plan['approval_id'],'安装位置或版本已变化，请重新确认。')
+        need(not plan['running_record'] or args.saved_and_close,'请先保存并确认可以关闭原工作台，暂未更新。')
+        payload=bundle(pin,args.source)
+        need(inspect(root,pin).get('approval_id')==args.approved_plan,'工作台状态已经变化，请重新核对。')
+        if plan['state']=='upgrade_required':
+            upgrade(root,payload,pin,args.approved_plan)
+        else:
+            safe(root.parent,True,True).mkdir(mode=0o700,parents=True,exist_ok=True)
+            unpack(root,payload,pin)
+    verify(root,pin['files'])
+    if args.op=='install':
+        reply(inspect(root,pin));return 0
+    # Only pass the authenticated client's ordinary CLI. The user confirms their
+    # account and any optional local downloads in KeepCut's own window.
+    return subprocess.run([sys.executable,'-E','-s','-B',str(root/'studio.py'),*cmd],
+                          cwd=root,env=env(),stdin=subprocess.DEVNULL).returncode
+
+if __name__=='__main__':
+    try:raise SystemExit(main())
+    except Stop as exc:reply({'state':'blocked','message':str(exc)});raise SystemExit(2)
+    except (OSError,KeyError,TypeError,ValueError,subprocess.SubprocessError,zipfile.BadZipFile):
+        reply({'state':'blocked','message':'本机程序检查未完成。请保留原目录，核对工作台版本、可用空间和文件权限。'})
+        raise SystemExit(2)
+

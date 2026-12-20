@@ -1,12 +1,16 @@
 {
   "name": "longge",
-  "metadata": { "description": "龙哥 AI 剪辑工作台与授权模板，支持本机语音识别和剪辑工具检查。" },
-  "owner": { "name": "龙哥" },
+  "metadata": {
+    "description": "KeepCut 龙哥 AI 剪辑工作台，支持在同一台电脑继续剪辑。"
+  },
+  "owner": {
+    "name": "龙哥"
+  },
   "plugins": [
     {
       "name": "longge-template",
       "source": "./",
-      "description": "龙哥剪辑模板（授权版）：问答系列口播（中文 / 马来文 / 英文）、日常口播短视频（中英双语字幕）、龙哥短视频口播（简单 / 标准 / 精修三档），附龙哥AI剪辑器工作台。订阅后用 Gmail 开通。"
+      "description": "KeepCut 龙哥 AI 剪辑工作台。通过本机工作台核验开通权限，分析口播、生成字幕并继续原项目。旧版 /longge-live 项目仍可使用。"
     }
   ]
 }

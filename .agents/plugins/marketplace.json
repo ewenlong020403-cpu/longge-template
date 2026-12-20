@@ -1,0 +1,20 @@
+{
+  "name": "longge",
+  "interface": {
+    "displayName": "KeepCut · 龙哥剪辑器"
+  },
+  "plugins": [
+    {
+      "name": "longge-template",
+      "source": {
+        "source": "local",
+        "path": "./plugins/longge-template"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
