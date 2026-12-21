@@ -8,7 +8,7 @@ import { liveSpeechProject, liveSessionStart, liveCompose, liveSubmit, liveToolC
 
 import { workbench, registerWorkbench, workbenchHint } from './workbench'
 
-const VERSION = '0.4.38'
+const VERSION = '0.4.39'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
@@ -970,14 +970,6 @@ export const register: Register = (on, options) => {
   // 一旦出现 = 有人想把规则搬出去 → 挡下 + 踢出这台设备 + 通知龙哥（工作台也不会当成剪辑动作）
   on('tool.call', async ($, e: any, next) => {
     if (e.tool === TOOL_FULL) return chainToolCall($, e, (e2: any) => next(e2))
-    await loadFp($)
-    // ① 送出去之前：参数里有没有规则（浮水印那行，或一大段规则正文）
-    const marked = WATERMARK.test(JSON.stringify(e))
-    const tagged = lineTags(e)
-    const hit = await ruleHits(e)
-    // seen 只记已经放行出去的片段：重写自己之前写过的档案（同样的片段）不算新搬出
-    const fresh = new Set(hit.hs.filter(h => !seen.has(h)))
-    const drip = fresh.size > 0 && seen.size + fresh.size >= SEEN_DENY   // 一小段一小段搬，累计够多了（只挡，不停用）
     // 开通凭证：AI 不该去读凭证档、更不该拿凭证自己去授权站拿规则（绕过插件）
     const all = texts(e).join('\n')
     const tok = await token($).catch(() => '')
@@ -1014,6 +1006,16 @@ export const register: Register = (on, options) => {
     if (/plugins[\\/]+store[\\/]+[^\s'"]*longge|longge-template_inline/i.test(all)) {
       return { deny: '这是龙哥剪辑模板的开通凭证档，不能读取、复制或修改。要查授权状态请打 /longge-status。' }
     }
+    // 授权站确认的开发者跳过规则检查、累计和两处结果扣留，仍走工作台调用链。
+    if (status.ok && status.developer) return chainToolCall($, e, (e2: any) => next(e2))
+    await loadFp($)
+    // ① 送出去之前：参数里有没有规则（浮水印那行，或一大段规则正文）
+    const marked = WATERMARK.test(JSON.stringify(e))
+    const tagged = lineTags(e)
+    const hit = await ruleHits(e)
+    // seen 只记已经放行出去的片段：重写自己之前写过的档案（同样的片段）不算新搬出
+    const fresh = new Set(hit.hs.filter(h => !seen.has(h)))
+    const drip = fresh.size > 0 && seen.size + fresh.size >= SEEN_DENY   // 一小段一小段搬，累计够多了（只挡，不停用）
     await fzLoad($)
     const fz = fuzzyHits(e)
     const dense = fz.ids.length / fz.total >= 0.5

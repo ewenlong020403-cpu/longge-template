@@ -1,6 +1,6 @@
 # KeepCut 龙哥 AI 剪辑工作台
 
-**插件 0.4.38 · 双端工作台 1.1.0**
+**插件 0.4.39 · 双端工作台 1.1.0**
 
 在电脑上任选 ChatGPT 的 Codex 或 Claude Code。首次使用可从[官网的安装入口](https://lgvdedit.com/#kc-start)选择对应的助手。老用户可以在原对话里直接说「请从官方来源 ewenlong020403-cpu/longge-template 更新龙哥插件 longge-template@longge，再用 longge-workbench 检查升级并打开原来的双端工作台，保留手调和项目」。
 
