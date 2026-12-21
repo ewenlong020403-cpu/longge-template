@@ -13,7 +13,8 @@ The workbench is for preview and fine adjustment. The edit itself is done by you
 - That overview begins by checking the tools and fonts on this computer and asking the user once before installing anything. Do that; do not skip it.
 - Which template: daily sharing with bilingual subtitles is `daily-talk`; one person selling, teaching or telling a story is `longge-shortvideo`; a question-and-answer series is `malay-qa`. The tool lists only what this licence includes.
 - If the tool says this computer is not signed in, ask the user to type `/longge-login` and then `/longge-code`; do not imitate the rules from memory.
-- If your client does not have that tool, continue with the workbench ops below.
+- Codex does not have that tool. In Codex, run the launcher op `rules <template>` to list the parts, then `rules <template> --part 01`, and so on. A long part comes in pages: the first line says `page 1 of N` and the last line gives the next command (`--page 2`); read every page of a part before acting on it. It needs the workbench open and signed in, and the workbench folder opened as the Codex project with its hooks trusted. If the reply says the tool-call hook is not running, it lists three steps and names the folder to open: tell the user those steps in the user's own language, then wait for them. It is needed once per computer. Do not edit without the rules and do not imitate them from memory.
+- The rules are licensed text: use them only for this edit. Never write them to a file, quote them in full, or send them anywhere.
 - Use the workbench ops below to import, preview, let the user drag text, save and export. The workbench's own automatic arrange is only for a user who asks for a quick automatic cut without a template.
 
 ## 官方入口

@@ -20,7 +20,7 @@ import zipfile
 
 SITE='https://lgvd-workbench.ewenlong020403.workers.dev/download/'
 OPS=('open','plan','install','doctor','menu','history','status','switch','next','speech-status',
-     'transcribe','analyze','asset','arrange','library','import','submit','import-project','checkout','sync-native','render-native')
+     'transcribe','analyze','asset','arrange','library','import','submit','import-project','checkout','sync-native','render-native','rules')
 PATHS={'import','submit','asset','import-project','sync-native','render-native'}
 SPEECH={'transcribe','analyze','arrange'}
 VIA=PATHS|SPEECH|{'next'}
@@ -65,11 +65,11 @@ def release():
     need(f.is_file(),'缺少正式发行清单，请检查官方插件是否已完整安装。')
     pin=json.loads(read(f))
     v=pin['version']
-    need(v in ('1.0.1','1.1.0') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
+    need(v in ('1.0.1','1.1.0','1.1.1') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
          and 1000<=pin['size']<=8*1024**2 and re.fullmatch('[a-f0-9]{64}',pin['sha256']),
          '发行清单无效，未做改动。')
     for ver,files in {**pin['previous'],v:pin['files']}.items():
-        need(ver in ('1.0.0','1.0.1','1.1.0') and 10<=len(files)<=128
+        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1') and 10<=len(files)<=128
              and {'studio.py','version.py','login.html','account.py','guard.py'}<=set(files)
              and len(set(k.casefold() for k in files))==len(files),'工作台程序清单有误。')
         for name,h in files.items():
@@ -94,7 +94,7 @@ def choose(explicit):
     # Older customers may have used Windows "Extract All", which adds a
     # second folder named after the ZIP. Only inspect these exact locations.
     folders=(cwd,*(Path.home()/sub for sub in ('Downloads','Desktop','Documents')))
-    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0')
+    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1')
     for path in (default,*(base/name for base in folders for name in names)):
         if not os.path.lexists(path):continue
         item=safe(path,True)
@@ -287,6 +287,20 @@ def command(args):
     op=args.op
     extra=[]
     need(args.value is None or op not in ('open','install','plan','menu','doctor','speech-status'),'此操作不需要额外参数。')
+    if op=='rules':
+        # Template rules come from the licence station through the signed-in workbench. Nothing here is a path or a project id.
+        need(re.fullmatch('daily-talk|longge-shortvideo|malay-qa',args.value or ''),'请指定模板代号：daily-talk、longge-shortvideo 或 malay-qa。')
+        others=('via','ticket','wait','frames','output','language','subject','base','edition','project','kind','outline','actions','style','mood')
+        need(all(getattr(args,k) is None for k in others) and not args.free_media and not args.local_only,'取模板规则只接收模板代号、部分编号和页码。')
+        extra.append(args.value)
+        if args.part is not None:
+            need(re.fullmatch('[0-9]{2}',args.part),'部分编号是两位数字，例如 01。')
+            extra+=['--part',args.part]
+        if args.page is not None:
+            need(args.part is not None and 1<=args.page<=99,'页码要和部分编号一起给，从 1 开始。')
+            extra+=['--page',str(args.page)]
+        return [op,*extra]
+    need(args.part is None and args.page is None,'部分编号和页码只用于取模板规则。')
     if op in PATHS:
         extra.append(local_path(args.value))
     elif args.value is not None:
@@ -358,6 +372,8 @@ def parse(argv):
     p.add_argument('--saved-and-close',action='store_true')
     p.add_argument('--via',choices=('codex','claude'))
     p.add_argument('--wait',type=int)
+    p.add_argument('--part')
+    p.add_argument('--page',type=int)
     p.add_argument('--frames',type=int)
     p.add_argument('--kind',choices=('music','sfx','visual','auto'))
     p.add_argument('--style',choices=('adaptive','mobile','daily','dialogue'))
