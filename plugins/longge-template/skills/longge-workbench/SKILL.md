@@ -5,6 +5,17 @@ description: 在已授权的 KeepCut 龙哥 AI 工作台剪辑或接续本机视
 
 # KeepCut 龙哥 AI 剪辑工作台
 
+## Editing starts from the template rules (read this first)
+
+The workbench is for preview and fine adjustment. The edit itself is done by you in this chat, following the owner's template rules.
+
+- When the user asks to cut or edit a talking video, or names a template, first call the tool `mcp__longge-template__rules` with template `daily-talk`, `longge-shortvideo` or `malay-qa` and part `01` overview (leave part empty to list the parts). Follow what it says and fetch further parts as it tells you. Do this before any workbench arrange op.
+- That overview begins by checking the tools and fonts on this computer and asking the user once before installing anything. Do that; do not skip it.
+- Which template: daily sharing with bilingual subtitles is `daily-talk`; one person selling, teaching or telling a story is `longge-shortvideo`; a question-and-answer series is `malay-qa`. The tool lists only what this licence includes.
+- If the tool says this computer is not signed in, ask the user to type `/longge-login` and then `/longge-code`; do not imitate the rules from memory.
+- If your client does not have that tool, continue with the workbench ops below.
+- Use the workbench ops below to import, preview, let the user drag text, save and export. The workbench's own automatic arrange is only for a user who asks for a quick automatic cut without a template.
+
 ## 官方入口
 
 这是指向同一个本机工作台的两个连接方式，当前对话只调用其中一个。无需同时安装两种助手。保留原生 Claude 插件的独立入口。电脑需 Python 3.10 或更新版本。若没有电脑会话或运行权限，说明应先在电脑完成准备。禁止从聊天索取敏感登录资料。

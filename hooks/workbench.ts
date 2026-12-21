@@ -14,7 +14,7 @@ let opening = false
 export function workbenchHint() {
   return '【KeepCut 双端工作台】用户说打开 KeepCut、接工作台指令或继续双端项目时，用 mcp__longge-template__workbench。' +
     '先用 op=open，登录和安装确认由本人在电脑窗口完成，不要在聊天索取验证码。用 menu 确认权限并遵循 longge-workbench 技能。' +
-    '双端和旧版的授权由各自入口核验。双端不调用旧版规则工具或 /longge-login，不读取插件目录。' +
+    'Editing itself starts from the template rules, not from the workbench. When the user asks to cut or edit a talking video, first call mcp__longge-template__rules (template id, part 01 overview first) and follow it, including its check of tools and fonts before any editing. If that tool answers that this computer is not signed in, ask the user to type /longge-login and then /longge-code, and continue once it works. Use the workbench only to preview, let the user drag text, save and export. Do not read the plugin folder. ' +
     '遇到停权或未登录就停止，不可换入口绕过。旧版 /longge-live 仍用原命令。'
 }
 export async function registerWorkbench($: any) {
