@@ -2184,6 +2184,28 @@ window.__gradeApply=()=>{try{apply()}catch(e){}};
   cb.addEventListener('pointerdown',e=>{e.preventDefault();cb.setPointerCapture(e.pointerId);hold(true)});
   ['pointerup','pointercancel','pointerleave'].forEach(t=>cb.addEventListener(t,()=>CMP&&hold(false)));
   $('grst').addEventListener('click',()=>{G=Z();changed();settle();toast('调色已归零')});
+  /* ---- 调色可以一步步退回上一个颜色（2026-12-21）：每次动完，把动之前的颜色记下来；⌘Z 也认 ---- */
+  const GH=[],GR=[];let GLS=JSON.stringify(G),GLT=0,GP=typeof PROJ!=='undefined'?PROJ:null;
+  const gbk=document.createElement('span');gbk.className='gb';gbk.id='gback';gbk.textContent='↶ 上一个颜色';
+  gbk.title='回到上一次调的颜色，可以连按；也可以按 ⌘Z / Ctrl+Z';
+  $('grst').parentNode.insertBefore(gbk,$('grst'));
+  const gDraw=()=>{gbk.style.opacity=GH.length?'1':'.45'};gDraw();
+  const gProj=()=>{const p=typeof PROJ!=='undefined'?PROJ:null;if(p!==GP){GP=p;GH.length=0;GR.length=0;GLS=JSON.stringify(G);gDraw()}};
+  const gNote=()=>{clearTimeout(GLT);GLT=setTimeout(()=>{gProj();if(DRAG)return;const s=JSON.stringify(G);if(s===GLS)return;
+    GH.push({s:GLS,u:UNDO.length});if(GH.length>60)GH.shift();GR.length=0;GLS=s;gDraw()},80)};
+  const gBack=()=>{gProj();const h=GH.pop();if(!h){toast('没有上一个颜色了');gDraw();return false}
+    GR.push(JSON.stringify(G));G=JSON.parse(h.s);GLS=h.s;changed();settle();gDraw();toast('↶ 回到上一个颜色'+(GH.length?'（还能再退 '+GH.length+' 步）':''));return true};
+  const gFwd=()=>{const s=GR.pop();if(!s)return false;GH.push({s:JSON.stringify(G),u:UNDO.length});G=JSON.parse(s);GLS=s;changed();settle();gDraw();toast('↷ 回到刚才的颜色');return true};
+  {const sec=$('grade');
+   sec.addEventListener('pointerdown',e=>{gProj();if(!e.target.closest('.gpre,#gback'))GLS=JSON.stringify(G)},true);
+   ['pointerup','click','dblclick','wheel','keyup'].forEach(t=>sec.addEventListener(t,gNote));
+   addEventListener('pointerup',gNote);
+   gbk.addEventListener('pointerdown',e=>e.stopPropagation());
+   gbk.addEventListener('click',e=>{e.stopPropagation();gBack()});
+   const _du=doUndo;doUndo=function(){const h=GH[GH.length-1];if(h&&h.u>=UNDO.length&&!document.querySelector('.capin'))return void gBack();return _du.apply(this,arguments)};
+   const _dr=doRedo;doRedo=function(){if(GR.length&&!REDO.length)return void gFwd();return _dr.apply(this,arguments)};
+   window.__gradeBack=gBack;window.__gradeSteps=()=>GH.length}
+
   /* 一键自动调色：一边调一边量（套上调色后的画面），直到亮度、对比、颜色都落在正常范围；只动亮度、对比、色温，色轮不动 */
   function gMeasure(img){const d=img.data;let n=0,sl=0,sr=0,sg=0,sb=0,hi=0,lo=0;const h=new Uint32Array(256);
     for(let i=0;i<d.length;i+=8){const r=d[i],g=d[i+1],b=d[i+2],l=.2126*r+.7152*g+.0722*b;n++;sl+=l;sr+=r;sg+=g;sb+=b;h[l|0]++;if(l>=250)hi++;if(l<=5)lo++}
