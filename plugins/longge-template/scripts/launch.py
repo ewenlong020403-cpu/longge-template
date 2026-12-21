@@ -298,7 +298,7 @@ def command(args):
     need(args.value is None or op not in ('open','install','plan','menu','doctor','speech-status'),'此操作不需要额外参数。')
     if op=='rules':
         # Template rules come from the licence station through the signed-in workbench. Nothing here is a path or a project id.
-        need(re.fullmatch('daily-talk|longge-shortvideo|malay-qa',args.value or ''),'请指定模板代号：daily-talk、longge-shortvideo 或 malay-qa。')
+        need(re.fullmatch('daily-talk|longge-shortvideo|malay-qa|real-estate',args.value or ''),'请指定模板代号：daily-talk、longge-shortvideo、malay-qa 或 real-estate。')
         others=('via','ticket','wait','frames','output','language','subject','base','edition','project','kind','outline','actions','style','mood')
         need(all(getattr(args,k) is None for k in others) and not args.free_media and not args.local_only,'取模板规则只接收模板代号、部分编号和页码。')
         extra.append(args.value)
