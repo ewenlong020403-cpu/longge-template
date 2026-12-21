@@ -65,11 +65,11 @@ def release():
     need(f.is_file(),'缺少正式发行清单，请检查官方插件是否已完整安装。')
     pin=json.loads(read(f))
     v=pin['version']
-    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
+    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
          and 1000<=pin['size']<=8*1024**2 and re.fullmatch('[a-f0-9]{64}',pin['sha256']),
          '发行清单无效，未做改动。')
     for ver,files in {**pin['previous'],v:pin['files']}.items():
-        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2') and 10<=len(files)<=128
+        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3') and 10<=len(files)<=128
              and {'studio.py','version.py','login.html','account.py','guard.py'}<=set(files)
              and len(set(k.casefold() for k in files))==len(files),'工作台程序清单有误。')
         for name,h in files.items():
@@ -94,7 +94,7 @@ def choose(explicit):
     # Older customers may have used Windows "Extract All", which adds a
     # second folder named after the ZIP. Only inspect these exact locations.
     folders=(cwd,*(Path.home()/sub for sub in ('Downloads','Desktop','Documents')))
-    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2')
+    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3')
     for path in (default,*(base/name for base in folders for name in names)):
         if not os.path.lexists(path):continue
         item=safe(path,True)
