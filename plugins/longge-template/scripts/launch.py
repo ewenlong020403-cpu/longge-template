@@ -233,13 +233,20 @@ def env():
     keys={'HOME','USERPROFILE','LOCALAPPDATA','APPDATA','SYSTEMROOT','WINDIR','PROGRAMFILES','PROGRAMFILES(X86)',
           'TEMP','TMP','TMPDIR','LANG','LC_ALL','LC_CTYPE','DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR',
           'DBUS_SESSION_BUS_ADDRESS','BROWSER','SSL_CERT_FILE','SSL_CERT_DIR','HOMEDRIVE','HOMEPATH',
-          'PATHEXT','COMSPEC','USERNAME','USER','KEEPCUT_RUNTIME_ROOT','KEEPCUT_WHISPER_MODEL','KEEPCUT_WHISPER_CLI'}
+          'PATHEXT','COMSPEC','USERNAME','USER','KEEPCUT_RUNTIME_ROOT','KEEPCUT_WHISPER_MODEL','KEEPCUT_WHISPER_CLI',
+          'PROCESSOR_ARCHITECTURE','PROCESSOR_ARCHITEW6432','NUMBER_OF_PROCESSORS','SYSTEMDRIVE','PROGRAMDATA'}
     d={k:v for k,v in os.environ.items() if k.upper() in keys}
     d['PATH']=os.pathsep.join(x for x in os.environ.get('PATH',os.defpath).split(os.pathsep) if x and os.path.isabs(x))
     return d
 
+def utf8_output():
+    # Windows writes a pipe in the ANSI code page before Python 3.15, which breaks Chinese replies.
+    for stream in (sys.stdout,sys.stderr):
+        with contextlib.suppress(AttributeError,ValueError,OSError):stream.reconfigure(encoding='utf-8')
+
 def call(root,tool,*args):
-    flags=['-I','-B'] if tool=='update_keepcut.py' else ['-E','-s','-B']
+    # -X utf8 is an option, not an environment variable, so it still applies with -I and -E.
+    flags=['-I','-B','-X','utf8'] if tool=='update_keepcut.py' else ['-E','-s','-B','-X','utf8']
     p=subprocess.run([sys.executable,*flags,str(root/tool),*map(str,args)],cwd=root,env=env(),
                      capture_output=True,stdin=subprocess.DEVNULL,timeout=100)
     try:d=json.loads(p.stdout)
@@ -422,10 +429,11 @@ def main():
         reply(inspect(root,pin));return 0
     # Only pass the authenticated client's ordinary CLI. The user confirms their
     # account and any optional local downloads in KeepCut's own window.
-    return subprocess.run([sys.executable,'-E','-s','-B',str(root/'studio.py'),*cmd],
+    return subprocess.run([sys.executable,'-E','-s','-B','-X','utf8',str(root/'studio.py'),*cmd],
                           cwd=root,env=env(),stdin=subprocess.DEVNULL).returncode
 
 if __name__=='__main__':
+    utf8_output()
     try:raise SystemExit(main())
     except Stop as exc:reply({'state':'blocked','message':str(exc)});raise SystemExit(2)
     except (OSError,KeyError,TypeError,ValueError,subprocess.SubprocessError,zipfile.BadZipFile):
