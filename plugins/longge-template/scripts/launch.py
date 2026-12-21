@@ -138,7 +138,9 @@ def verify(root,files):
             if re.fullmatch(r'\.keepcut-program-[A-Za-z0-9_-]+',p.name) or review_folder(p):continue
         elif p.suffix.lower() in DOCUMENTS or p.name in ('.DS_Store','desktop.ini','Thumbs.db'):
             safe(p);continue
-        raise Stop('工作台目录有额外程序或文件夹，保留原件并停止。')
+        kind='文件夹' if p.is_dir() else '文件'
+        raise Stop(f'工作台目录里有一个不是工作台自己的{kind}：「{p.name}」，为了安全没有升级，原件都保留着。'
+                   '请把它移到「我的剪辑」里或工作台资料夹外面（不要删除），再重新打开工作台。')
 
 def identify(root,pin):
     if not os.path.lexists(root):return None
