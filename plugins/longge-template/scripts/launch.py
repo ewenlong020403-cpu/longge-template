@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -65,11 +66,11 @@ def release():
     need(f.is_file(),'缺少正式发行清单，请检查官方插件是否已完整安装。')
     pin=json.loads(read(f))
     v=pin['version']
-    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
+    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
          and 1000<=pin['size']<=8*1024**2 and re.fullmatch('[a-f0-9]{64}',pin['sha256']),
          '发行清单无效，未做改动。')
     for ver,files in {**pin['previous'],v:pin['files']}.items():
-        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3') and 10<=len(files)<=128
+        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4') and 10<=len(files)<=128
              and {'studio.py','version.py','login.html','account.py','guard.py'}<=set(files)
              and len(set(k.casefold() for k in files))==len(files),'工作台程序清单有误。')
         for name,h in files.items():
@@ -94,7 +95,7 @@ def choose(explicit):
     # Older customers may have used Windows "Extract All", which adds a
     # second folder named after the ZIP. Only inspect these exact locations.
     folders=(cwd,*(Path.home()/sub for sub in ('Downloads','Desktop','Documents')))
-    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3')
+    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4')
     for path in (default,*(base/name for base in folders for name in names)):
         if not os.path.lexists(path):continue
         item=safe(path,True)
@@ -257,6 +258,17 @@ def call(root,tool,*args):
          '升级未完成。先保存当前工作、等任务结束并正常退出；如有文件冲突，请保留原项目和程序备份。')
     return d
 
+def answering(root):
+    # Versions up to 1.1.3 leave this record behind when their window is closed or the computer is switched off.
+    # Only ask the old workbench to stop when something still listens there. The updater checks the app lock itself.
+    try:port=int(json.loads(read(root/'.local/instance.json'))['port'])
+    except Stop:raise
+    except (OSError,KeyError,TypeError,ValueError):return False
+    with socket.socket() as s:
+        s.settimeout(2)
+        try:return s.connect_ex(('127.0.0.1',port))==0
+        except (OSError,OverflowError):return False
+
 def upgrade(root,payload,pin,approval):
     # The verified installer is separate from the old project and never receives
     # credentials. It enforces the app lock, writes a program-only backup and
@@ -267,7 +279,7 @@ def upgrade(root,payload,pin,approval):
         call(staging,'update_keepcut.py',root)
         now=inspect(root,pin)
         need(now.get('approval_id')==approval,'工作台状态已有变化，请重新核对。')
-        if now['running_record']:
+        if now['running_record'] and answering(root):
             call(root,'studio.py','stop')
             until=time.monotonic()+12
             while os.path.lexists(root/'.local/instance.json') and time.monotonic()<until:

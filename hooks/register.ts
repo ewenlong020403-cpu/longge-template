@@ -8,7 +8,7 @@ import { liveSpeechProject, liveSessionStart, liveCompose, liveSubmit, liveToolC
 
 import { workbench, registerWorkbench, workbenchHint } from './workbench'
 
-const VERSION = '0.4.48'
+const VERSION = '0.4.50'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
@@ -82,9 +82,23 @@ async function loadFp($: any) {
   fpLoaded = true
   try { const s = String((await $.store.get('fp')) || ''); if (s) for (const x of s.split(',')) fp.add(parseInt(x, 36)) } catch {}
 }
+// ``` 围起来的程序（例如房地产 09 的玻璃字程序）是规则要 AI 存成文件来跑的，不算搬规则：不记指纹，旧版记过的也拿掉。
+// 围栏以外的规则照旧认得；围栏没有成对就整份都当规则。
+function fenced(t: string): { prose: string; code: string } {
+  const prose: string[] = [], code: string[] = []
+  let open = false
+  for (const l of t.split('\n')) {
+    if (/^\s*```/.test(l)) open = !open
+    else (open ? code : prose).push(l)
+  }
+  return open ? { prose: t, code: '' } : { prose: prose.join('\n'), code: code.join('\n') }
+}
 async function learn($: any, text: string) {
   await loadFp($)
-  windows(norm(text), h => { if (fp.size < FP_MAX) fp.add(h) })
+  const { prose, code } = fenced(text), keep = new Set<number>()
+  windows(norm(prose), h => { keep.add(h) })
+  windows(norm(code), h => { if (!keep.has(h)) fp.delete(h) })
+  for (const h of keep) if (fp.size < FP_MAX) fp.add(h)
   try { await $.store.set('fp', [...fp].map(x => x.toString(36)).join(',')) } catch {}
 }
 
@@ -120,8 +134,16 @@ async function fzLoad($: any) {
 }
 async function fzLearn($: any, text: string) {
   await fzLoad($)
+  const { prose, code } = fenced(text)
+  const own = new Set(sentences(prose).map(s => bigrams(s).join(',')))
+  const drop = new Set(sentences(code).map(s => bigrams(s).join(',')).filter(k => !own.has(k)))
+  if (fzSents.some(b => drop.has(b.join(',')))) {
+    const left = fzSents.filter(b => !drop.has(b.join(',')))
+    fzSents = []; fzIndex.clear(); fzSeen.clear()
+    for (const b of left) fzAdd(b)
+  }
   const have = new Set(fzSents.map(x => x.join(',')))
-  for (const st of sentences(text)) { const bg = bigrams(st); if (bg.length >= 10 && !have.has(bg.join(',')) && fzSents.length < 20000) { fzAdd(bg); have.add(bg.join(',')) } }
+  for (const st of sentences(prose)) { const bg = bigrams(st); if (bg.length >= 10 && !have.has(bg.join(',')) && fzSents.length < 20000) { fzAdd(bg); have.add(bg.join(',')) } }
   try { await $.store.set('fz', fzSents.map(b => b.map(x => x.toString(36)).join(',')).join(';')) } catch {}
 }
 // 回传：像几句规则（不同的句子）
