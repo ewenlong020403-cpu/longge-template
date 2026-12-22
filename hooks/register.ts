@@ -8,7 +8,7 @@ import { liveSpeechProject, liveSessionStart, liveCompose, liveSubmit, liveToolC
 
 import { workbench, registerWorkbench, workbenchHint } from './workbench'
 
-const VERSION = '0.4.52'
+const VERSION = '0.4.53'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
@@ -790,11 +790,11 @@ async function selfUpdate($: any): Promise<string> {
       // 磁盘上可能已经是新版、只是还没换上（上次没按 Enter 执行 /reload-plugins）：比对已安装的版本
       let disk = now !== before ? now : ''
       if (!now) try { disk = String(((JSON.parse(String(await $.fs.read(String($.plugin.root).replace(/[\\/]cache[\\/][\s\S]*$/, '') + '/installed_plugins.json'))).plugins || {})['longge-template@longge'] || [])[0]?.version || '') } catch {}
-      if (!(disk && before && disk !== before)) return `✓ 龙哥插件已是最新版${now || before ? '（' + (now || before) + '）' : ''}。要检查双端工作台，请发送「打开龙哥双端工作台并检查升级」。`
+      if (!(disk && before && disk !== before)) return `✓ 龙哥插件已是最新版${now || before ? '（' + (now || before) + '）' : ''}。要检查双端工作台，请发送「打开 KeepCut」。`
       now = disk
     }
     try { await $.prompt.fill({ text: '/reload-plugins', mode: 'replace' }) } catch {}
-    return `✓ 龙哥插件已更新${before ? '：' + before + ' → ' : '到 '}${now || '最新版'}。  输入框已经帮你填好 /reload-plugins，直接按 Enter 就换成新版（或把 Claude Code 关掉重开），再发送「打开龙哥双端工作台并检查升级」。只继续旧版项目可用 /longge-live。`
+    return `✓ 龙哥插件已更新${before ? '：' + before + ' → ' : '到 '}${now || '最新版'}。  输入框已经帮你填好 /reload-plugins，直接按 Enter 就换成新版（或把 Claude Code 关掉重开），再发送「打开 KeepCut」。只继续旧版项目可用 /longge-live。`
   } finally {
     updating = false
     try { $.ui.status(statusLine()) } catch {}
@@ -894,7 +894,7 @@ async function setup($: any) {
   await $.command.register({ name: 'longge-code', description: '输入寄到 Gmail 的 6 位验证码', argumentHint: '[验证码]' })
   await $.command.register({ name: 'longge-status', description: '查看龙哥剪辑模板的授权状态' })
   await $.command.register({ name: 'longge-logout', description: '从这台电脑登出龙哥剪辑模板' })
-  await $.command.register({ name: 'longge-update', description: '更新龙哥插件。重载后打开双端工作台检查升级。' })
+  await $.command.register({ name: 'longge-update', description: '更新龙哥插件。更新好以后说「打开 KeepCut」。' })
   // 问新版、查授权同时问，合计最多等 START_WAIT
   answered = false
   const auth = check($).then(() => {

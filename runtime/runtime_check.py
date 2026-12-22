@@ -1,22 +1,38 @@
 """KeepCut local preflight. 'check' and 'test' never install or download."""
 import argparse
+import contextlib
+import errno
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import platform
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import uuid
 
-# Microsoft/winget-pkgs manifests/g/Gyan/FFmpeg/9.1/Gyan.FFmpeg.installer.yaml
-# Same size and digest as the upstream GyanD/codexffmpeg release asset.
-_WIN_URL = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.zip"
-_WIN_SHA = "f9a83be8f97b8989a223a15e4af234accd0842bacf7c126af5a3aae759785e48"
-_WIN_BYTES = 264268459
+# Size and digest as published with the upstream GyanD/codexffmpeg release and on gyan.dev.
+# "essentials" is the same version from the same author as "full", at less than half the size. It has
+# every filter, encoder and format that KeepCut uses. A "full" that is already installed stays in use.
+_WIN_URL = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip"
+_WIN_SHA = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+_WIN_BYTES = 119467219
+_WIN_TOOLS = 220965888  # both programs unpacked
+_PAIR = ("ffprobe.exe", "ffmpeg.exe")  # placed in this order: without ffmpeg.exe a folder never counts
 _FONT = {"Darwin": "PingFang SC", "Windows": "Microsoft YaHei"}
 _BREW = ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")
+# Seconds for one start, for all starts of a quick check, and of a deep one. A program that is new, or
+# met by a new virus database, is scanned before it opens. On an older laptop that can take a minute.
+_LIMITS = (28, 28, 100)  # the plugin itself stops waiting at 45 and 180
+_HELD = (5, 32, 33)  # Windows: refused while another program still has the file
+_MOVES = (.5, 1, 2, 3, 5, 5, 10, 10, 10, 10)
+_clock = threading.local()
 
 
 def _module(name):
@@ -44,7 +60,10 @@ def _root(root):
 
 
 def _executable(p):
-    return p.is_file() and os.access(p, os.X_OK)
+    try:
+        return p.is_file() and os.access(p, os.X_OK)
+    except OSError:  # a folder on PATH that this person may not open
+        return False
 
 
 def _paths(root):
@@ -54,9 +73,14 @@ def _paths(root):
     if system == "Windows":
         dirs[:0] = sorted((d for d in local.glob("ffmpeg-9.1-*")
                            if not d.is_symlink()), reverse=True)
-        if os.environ.get("LOCALAPPDATA"):
-            wg = Path(os.environ["LOCALAPPDATA"]) / "Microsoft/WinGet"
-            dirs += [wg / "Links", *wg.glob("Packages/Gyan.FFmpeg_*/ffmpeg*/bin")]
+        # Somebody may put the whole unpacked package here by hand instead of the two programs alone.
+        dirs += [*local.glob("ffmpeg*/bin"), *local.glob("ffmpeg*/ffmpeg*/bin")]
+        # winget installs for one user or for the whole computer. A program that is already
+        # running does not get the new PATH, so look in the folders themselves.
+        for name, place in (("LOCALAPPDATA", "Microsoft/WinGet"), ("ProgramFiles", "WinGet")):
+            if os.environ.get(name):
+                wg = Path(os.environ[name]) / place
+                dirs += [wg / "Links", *wg.glob("Packages/Gyan.FFmpeg*/ffmpeg*/bin")]
     elif system == "Darwin":
         try:
             private = _module("mac_media").destination(_root(root))
@@ -71,10 +95,57 @@ def _paths(root):
     return list(dict.fromkeys(d for d in dirs if d.is_absolute() and d != Path.cwd()))
 
 
-def _run(args, cwd, timeout=15):
-    return subprocess.run(list(map(str, args)), cwd=cwd, capture_output=True,
-                          stdin=subprocess.DEVNULL, timeout=timeout,
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+@contextlib.contextmanager
+def _allow(each, total, hold=0):
+    """Seconds for every program started inside: one start, all of them, and a file still in use."""
+    outer = getattr(_clock, "limits", None)
+    _clock.limits = each, time.monotonic() + total, hold
+    try:
+        yield
+    finally:
+        _clock.limits = outer
+
+
+def _run(args, cwd):
+    begun = time.monotonic()
+    each, end, hold = getattr(_clock, "limits", None) or (15, begun + 60, 0)
+    while True:
+        left = min(each, end - time.monotonic())
+        if left <= 0:
+            raise subprocess.TimeoutExpired("media tool", each)
+        try:
+            return subprocess.run(list(map(str, args)), cwd=cwd, capture_output=True,
+                                  stdin=subprocess.DEVNULL, timeout=left,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in _HELD or time.monotonic() - begun >= hold:
+                raise
+        time.sleep(1)
+
+
+def _busy(exc):
+    """The program is there, but it did not answer in time or another program is still reading it."""
+    return isinstance(exc, subprocess.TimeoutExpired) or getattr(exc, "winerror", None) in (32, 33)
+
+
+@contextlib.contextmanager
+def _scratch(prefix, where):
+    """A private working folder. What an antivirus still holds when it is cleared is left behind:
+    that must never turn a finished step into a failed one. On Windows the folder has the ordinary
+    rights of its parent, because a program that is moved out of it keeps them."""
+    hold = Path(where) / (prefix + uuid.uuid4().hex[:12])
+    hold.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+    try:
+        yield hold
+    finally:
+        for wait in (.3, 1, 3, 0):
+            try:
+                shutil.rmtree(hold)
+                break
+            except FileNotFoundError:
+                break
+            except OSError:
+                time.sleep(wait)
 
 
 def _capabilities(ffmpeg):
@@ -89,7 +160,13 @@ def _capabilities(ffmpeg):
     return missing
 
 
+def _rank(absent):
+    """Which copy to prefer: complete, not answering yet, unusable."""
+    return 0 if not absent else 1 if absent == ["slow"] else 2
+
+
 def _choose(root, verify=True):
+    """(ffmpeg, ffprobe, what is missing). ["slow"] means that nothing is missing, it only takes long to open."""
     suffix = ".exe" if platform.system() == "Windows" else ""
     dirs = _paths(root)
     def tools(name):
@@ -104,26 +181,28 @@ def _choose(root, verify=True):
     for p in encoders:
         try:
             absent = _capabilities(p) if verify or len(encoders) > 1 else []
-        except (OSError, subprocess.SubprocessError):
-            absent = ["ffmpeg"]
-        if not absent or selected is None:
+        except (OSError, subprocess.SubprocessError) as exc:
+            absent = ["slow" if _busy(exc) else "ffmpeg"]
+        if selected is None or _rank(absent) < _rank(missing):
             selected, missing = p, absent
         if not absent:
             break
     # Prefer a matching probe over another installation earlier on PATH.
     probes.sort(key=lambda p: not selected or p.parent != selected.parent)
+    lost = "ffprobe"
     for p in probes:
         try:
             if not (verify or len(probes) > 1) or _run([p, "-version"], p.parent).returncode == 0:
                 return selected, p, missing
-        except (OSError, subprocess.SubprocessError):
-            pass
-    return selected, None, missing + ["ffprobe"]
+        except (OSError, subprocess.SubprocessError) as exc:
+            lost = "slow" if _busy(exc) else lost
+    return selected, None, [*dict.fromkeys(missing + [lost])]
 
 
 def configure_path(root=None):
     """Use already-installed tools for this process and children only."""
-    ffmpeg, ffprobe, _ = _choose(root, verify=False)
+    with _allow(8, 12):  # the workbench is waiting to open: the best copy so far will do
+        ffmpeg, ffprobe, _ = _choose(root, verify=False)
     folders = [str(p.parent) for p in (ffmpeg, ffprobe) if p is not None]
     if folders:
         os.environ["PATH"] = os.pathsep.join(dict.fromkeys(folders + os.get_exec_path()))
@@ -147,14 +226,14 @@ Dialogue: 0,0:00:00.20,0:00:00.40,Main,,0,0,0,,剪
 
 def _roundtrip(ffmpeg, ffprobe, font):
     """Exercise ASS, two distinct Chinese glyphs, H.264 and real AAC decoding."""
-    with tempfile.TemporaryDirectory(prefix="keepcut-media-") as tmp:
+    with _scratch("keepcut-media-", tempfile.gettempdir()) as tmp:
         (Path(tmp) / "test.ass").write_text(_ass(font), encoding="utf8")
         ff = [ffmpeg, "-nostdin", "-hide_banner", "-threads", "1"]
         encoded = _run(ff + ["-f", "lavfi", "-i", "color=black:s=320x180:r=10:d=0.4",
                              "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.4",
                              "-vf", "ass=test.ass", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                              "-threads", "1", "-preset", "veryfast", "-crf", "16", "-c:a", "aac",
-                             "-ar", "48000", "-t", "0.4", "-n", "test.mp4"], tmp, 30)
+                             "-ar", "48000", "-t", "0.4", "-n", "test.mp4"], tmp)
         if encoded.returncode:
             return ["encode"]
         if b"failed to find any fallback" in encoded.stderr.lower():
@@ -183,20 +262,32 @@ def _roundtrip(ffmpeg, ffprobe, font):
     return []
 
 
+def _lack(bad, font):
+    """What the person reads: what happened, then what to do."""
+    if bad == ["font"]:
+        return "请补齐中文字体 " + font + " 或系统中文语言包，再重试。"
+    if bad == ["slow"]:
+        return ("处理影片的工具已经在电脑里，只是这次开得太慢，多半是防毒软件正在检查它。"
+                "请等一两分钟再重新检查，不用重新下载。")
+    if "ffmpeg" in bad or "ffprobe" in bad:
+        return "这台电脑还没有能用的处理影片的工具（FFmpeg）。"
+    if bad[0] in ("encode", "aac_decode", "h264_decode", "media_test"):
+        return "处理影片的工具（FFmpeg）在这台电脑上试做影片没有成功。"
+    return "这台电脑处理影片的工具（FFmpeg）少了几样功能：" + "、".join(bad) + "。"
+
+
 def _media(root):
     font = _FONT.get(platform.system(), "Noto Sans CJK SC")
     ffmpeg, ffprobe, bad = _choose(root)
     if not bad:
         try:
             bad = _roundtrip(ffmpeg, ffprobe, font)
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-            bad = ["media_test"]
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+            bad = ["slow" if _busy(exc) else "media_test"]
     return dict(ok=not bad, ffmpeg=ffmpeg is not None and "ffmpeg" not in bad,
                 ffprobe=ffprobe is not None and "ffprobe" not in bad, font=font,
                 missing=bad, roundtrip=not bad,
-                message=("H.264、AAC、音视频解码和中文字幕实测通过。" if not bad else
-                         "请补齐中文字体 " + font + " 或系统中文语言包，再重试。" if bad == ["font"] else
-                         "FFmpeg 检查失败，缺少或不可用的功能为 " + "、".join(bad) + "。"))
+                message=_lack(bad, font) if bad else "H.264、AAC、音视频解码和中文字幕实测通过。")
 
 
 def _brew():
@@ -224,7 +315,246 @@ def _ffmpeg_plan():
     return dict(name="ffmpeg", label=msg, automatic=False, bytes=0)
 
 
-def _install_ffmpeg(root, item=None):
+# Why an installation stopped, for the person and for support. The number that may follow the
+# code is the system's or the website's own error number.
+_KINDS = dict(network="F1", blocked="F2", http="F2", source="F2", range="F2",
+              checksum="F3", size="F3", length="F3", archive="F3", binary="F3", signature="F3",
+              space="F4", guarded="F5",
+              start="F6", test="F6", self_test="F6", version="F6", incompatible="F6",
+              other="F7", disk="F7", install="F7", slow="F8", brew="F9")
+_TOLD = dict(
+    F1="网络断了，自动接了几次都接不上。请换一个稳定的网络，再装一次。",
+    F2="连不上下载网站，可能是这个网络挡住了它。请改用手机热点，或过半小时再装一次。",
+    F3="下载回来的文件不对，已经丢掉，没有用它。请换一个网络，再装一次。",
+    F4="%(where)s空间不够，%(short)s再装一次。",
+    F5="被电脑的防毒软件挡住或拿走了。请打开防毒软件的保护记录，允许%(file)s，再装一次。",
+    F6="下载好了，但在这台电脑上打不开。请更新系统、重开电脑，再装一次。",
+    F7="碰到没见过的状况。请重开电脑，再装一次。还是不行，就把代号发给龙哥。",
+    F8="第一次打开它等太久，防毒软件可能还在检查。请等几分钟，再装一次。",
+    F9="Homebrew 没有装成。请让你的 Claude 或 Codex 执行 brew install %(brew)s，再回来重新检查。")
+# The speech program needs Microsoft's Visual C++ files. These numbers: not there, or too old.
+_VC = ("C0000135", "C0000139", "C0000142", "C0000005")
+_VC_TOLD = ("这台电脑少了微软的一个小组件，或是它太旧。请让你的 Claude 或 Codex 执行 "
+            "winget install --id Microsoft.VCRedist.2015+.x64 -e，Windows 问你就按「是」，再装一次。")
+_NAMES = dict(ffmpeg="处理影片的工具", whisper="语音识别程序", model="听懂讲话的语音模型")
+_STEPS = dict(download="下载", open="解开", test="第一次打开", place="放到位置", install="安装")
+_LOG = "安装记录.txt"
+
+
+class _Stop(RuntimeError):
+    """An installation that ended for a known reason."""
+    def __init__(self, code, number="", short=0, step="install", got=0):
+        super().__init__(code)
+        self.code = str(code or "other")
+        self.number = str(number or "")
+        self.short = short  # bytes of disk space missing
+        self.step = step
+        self.got = got  # bytes that had arrived
+
+
+def _why(exc):
+    """(reason, number, bytes short) of whatever ended an installation. Never its text or a path."""
+    if isinstance(getattr(exc, "number", None), str):  # _Stop, or the download module
+        return exc.code, exc.number, exc.short
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and code not in ("network", "install"):  # mac_media, already precise
+        return code, "", 0
+    seen = exc.__cause__ or exc if isinstance(code, str) else exc
+    while isinstance(getattr(seen, "reason", None), BaseException):  # urllib wraps the real error
+        seen = seen.reason
+    if type(getattr(seen, "code", None)) is int:
+        return "http", str(seen.code), 0
+    if isinstance(seen, subprocess.SubprocessError):
+        return "slow" if isinstance(seen, subprocess.TimeoutExpired) else "start", "", 0
+    reason, number = code or "other", ""
+    if isinstance(seen, OSError):
+        win, number = getattr(seen, "winerror", None), seen.errno
+        if win in (39, 112) or number in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+            reason = "space"
+        elif code == "network":
+            pass
+        elif win in (*_HELD, 225, 226, 1260, *range(4550, 4561)) or (
+                platform.system() == "Windows" and (isinstance(seen, (PermissionError, FileNotFoundError))
+                                                    or win is None and number == errno.EINVAL)):  # open(): a virus
+            reason = "guarded"
+        elif win in (14, 193, 216, 740, 14001) or number in (errno.ENOEXEC, 86):
+            reason = "start"
+        number = win or number
+    return reason, str(number or ""), 0
+
+
+def _remember(root, name, outcome, step="install", got=0):
+    """Keep the last few results next to the tools, for support. Never a name, a path or an error
+    text, and never sent anywhere."""
+    try:
+        base = _root(root)
+        path = base / _LOG
+        if base.is_symlink() or path.is_symlink():
+            return
+        ask = getattr(sys, "getwindowsversion", None)
+        system = "Windows %d.%d.%d" % tuple(ask()[:3]) if ask else platform.system() + " " + platform.release()
+        line = " | ".join((time.strftime("%Y-%m-%d %H:%M"), _NAMES.get(name, "组件"), _STEPS.get(step, "安装"),
+                           outcome, "已下载 %.1f MB" % (got / 1e6),
+                           "剩 %.1f GB" % (shutil.disk_usage(base).free / 1e9),
+                           system + " " + platform.machine(), "Python " + platform.python_version()))
+        old = []
+        if path.is_file() and path.stat().st_size < 65536:
+            old = path.read_text(encoding="utf8", errors="replace").splitlines()[-7:]
+        path.write_text("\n".join([*old, line]) + "\n", encoding="utf8")
+    except (OSError, ValueError):
+        pass
+
+
+def _failed(root, name, exc, said=""):
+    """Write down why an installation stopped, and say it in one sentence."""
+    reason, number, short = _why(exc)
+    kind = _KINDS.get(reason, "F7")
+    mark = "-".join([kind, *re.findall("[0-9A-Za-z]+", number)])[:24]
+    _remember(root, name, mark + " " + reason, getattr(exc, "step", "install"), getattr(exc, "got", 0))
+    drive = _root(root).drive
+    text = (_VC_TOLD if name == "whisper" and number in _VC else _TOLD[kind]) % dict(
+        where=drive[0].upper() + " 盘" if re.fullmatch("[A-Za-z]:", drive) else "这台电脑",
+        short="还差大约 %d MB。请先清出空间，" % (short // 1000000 + 1) if short > 0 else "装到一半就满了。请先清出 1 GB，",
+        file=dict(ffmpeg=" ffmpeg", whisper=" whisper").get(name, "它"),
+        brew=dict(whisper="whisper.cpp").get(name, "ffmpeg-full"))
+    if said and (reason not in _KINDS or reason == "incompatible"):
+        text = said  # the download module knows better
+    return "%s没装好：%s（代号 %s）" % (_NAMES.get(name, "组件"), text, mark)
+
+
+def _in_use(exc):
+    """Windows refused because another program still has the file. open() tells no more than errno 13."""
+    win = getattr(exc, "winerror", None)
+    return win in _HELD or win is None and exc.errno == errno.EACCES and platform.system() == "Windows"
+
+
+def _patient(move, waits):
+    """Do `move`, again and again while Windows says that another program still has the file."""
+    for wait in (*waits, None):
+        try:
+            return move()
+        except OSError as exc:
+            if wait is None or not _in_use(exc):
+                raise
+        time.sleep(wait)
+
+
+def _short(folder, need):
+    """Bytes of disk space missing, with a little to spare. Zero or less: enough."""
+    return need + 64 * 1024 * 1024 - shutil.disk_usage(folder).free
+
+
+def _sweep(dest):
+    """Clear our own unfinished folders from earlier tries once they are hours old. Nothing else."""
+    for p in dest.iterdir():
+        with contextlib.suppress(OSError):
+            half = re.fullmatch(r"ffmpeg-9\.1-[0-9a-f]{32}", p.name) and not (p / "ffmpeg.exe").exists()
+            if ((half or re.fullmatch(r"\.media-[0-9a-z_]{8,12}", p.name)) and p.is_dir()
+                    and not p.is_symlink() and time.time() - p.stat().st_mtime > 6 * 3600):
+                shutil.rmtree(p, ignore_errors=True)
+
+
+def _prove(folder):
+    """Raise unless both programs open on this computer and make a small film."""
+    video, probe = folder / "ffmpeg.exe", folder / "ffprobe.exe"
+    bad = _capabilities(video) or _roundtrip(video, probe, _FONT["Windows"])
+    if bad in ([], ["font"]):
+        return
+    for tool in (video, probe):  # does it open at all?
+        code = _run([tool, "-version"], folder).returncode & 0xFFFFFFFF
+        if code:
+            raise _Stop("guarded" if code in (0xC0000022, 0xC0000428) else "start", "%X" % code)
+    raise _Stop("test", "-".join(bad))
+
+
+def _place(source, target):
+    part = target.with_name(target.name + ".part")
+    first, second = hashlib.sha256(), hashlib.sha256()
+    with source.open("rb") as src, part.open("wb") as out:
+        for block in iter(lambda: src.read(1024 * 1024), b""):
+            first.update(block)
+            out.write(block)
+    with part.open("rb") as copy:
+        for block in iter(lambda: copy.read(1024 * 1024), b""):
+            second.update(block)
+    if first.digest() != second.digest():
+        raise _Stop("checksum")
+    _patient(lambda: part.rename(target), _MOVES[:7])
+
+
+def _publish(folder, dest):
+    """Put the tested pair in its place and return that folder. An older copy is never overwritten.
+
+    Windows refuses to move a folder while an antivirus still reads in it. Wait about a minute,
+    then copy the programs one by one, compare each copy, and try the pair again.
+    """
+    home = dest / ("ffmpeg-9.1-" + uuid.uuid4().hex)
+    try:
+        _patient(lambda: folder.rename(home), _MOVES)
+    except OSError as exc:
+        if not _in_use(exc):
+            raise
+        short = _short(dest, _WIN_TOOLS)
+        if short > 0:
+            raise _Stop("space", short=short) from exc
+        home.mkdir()
+        try:
+            for name in _PAIR:
+                _patient(lambda: _place(folder / name, home / name), _MOVES[:7])
+            _prove(home)
+        except BaseException:
+            shutil.rmtree(home, ignore_errors=True)
+            raise
+    if not all((home / name).is_file() for name in _PAIR):
+        raise _Stop("guarded")
+    return home
+
+
+def _install_windows(root, progress=None):
+    """Download, unpack, try out, then put in place. Returns the new folder."""
+    step, got = "download", 0
+
+    def now(name, done=0, total=0):
+        nonlocal step, got
+        step, got = "download" if name == "wait" else name, done or got
+        if progress is not None:
+            progress("ffmpeg", name, done, total)
+
+    installer = _module("runtime_install")
+    dest = _root(root) / "bin"
+    need = _WIN_BYTES + _WIN_TOOLS
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+        if dest.is_symlink():
+            raise _Stop("path")
+        _sweep(dest)
+        if _short(dest, need) > 0:
+            raise _Stop("space")
+        watch = {} if progress is None else dict(
+            progress=lambda done, total, waiting: now("wait" if waiting else "download", done, total))
+        with _scratch(".media-", dest) as hold:
+            folder, archive = hold / "bin", hold / "ffmpeg.zip"
+            installer.download_verified(_WIN_URL, _WIN_SHA, archive, _WIN_BYTES, **watch)
+            now("open")
+            folder.mkdir()
+            installer.extract_win_tools(archive, folder, ["ffmpeg.exe", "ffprobe.exe"])
+            with contextlib.suppress(OSError):
+                archive.unlink()
+            now("test")
+            with _allow(240, 600, 60):
+                _prove(folder)
+                now("place")
+                return _publish(folder, dest)
+    except Exception as exc:
+        reason, number, short = _why(exc)
+        if reason == "space" and short <= 0:
+            with contextlib.suppress(OSError):
+                short = _short(dest, need)
+        raise _Stop(reason, number, short, step, getattr(exc, "got", 0) or got) from exc
+
+
+def _install_ffmpeg(root, item=None, progress=None):
+    """Returns the new folder on Windows."""
     plan = _ffmpeg_plan()
     if not plan["automatic"] or (item is not None and item != plan):
         raise RuntimeError("Media installation plan changed")
@@ -232,36 +562,32 @@ def _install_ffmpeg(root, item=None):
         if plan.get("method") == "mac_private":
             def verify(video, probe):
                 return not _capabilities(video) and _roundtrip(video, probe, _FONT["Darwin"]) in ([], ["font"])
-            _module("mac_media").install(_root(root), approved=True, verify=verify)
+            try:
+                with _allow(120, 300):
+                    _module("mac_media").install(_root(root), approved=True, verify=verify)
+            except RuntimeError as exc:
+                if getattr(exc, "code", None) != "space":
+                    raise
+                base = _root(root)
+                raise _Stop("space", short=_short(base if base.is_dir() else Path.home(), plan["bytes"] + 256 * 1024 * 1024)) from exc
             return
         if plan.get("method") != "brew":
             raise RuntimeError("Unknown installation method")
         brew = _brew()
         if not brew:
-            raise RuntimeError("Homebrew")
+            raise _Stop("brew")
         env = dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ANALYTICS="1",
                    HOMEBREW_NO_INSTALL_CLEANUP="1", HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK="1")
-        subprocess.run([str(brew), "install", "ffmpeg-full"], check=True, timeout=1800,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, cwd=brew.parent, env=env)
+        try:
+            subprocess.run([str(brew), "install", "ffmpeg-full"], check=True, timeout=1800,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, cwd=brew.parent, env=env)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise _Stop("brew", getattr(exc, "returncode", "")) from exc
         return
     if platform.system() != "Windows":
         raise RuntimeError("manual")
-    installer = _module("runtime_install")
-    dest = _root(root) / "bin"
-    dest.mkdir(parents=True, exist_ok=True)
-    if dest.is_symlink():
-        raise RuntimeError("unsafe bin")
-    with tempfile.TemporaryDirectory(prefix=".media-", dir=dest) as td:
-        folder, archive = Path(td) / "bin", Path(td) / "ffmpeg.zip"
-        installer.download_verified(_WIN_URL, _WIN_SHA, archive, _WIN_BYTES)
-        folder.mkdir()
-        installer.extract_win_tools(archive, folder, ["ffmpeg.exe", "ffprobe.exe"])
-        video, probe = folder / "ffmpeg.exe", folder / "ffprobe.exe"
-        if _capabilities(video) or _roundtrip(video, probe, _FONT["Windows"]) not in ([], ["font"]):
-            raise RuntimeError("media self-test")
-        # Publish the verified pair atomically and never overwrite an older copy.
-        folder.rename(dest / ("ffmpeg-9.1-" + uuid.uuid4().hex))
+    return _install_windows(root, progress)
 
 
 def _plan(needs, root):
@@ -278,6 +604,7 @@ def _plan(needs, root):
     if "ffmpeg" in needs:
         items.append(_ffmpeg_plan())
     labels = dict(font="请通过操作系统添加中文字体或中文语言包。",
+                  media_busy="处理影片的工具已经在电脑里，请等一两分钟再重新检查。",
                   python="请从 python.org 安装 Python 3.10 或更新版本。",
                   speech_runtime="请更新完整的工作台并重新运行自检。")
     for part in needs:
@@ -293,7 +620,8 @@ def _plan(needs, root):
 def check(root=None, *, deep=False):
     """No network. A deep check runs a local model with generated silence."""
     py = dict(ok=sys.version_info >= (3, 10), version=platform.python_version())
-    media = _media(root)
+    with _allow(_LIMITS[0], _LIMITS[2 if deep else 1], 3):
+        media = _media(root)
     try:
         engine = _module("speech_engine")
         speech = engine.probe(root) if deep else engine.diagnose(root)
@@ -305,7 +633,9 @@ def check(root=None, *, deep=False):
         needs.append("python")
         errors.append("需要 Python 3.10 或更新版本。")
     if not media["ok"]:
-        needs.append("font" if media["missing"] == ["font"] else "ffmpeg")
+        # Slow is not missing: never offer to download again what is already there.
+        needs.append("font" if media["missing"] == ["font"] else
+                     "media_busy" if media["missing"] == ["slow"] else "ffmpeg")
         errors.append(media["message"])
     if not speech["ready"]:
         needs.extend(speech.get("needs") or ["speech_runtime"])
@@ -315,8 +645,11 @@ def check(root=None, *, deep=False):
                 message="本机剪辑环境检查通过。" if not needs else " ".join(errors))
 
 
-def repair(root=None, *, approved=False, expected_plan=None):
-    """Only explicit consent can start package-manager or verified downloads."""
+def repair(root=None, *, approved=False, expected_plan=None, progress=None):
+    """Only explicit consent can start package-manager or verified downloads.
+
+    progress(component, step, bytes so far, bytes in all) is optional.
+    """
     before = check(root, deep=True)
     if expected_plan is not None and before["plan"] != expected_plan:
         before.update(code="plan_changed", message="需要的组件已变化。尚未安装，请核对最新清单后重新确认。")
@@ -326,29 +659,42 @@ def repair(root=None, *, approved=False, expected_plan=None):
     if approved is not True:
         before.update(code="approval_required", message="请先确认所列的组件和下载量。尚未安装。")
         return before
-    failures = []
+    stopped, home = {}, None
+    watch = {} if progress is None else dict(progress=progress)
     media_item = next((i for i in before["plan"]["items"] if i.get("name") == "ffmpeg"), None)
     if "ffmpeg" in before["needs"] and media_item and media_item.get("automatic"):
         try:
-            _install_ffmpeg(root, media_item)
-        except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-            failures.append("FFmpeg 安装未完成，请检查磁盘、网络或包管理器后重试。")
+            home = _install_ffmpeg(root, media_item, **watch)
+            _remember(root, "ffmpeg", "装好了", got=media_item.get("bytes") or 0)
+        except Exception as exc:
+            stopped["media"] = _failed(root, "ffmpeg", exc)
     wanted = [n for n in before["needs"] if n in ("whisper", "model")]
     if wanted:
         try:
             installer = _module("runtime_install")
             voice_plan = installer.plan(wanted, root)
             if voice_plan.get("ok") and voice_plan["items"] == [i for i in before["plan"]["items"] if i.get("name") in wanted]:
-                result = installer.install(wanted, root, approved=True)
+                result = installer.install(wanted, root, approved=True, **watch)
                 if not result["ok"]:
-                    failures.append(result["message"])
-        except (ImportError, OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
-            failures.append("语音组件未安装完成，请检查安装包、磁盘或网络后重试。")
+                    stopped["speech"] = _failed(root, result.get("failed") or wanted[0], _Stop(
+                        result.get("code"), result.get("number"), result.get("short") or 0,
+                        got=result.get("got") or 0), result.get("message"))
+        except Exception as exc:
+            stopped["speech"] = _failed(root, wanted[0], exc)
     configure_path(root)
+    if progress is not None:
+        progress("", "check", 0, 0)
     after = check(root, deep=True)
-    if failures and not after["ok"]:
+    parts = after["checks"]
+    if home and not parts["media"]["ok"] and not all((home / name).is_file() for name in _PAIR):
+        stopped["media"] = _failed(root, "ffmpeg", _Stop("guarded"))  # taken away right after it worked
+    left = {part: text for part, text in stopped.items()
+            if not parts[part].get("ok" if part == "media" else "ready")}
+    if left and not after["ok"]:
         after["code"] = "repair_failed"
-        after["errors"].extend(failures)
+        # The reason takes the place of the plain "not there" line about the same part.
+        plain = {parts[part].get("message"): text for part, text in left.items()}
+        after["errors"] = [plain.pop(line, line) for line in after["errors"]] + list(plain.values())
         after["message"] = " ".join(after["errors"])
     return after
 

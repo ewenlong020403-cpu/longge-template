@@ -4,6 +4,8 @@ Importing this module and plan() are read-only, offline operations. All local
 model inference is in speech_engine.py. This installer never reads any media.
 """
 import argparse
+import contextlib
+import errno
 import hashlib
 import http.client
 import importlib.util
@@ -16,9 +18,11 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
+import time
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+import uuid
 import zipfile
 
 _sibling = Path(__file__).resolve().with_name("speech_engine.py")
@@ -49,10 +53,97 @@ _HOSTS = frozenset({"github.com", "codeload.github.com", "release-assets.githubu
                     "cdn-lfs.hf.co", "cas-bridge.xethub.hf.co", "us.aws.cdn.hf.co"})
 
 
+# While no new data arrives, wait this long before each further request. A connection that keeps breaking
+# but brings something each time may go on: the largest file here is 488 MB. _ASKS only ends a loop.
+_WAITS = (2, 5, 10, 20, 30)
+_ASKS = 400
+# Windows: a file still in use, one that a protection program or policy refuses, and a full disk.
+_GUARDED = frozenset((5, 32, 33, 225, 226, 1260, *range(4550, 4561)))
+_FULL = frozenset((39, 112))
+
+
 class InstallError(RuntimeError):
-    def __init__(self, code, message):
+    def __init__(self, code, message, number="", got=0, short=0):
         self.code = code
+        self.number = str(number or "")  # system or HTTP number, only for the support code
+        self.got = got  # bytes that had arrived
+        self.short = short  # bytes of disk space missing
         super().__init__(message)
+
+
+class _Cut(Exception):
+    """The connection failed. Whatever has arrived so far is kept."""
+
+
+def _disk_trouble(exc):
+    """(code, number) of an error that comes from this computer, not from the network."""
+    win, number = getattr(exc, "winerror", None), getattr(exc, "errno", None)
+    if win in _FULL or number in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+        return "space", win or number
+    # For "contains a virus" open() knows no better number than errno 22.
+    if win in _GUARDED or platform.system() == "Windows" and (
+            isinstance(exc, (PermissionError, FileNotFoundError)) or win is None and number == errno.EINVAL):
+        return "guarded", win or number
+    return "disk", win or number
+
+
+def _net_trouble(exc):
+    """(code, number, weight) of a failed request. Weight 3 means asking again hardly helps."""
+    status = exc.code if isinstance(exc, HTTPError) else None
+    while isinstance(getattr(exc, "reason", None), BaseException):
+        exc = exc.reason
+    tunnel = re.search(r"Tunnel connection failed: (\d{3})", str(exc))
+    status = status or (int(tunnel[1]) if tunnel else None)
+    if status in (401, 403, 407, 451):
+        return "blocked", status, 3
+    if status is not None:
+        return "http", status, 1 if status in (408, 416, 425, 429) or status >= 500 else 3
+    if type(exc).__name__ == "SSLCertVerificationError":
+        return "blocked", "SSL", 3
+    number = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
+    if number == 10013 or isinstance(exc, PermissionError):
+        return "blocked", number, 3
+    return "network", number, 1
+
+
+def _in_use(exc):
+    """Windows refused because another program still has the file. open() tells no more than errno 13."""
+    win = getattr(exc, "winerror", None)
+    return win in (5, 32, 33) or win is None and exc.errno == errno.EACCES and platform.system() == "Windows"
+
+
+def _held(action):
+    """Do `action`, again for about half a minute while Windows says another program still has the file."""
+    for wait in (.5, 1, 2, 4, 8, 15, None):
+        try:
+            return action()
+        except OSError as exc:
+            if wait is None or not _in_use(exc):
+                raise
+        time.sleep(wait)
+
+
+@contextlib.contextmanager
+def _scratch(prefix, where):
+    """A private working folder. An antivirus may still be reading a file in it when it is cleared:
+    ask a few times, then leave it. That must never turn a finished step into a failed one.
+
+    On Windows it takes the ordinary rights of its parent. tempfile's folders are closed to everyone
+    but their owner on newer Pythons, and a program moved out of one would keep that.
+    """
+    hold = Path(where) / (prefix + uuid.uuid4().hex[:12])
+    hold.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+    try:
+        yield hold
+    finally:
+        for wait in (.3, 1, 3, 0):
+            try:
+                shutil.rmtree(hold)
+                break
+            except FileNotFoundError:
+                break
+            except OSError:
+                time.sleep(wait)
 
 
 def _trusted(url):
@@ -87,8 +178,99 @@ def _commit(temp, dest):
                 raise
 
 
-def download_verified(url, sha256, destination, size=None, *, limit=1024*1024*1024):
-    """Only for use after explicit user approval, including by the FFmpeg installer."""
+def _open(url, have, size, limit):
+    """Ask the original address for everything after the first `have` bytes.
+
+    Returns (answer, first byte it holds). The signed address behind a redirect
+    expires, so it is never kept: every request starts from the pinned one.
+    """
+    headers = {"User-Agent": "KeepCut-Setup/1", "Accept-Encoding": "identity"}
+    if have:
+        headers["Range"] = "bytes=%d-%d" % (have, size - 1)
+    try:
+        response = build_opener(_OnlyHTTPS()).open(Request(url, headers=headers), timeout=45)
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        raise _Cut from exc
+    try:
+        _trusted(response.geturl())
+        if response.status == 200:
+            have = 0  # a site that will not continue sends the whole file again
+        elif not have or response.status != 206:
+            raise InstallError("http", "下载未返回完整文件，请重试。", response.status)
+        elif response.headers.get("Content-Range") != "bytes %d-%d/%d" % (have, size - 1, size):
+            raise _Cut
+        declared = response.headers.get("Content-Length")
+        if declared is not None and (int(declared) > limit or (size and int(declared) != size - have)):
+            raise InstallError("size", "安装包容量与官方记录不符。")
+    except BaseException:
+        response.close()
+        raise
+    return response, have
+
+
+def _read(response, out, size, limit, progress):
+    while True:
+        try:
+            chunk = response.read(65536)
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            raise _Cut from exc
+        if not chunk:
+            return
+        if out.tell() + len(chunk) > (size or limit):
+            raise InstallError("size", "下载超出预期大小，未使用。")
+        out.write(chunk)
+        if progress is not None:
+            progress(out.tell(), size or 0, False)
+
+
+def _fetch(url, out, size, limit, progress):
+    """Fill `out`, picking up a broken connection where it stopped. True: it came in one piece."""
+    have = idle = starts = 0
+    for _ in range(_ASKS):
+        code, number, weight = "network", "", 1
+        try:
+            response, first = _open(url, have, size, limit)
+            with response:
+                starts += not first
+                out.seek(first)
+                out.truncate()
+                _read(response, out, size, limit, progress)
+            if size is None or out.tell() == size:
+                return not first
+            now = out.tell()
+        except _Cut as cut:
+            now = out.tell()
+            if cut.__cause__ is not None:
+                code, number, weight = _net_trouble(cut.__cause__)
+            if cut.__cause__ is None or number == 416:
+                now = 0  # the site answered with another part: begin again
+        now = now if size else 0
+        idle = 0 if now - have >= MIB else idle + weight
+        have = now
+        if idle > len(_WAITS) or starts > 4:
+            break
+        if progress is not None:
+            progress(have, size or 0, True)
+        time.sleep(_WAITS[idle - 1] if idle else 1)
+    raise InstallError(code, {"blocked": "这个网络不让电脑连到下载网站。", "http": "下载网站暂时拿不到这个文件。"}.get(
+        code, "网络断了，自动接了几次都接不上。"), number)
+
+
+def _digest(stream):
+    stream.seek(0)
+    h = hashlib.sha256()
+    for block in iter(lambda: stream.read(MIB), b""):
+        h.update(block)
+    return h.hexdigest()
+
+
+def download_verified(url, sha256, destination, size=None, *, limit=1024*1024*1024, progress=None):
+    """Only for use after explicit user approval, including by the FFmpeg installer.
+
+    Nothing is used before the whole file matches its pinned SHA-256, in however
+    many pieces it came. progress(bytes so far, total, waiting to reconnect) is optional.
+    """
+    got = 0
     try:
         _trusted(url)
         if not re.fullmatch("[a-fA-F0-9]{64}", sha256):
@@ -98,35 +280,30 @@ def download_verified(url, sha256, destination, size=None, *, limit=1024*1024*10
         dest = Path(destination)
         if dest.exists() or dest.is_symlink():
             raise InstallError("exists", "同名文件已存在，未覆盖。")
-        h = hashlib.sha256()
-        length = 0
-        with tempfile.TemporaryDirectory(prefix=".verify-", dir=dest.parent) as hold:
-            tmp = Path(hold) / "partial"
-            req = Request(url, headers={"User-Agent": "KeepCut-Setup/1", "Accept-Encoding": "identity"})
-            with build_opener(_OnlyHTTPS()).open(req, timeout=60) as response, tmp.open("xb") as f:
-                _trusted(response.geturl())
-                if response.status != 200:
-                    raise InstallError("http", "下载未返回完整文件，请重试。")
-                declared = response.headers.get("Content-Length")
-                if declared is not None and (int(declared) > limit or (size and int(declared) != size)):
-                    raise InstallError("size", "安装包容量与官方记录不符。")
-                while True:
-                    chunk = response.read(MIB)
-                    if not chunk:
+        with _scratch(".verify-", dest.parent) as hold:
+            tmp = hold / "partial"
+            with tmp.open("x+b") as out:
+                for last in (False, True):
+                    try:
+                        whole = _fetch(url, out, size, limit, progress)
+                    finally:
+                        got = out.tell()
+                    if got and _digest(out) == sha256.lower():
                         break
-                    length += len(chunk)
-                    if length > (size or limit):
-                        raise InstallError("size", "下载超出预期大小，未使用。")
-                    f.write(chunk)
-                    h.update(chunk)
-            if not length or (size is not None and length != size) or h.hexdigest() != sha256.lower():
-                raise InstallError("checksum", "安装文件校验失败，未安装。")
-            _commit(tmp, dest)
+                    # A file joined from several answers gets one clean download. A single answer does not.
+                    if whole or last:
+                        raise InstallError("checksum", "安装文件校验失败，未安装。")
+            _held(lambda: _commit(tmp, dest))
         return dest
-    except InstallError:
+    except InstallError as exc:
+        exc.got = exc.got or got
         raise
-    except (OSError, ValueError, EOFError, http.client.HTTPException) as exc:
-        raise InstallError("network", "无法完成官方文件下载，请检查网络和可用空间。") from exc
+    except OSError as exc:
+        code, number = _disk_trouble(exc)
+        raise InstallError(code, {"space": "电脑空间不够，没有下载完。", "guarded": "下载的文件被防毒软件挡住或拿走了。"}.get(
+            code, "下载的文件写不进这台电脑。"), number, got) from exc
+    except (ValueError, EOFError, http.client.HTTPException) as exc:
+        raise InstallError("network", "无法完成官方文件下载，请检查网络。", got=got) from exc
 
 
 def extract_win_tools(archive, target_bin, names, *, include_dll=False):
@@ -140,7 +317,8 @@ def extract_win_tools(archive, target_bin, names, *, include_dll=False):
         if folder.is_symlink():
             raise InstallError("path", "组件目录不能是符号链接。")
         folder.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory(prefix=".unpack-", dir=folder) as td:
+        # Beside the target, not in it: what cannot be cleared must not travel with the programs.
+        with _held(lambda: zipfile.ZipFile(archive)) as z, _scratch(".unpack-", folder.parent) as td:
             entries, parents = {}, set()
             if len(z.infolist()) > 6000:
                 raise InstallError("archive", "安装包文件过多。")
@@ -173,17 +351,21 @@ def extract_win_tools(archive, target_bin, names, *, include_dll=False):
                 target = folder / name
                 if target.exists() or target.is_symlink():
                     raise InstallError("exists", "已有同名组件，未覆盖。")
-                with z.open(entry) as s, (Path(td) / name).open("xb") as o:
+                with z.open(entry) as s, (td / name).open("xb") as o:
                     shutil.copyfileobj(s, o, MIB)
             for name in sorted(entries, key=lambda v: v.endswith(".exe")):
                 target = folder / name
-                _commit(Path(td) / name, target)
+                _held(lambda: _commit(td / name, target))
                 created.append(target)
         return [p.name for p in created]
     except BaseException as exc:
         for p in reversed(created):
-            p.unlink(missing_ok=True)
-        if isinstance(exc, (OSError, ValueError, zipfile.BadZipFile, EOFError)):
+            with contextlib.suppress(OSError):
+                p.unlink(missing_ok=True)
+        if isinstance(exc, OSError):
+            code, number = _disk_trouble(exc)
+            raise InstallError("archive" if code == "disk" else code, "本机解包失败，现有组件保留。", number) from exc
+        if isinstance(exc, (ValueError, zipfile.BadZipFile, EOFError)):
             raise InstallError("archive", "本机解包失败，现有组件保留。") from exc
         raise
 
@@ -283,7 +465,44 @@ def _mkdir(folder):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
-def _apply(item, root):
+@contextlib.contextmanager
+def _no_box():
+    """A program that lacks a DLL makes Windows open its own error box and wait. Ask for the number instead."""
+    try:
+        import msvcrt
+        before = msvcrt.SetErrorMode(1)
+        msvcrt.SetErrorMode(before | 0x8003)  # programs started from here inherit this
+    except (ImportError, AttributeError):
+        yield
+        return
+    try:
+        yield
+    finally:
+        msvcrt.SetErrorMode(before)
+
+
+_START = 180  # seconds for a first start: the antivirus reads a new program before it may run
+
+
+def _first_start(program):
+    """The quick check said no. Allow more time: return if it opens after all, else raise the reason."""
+    text = "语音识别程序在这台电脑上打不开。"
+    try:
+        done = subprocess.run([str(program), "--help"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=_START, cwd=str(program.parent),
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired as exc:
+        raise InstallError("slow", text) from exc
+    except OSError as exc:
+        code, number = _disk_trouble(exc)
+        raise InstallError("start" if code == "disk" else code, text, number) from exc
+    code = done.returncode & 0xFFFFFFFF
+    if code or b"--output-json-full" not in done.stdout:
+        raise InstallError("guarded" if code in (0xC0000022, 0xC0000428) else "start", text,
+                           "%X" % code if code else "")
+
+
+def _apply(item, root, progress=None):
     method = item["method"]
     if method == "brew":
         _brew_install()
@@ -295,14 +514,17 @@ def _apply(item, root):
     if target.exists() or target.is_symlink():
         raise InstallError("exists", "检测到同名组件，未覆盖。请先检查组件完整性。")
     reserve = {"zip": 100, "framework": 140, "file": 520}[method] * MIB
-    if shutil.disk_usage(root).free < item["bytes"] + reserve:
-        raise InstallError("space", "可用磁盘空间不足，未开始下载。")
-    with tempfile.TemporaryDirectory(prefix=".speech-", dir=root) as td:
-        archive = download_verified(item["url"], item["sha256"], Path(td) / item["file"], item["bytes"])
+    short = item["bytes"] + reserve - shutil.disk_usage(root).free
+    if short > 0:
+        raise InstallError("space", "可用磁盘空间不足，未开始下载。", short=short)
+    with _scratch(".speech-", root) as td:
+        watch = {} if progress is None else dict(progress=lambda got, total, waiting: progress(
+            item["name"], "wait" if waiting else "download", got, total))
+        archive = download_verified(item["url"], item["sha256"], Path(td) / item["file"], item["bytes"], **watch)
         if method == "file":
             if not speech_engine._valid_model(archive):
                 raise InstallError("model", "多语言模型格式验证失败，未安装。")
-            _commit(archive, target)
+            _held(lambda: _commit(archive, target))
             return
         if method == "framework":
             program = Path(td) / name
@@ -313,12 +535,15 @@ def _apply(item, root):
             return
         stage = Path(td) / "bin"
         members = extract_win_tools(archive, stage, [name], include_dll=True)
-        if not speech_engine._cli_usable(stage / name):
-            raise InstallError("incompatible", "Windows 无法启动识别程序，请检查架构及 Microsoft C++ 运行库。")
+        if progress is not None:
+            progress(item["name"], "test", 0, 0)
+        with _no_box():
+            if not speech_engine._cli_usable(stage / name):
+                _first_start(stage / name)
         saved = []
         try:
             for filename in members:
-                _commit(stage / filename, folder / filename)
+                _held(lambda: _commit(stage / filename, folder / filename))
                 saved.append(folder / filename)
         except BaseException:
             for new in reversed(saved):
@@ -326,8 +551,9 @@ def _apply(item, root):
             raise
 
 
-def install(needs, root=None, *, approved=False):
+def install(needs, root=None, *, approved=False, progress=None):
     """Install selected items only. No writes at all without explicit approval."""
+    name = ""
     result = plan(needs, root)
     result.update(installed=[], skipped=[])
     if not result["ok"] or not result["needs"]:
@@ -351,14 +577,17 @@ def install(needs, root=None, *, approved=False):
             if os.environ.get("KEEPCUT_WHISPER_" + ("CLI" if name == "whisper" else "MODEL")):
                 raise InstallError("override", "自定义语音组件路径无效，修正路径后再试，不会覆盖原设置。")
             _mkdir(root)
-            _apply(item, root)
+            _apply(item, root, progress)
             result["installed"].append(name)
         result.update(code="installed" if result["installed"] else "ready",
                       message="指定的语音组件已就绪，请运行本机语音自检。")
     except InstallError as exc:
-        result.update(ok=False, code=exc.code, message=str(exc))
-    except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile, EOFError):
-        result.update(ok=False, code="install", message="语音组件安装未完成，请查看目录权限、网络和可用空间。")
+        result.update(ok=False, code=exc.code, message=str(exc), failed=name,
+                      number=exc.number, got=exc.got, short=exc.short)
+    except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile, EOFError) as exc:
+        code, number = _disk_trouble(exc) if isinstance(exc, OSError) else ("install", "")
+        result.update(ok=False, code="install" if code == "disk" else code, failed=name, number=str(number or ""),
+                      message="语音组件安装未完成，请查看目录权限、网络和可用空间。")
     return result
 
 

@@ -66,11 +66,11 @@ def release():
     need(f.is_file(),'缺少正式发行清单，请检查官方插件是否已完整安装。')
     pin=json.loads(read(f))
     v=pin['version']
-    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
+    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
          and 1000<=pin['size']<=8*1024**2 and re.fullmatch('[a-f0-9]{64}',pin['sha256']),
          '发行清单无效，未做改动。')
     for ver,files in {**pin['previous'],v:pin['files']}.items():
-        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4') and 10<=len(files)<=128
+        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5') and 10<=len(files)<=128
              and {'studio.py','version.py','login.html','account.py','guard.py'}<=set(files)
              and len(set(k.casefold() for k in files))==len(files),'工作台程序清单有误。')
         for name,h in files.items():
@@ -95,7 +95,7 @@ def choose(explicit):
     # Older customers may have used Windows "Extract All", which adds a
     # second folder named after the ZIP. Only inspect these exact locations.
     folders=(cwd,*(Path.home()/sub for sub in ('Downloads','Desktop','Documents')))
-    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4')
+    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4','LGVD-Studio-1.1.5')
     for path in (default,*(base/name for base in folders for name in names)):
         if not os.path.lexists(path):continue
         item=safe(path,True)
@@ -122,10 +122,10 @@ def review_folder(folder):
         safe(item)
     return count>0
 
-def verify(root,files):
+def verify(root,files,half={}):
     safe(root,True)
     for rel,h in files.items():
-        need(sha(read(root/rel))==h,'原工作台文件已变动，已保留原件和所有项目。请检查所选版本。')
+        need(sha(read(root/rel)) in (h,half.get(rel)),'原工作台文件已变动，已保留原件和所有项目。请检查所选版本。')
     for d in ('.local','我的剪辑'):
         if os.path.lexists(root/d):safe(root/d,True)
     for k in ('host.lock','instance.json'):
@@ -137,7 +137,7 @@ def verify(root,files):
         if p.is_dir():
             safe(p,True)
             if re.fullmatch(r'\.keepcut-program-[A-Za-z0-9_-]+',p.name) or review_folder(p):continue
-        elif p.suffix.lower() in DOCUMENTS or p.name in ('.DS_Store','desktop.ini','Thumbs.db'):
+        elif re.fullmatch(r'\.kc-[A-Za-z0-9_]+',p.name) or p.suffix.lower() in DOCUMENTS or p.name in ('.DS_Store','desktop.ini','Thumbs.db'):
             safe(p);continue
         kind='文件夹' if p.is_dir() else '文件'
         raise Stop(f'工作台目录里有一个不是工作台自己的{kind}：「{p.name}」，为了安全没有升级，原件都保留着。'
@@ -150,9 +150,9 @@ def identify(root,pin):
     except FileNotFoundError:raise Stop('目标文件夹已存在，但不是完整的工作台。请选择原来的程序目录。') from None
     for v,files in {pin['version']:pin['files'],**pin['previous']}.items():
         if files['version.py']!=version:continue
-        verify(root,files)
+        verify(root,files,pin['files'])
         for extra in pin['files'].keys()-files.keys():
-            need(not os.path.lexists(root/extra),'工作台内有同名文件，已保留原件。')
+            need(not os.path.lexists(root/extra) or sha(read(root/extra))==pin['files'][extra],'工作台内有同名文件，已保留原件。')
         return v
     raise Stop('当前版本与插件不匹配。请用匹配的正式入口，原工程不会被覆盖或降级。')
 
@@ -287,7 +287,7 @@ def upgrade(root,payload,pin,approval):
             need(not os.path.lexists(root/'.local/instance.json'),'原工作台仍在退出，暂不更新。')
             time.sleep(.15)
         verify(staging,pin['files'])
-        verify(root,pin['previous'][now['installed']])
+        verify(root,pin['previous'][now['installed']],pin['files'])
         res=call(staging,'update_keepcut.py',root,'--approve')
         need(res.get('version')==pin['version'],'请确认升级已完成。')
         verify(root,pin['files'])
