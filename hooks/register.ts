@@ -8,7 +8,7 @@ import { liveSpeechProject, liveSessionStart, liveCompose, liveSubmit, liveToolC
 
 import { workbench, registerWorkbench, workbenchHint } from './workbench'
 
-const VERSION = '0.4.50'
+const VERSION = '0.4.51'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
@@ -210,6 +210,39 @@ let server = 'https://longge-license.ewenlong020403.workers.dev'
 let status: Status = { ok: false, message: '还没检查授权', templates: [] }
 let checked = false
 
+// ---------------------------------------------------------------- 新版提醒
+// 授权站说现在至少要用哪一版。开新对话时问一次，之后每 20 分钟问一次；连不上就当没事，下次再问。
+// 只负责提醒；真正挡旧版的是授权站（取规则时回「要先更新」）。
+let newest = ''                    // 比这份插件新的版本；没有就是空的
+let watching = false
+function olderThan(a: string, b: string): boolean {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number)
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0)
+  return false
+}
+function statusLine(): string {
+  if (newest) return `龙哥模板有新版 ${newest}：只打「更新」两个字送出就能升级，没更新拿不到模板规则`
+  return status.ok ? `龙哥模板：已授权${status.paidUntil ? '（到 ' + status.paidUntil + '）' : ''}` : '龙哥模板：未授权'
+}
+async function lookForNew($: any): Promise<void> {
+  try {
+    const r = await $.http.fetch(server + '/version', { method: 'GET' })
+    if (r.status !== 200) return
+    const v = String(JSON.parse(r.text || '{}').plugin || '')
+    const was = newest
+    newest = /^\d+\.\d+\.\d+$/.test(v) && olderThan(VERSION, v) ? v : ''
+    if (newest !== was && !updating) $.ui.status(statusLine())
+  } catch {}
+}
+function watchNew($: any) {
+  if (watching) return
+  watching = true
+  void (async () => { try { for (;;) { await $.clock.sleep(20 * 60 * 1000); await lookForNew($) } } catch {} finally { watching = false } })()
+}
+function updateHint(): string {
+  return `【龙哥剪辑模板有新版 ${newest}】这台电脑的插件是 ${VERSION}，没更新拿不到模板规则。下一次回复的开头，先用用户的语言提醒他：在输入框只打「更新」两个字送出，更新好后按 Enter 就换成新版，作品都会保留。同一个对话提醒一次就好；这件事只能由用户自己打，不要替他跑指令。`
+}
+
 async function deviceId($: any): Promise<string> {
   let id = (await $.store.get('device_id')) as string | undefined
   if (!id) {
@@ -324,7 +357,7 @@ async function check($: any): Promise<Status> {
       recheckLater($)
     }
   }
-  $.ui.status(status.ok ? `龙哥模板：已授权${status.paidUntil ? '（到 ' + status.paidUntil + '）' : ''}` : '龙哥模板：未授权')
+  $.ui.status(statusLine())
   return status
 }
 
@@ -649,7 +682,7 @@ async function selfUpdate($: any): Promise<string> {
     return `✓ 龙哥插件已更新${before ? '：' + before + ' → ' : '到 '}${now || '最新版'}。  输入框已经帮你填好 /reload-plugins，直接按 Enter 就换成新版（或把 Claude Code 关掉重开），再发送「打开龙哥双端工作台并检查升级」。只继续旧版项目可用 /longge-live。`
   } finally {
     updating = false
-    try { $.ui.status(status.ok ? `龙哥模板：已授权${status.paidUntil ? '（到 ' + status.paidUntil + '）' : ''}` : '龙哥模板：未授权') } catch {}
+    try { $.ui.status(statusLine()) } catch {}
   }
 }
 
@@ -737,6 +770,8 @@ async function setup($: any) {
   await $.command.register({ name: 'longge-status', description: '查看龙哥剪辑模板的授权状态' })
   await $.command.register({ name: 'longge-logout', description: '从这台电脑登出龙哥剪辑模板' })
   await $.command.register({ name: 'longge-update', description: '更新龙哥插件。重载后打开双端工作台检查升级。' })
+  await lookForNew($)
+  watchNew($)
   await check($)
   if (status.ok && !stale) void prepareForEditing($, false, false).catch(() => {})
   else void primeLocal($).catch(() => {})
@@ -963,7 +998,8 @@ export const register: Register = (on, options) => {
     const result = await chainCompose($, e, async (e2: any) => {
       const r = await next(e2)
       const legacy = checked ? '\n【仅限旧版 /longge-live 与原生规则工具】' + infoText() : ''
-      return { sections: [...r.sections, { id: 'longge-template:info', text: workbenchHint() + legacy, scope: 'session' as const }] }
+      const fresh = newest ? [{ id: 'longge-template:update', text: updateHint(), scope: 'session' as const }] : []
+      return { sections: [...r.sections, { id: 'longge-template:info', text: workbenchHint() + legacy, scope: 'session' as const }, ...fresh] }
     })
     const sections = result.sections.map((s: any) => s.id === 'longge-live:rule'
       ? {...s,text:'【以下工作台说明仅限旧版 /longge-live，双端工作台使用 workbench 工具】\n' + s.text} : s)
