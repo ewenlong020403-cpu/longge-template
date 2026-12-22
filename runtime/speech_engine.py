@@ -195,6 +195,11 @@ def _parse(doc, seconds):
     return result
 
 
+def time_limit(seconds):
+    """Longest a recording of this length may take. Also tells the plugin how long to wait."""
+    return max(240., seconds * 9)
+
+
 def _run(wav, seconds, lang, cancelled, root, probing=False):
     _check(cancelled)
     cli, model = _components(root)
@@ -212,7 +217,7 @@ def _run(wav, seconds, lang, cancelled, root, probing=False):
             args.extend(["-nf"])
         elif lang == "zh":
             args.extend(["--prompt", _ZH_PROMPT])
-        limit = time.monotonic() + max(240., seconds * 9)
+        limit = time.monotonic() + time_limit(seconds)
         try:
             proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, cwd=td,

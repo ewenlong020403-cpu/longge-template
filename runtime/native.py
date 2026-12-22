@@ -2,8 +2,10 @@
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -82,6 +84,12 @@ def _pcm16(path):
         return False
 
 
+def _need(seconds):
+    # The plugin follows this instead of a fixed limit, so a long recording gets the time it needs.
+    sys.stderr.write("KEEPCUT-NEED %d\n" % math.ceil(seconds))
+    sys.stderr.flush()
+
+
 def transcribe(args):
     speech = _load("speech_engine")
     project, template, filename, language = args
@@ -103,11 +111,19 @@ def transcribe(args):
                    "-format_whitelist", "wav,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3",
                    "-i", str(source), "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1",
                    "-ar", "16000", "-c:a", "pcm_s16le", "-map_metadata", "-1", str(wav)]
+            # The whole file has to be read once. Allow for a big recording on a slow external disk.
+            reading = max(240., before[2] / 20e6)
+            _need(reading)
             output = subprocess.run(cmd, cwd=temp, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    timeout=240, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                    timeout=reading, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if output.returncode:
                 return dict(ok=False, code="audio", message="找不到可解码的音轨，请确认项目素材有声音并重新打开工作台。")
+        try:
+            with wave.open(str(wav), "rb") as sound:
+                _need(speech.time_limit(sound.getnframes() / sound.getframerate()) + 60)
+        except (wave.Error, EOFError):
+            pass  # The recogniser below reports an unreadable sound track itself.
         try:
             rows = speech.transcribe(wav, language=language)
         except speech.SpeechError as exc:
@@ -125,6 +141,8 @@ def main(args):
             result = environment(args)
         else:
             raise ValueError
+    except subprocess.TimeoutExpired:
+        result = dict(ok=False, code="timeout", message="读取这支素材的声音花太久，已经停下来。原项目已保留。")
     except (ValueError, OSError, IndexError):
         result = dict(ok=False, code="project", message="请确认已打开获授权的项目，使用该项目内的素材副本。原项目已保留。")
     except Exception:
@@ -133,4 +151,8 @@ def main(args):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["speech"]:
+        # Stopping the plugin's run ends this program only. Leave through the normal exits,
+        # so the recogniser stops with it and the temporary sound file is removed.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     main(sys.argv[1:])

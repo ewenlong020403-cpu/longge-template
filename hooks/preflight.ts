@@ -11,6 +11,8 @@ let generation = 0
 const HELP = 'https://lgvdedit.com/#kc-start'
 const PY = '这台电脑需要 Python 3.10 或更新版本。请安装后重新打开工作台。'
 const RETRY = '本机检查未完成。请更新插件并重新打开工作台。'
+const SPLIT = '这台电脑转这段声音花太久，已经先停下来，原项目没有动。请先关掉其他很占电脑的程序，' +
+  '把原片的声音切成几段（每段 10 分钟以内，存在这个项目里），一段一段转，再把每段的开始时间加回字幕时间。'
 export const SPEECH_TOOL = 'mcp__longge-template__transcribe'
 
 export function resetLocal() {
@@ -37,12 +39,46 @@ async function interpreter($: any): Promise<string[]> {
   throw new Error('python')
 }
 
-async function invoke($: any, args: string[], timeoutMs: number) {
+// 一次动作最多十分钟是 Claude Code 给 $.process.run 的上限。长片转文字、网络慢时补装组件都可能更久，
+// 所以改成自己开程序、自己计时。native.py 会在 stderr 报「接下来最多要几秒」（跟着档案大小、片长算），
+// 这里多给一分钟：正常都是里面自己先停干净，这里只防它整个卡住。用睡眠算时间，电脑合上盖子的那段不算。
+async function runTimed($: any, argv: string[], firstMs: number, minute: (n: number) => void) {
+  const it = $.process.spawn({argv})[Symbol.asyncIterator]()
+  let out = '', err = '', left = firstMs, needs = 0, done = false
+  let expire = (_: 'late') => {}
+  const expired = new Promise<'late'>(r => { expire = r })
+  void (async () => {
+    try {
+      for (let half = 1; !done; half++) {
+        await $.clock.sleep(30000)
+        if (done) return
+        if ((left -= 30000) <= 0) { expire('late'); return }
+        if (half % 2 === 0) minute(half / 2)
+      }
+    } catch {}
+  })()
+  try {
+    for (;;) {
+      const step = it.next()
+      step.catch(() => {})
+      const r: any = await Promise.race([step, expired])
+      if (r === 'late') { void Promise.resolve(it.return()).catch(() => {}); throw new Error('late') }
+      if (r.done) return {exitCode: r.value?.code ?? -1, stdout: out}
+      const text = String(r.value?.text || '')
+      if (r.value?.stream !== 'stderr') { if (out.length < 8e6) out += text; continue }
+      if (err.length < 2e5) err += text
+      const told = [...err.matchAll(/KEEPCUT-NEED (\d+)\r?\n/g)]
+      if (told.length > needs) { needs = told.length; left = Number(told[needs - 1]![1]) * 1000 + 60000 }
+    }
+  } finally { done = true }
+}
+
+async function invoke($: any, args: string[], timeoutMs: number, minute?: (n: number) => void) {
   const py = await interpreter($)
   const root = String($.plugin.root || '').replace(/[\\/]+$/, '')
   if (!root) throw new Error('runtime')
   const argv = [...py, '-I', '-B', root + '/runtime/native.py', ...args]
-  const response = await $.process.run(argv, {timeoutMs})
+  const response = minute ? await runTimed($, argv, timeoutMs, minute) : await $.process.run(argv, {timeoutMs})
   if (response.exitCode !== 0) { python = null; throw new Error('runtime') }
   return JSON.parse(String(response.stdout))
 }
@@ -133,7 +169,7 @@ export function prepareLocal($: any, authorize: Authorize, reopen = false, deep 
     seenPlan = found.digest
     if (!(await confirmOnComputer($,found.text))) { show($,later); return later }
     if (epoch !== generation || !await authorize() || epoch !== generation) {
-      return '授权状态发生变化，未安装。请联网核对授权。'
+      return '还没有安装。安装前要联网核对一次授权，这次没有核对到。请看一下这台电脑有没有联网，再重新打开工作台。原项目已保留。'
     }
     show($, '正在准备本机剪辑工具，完成后会自动复查。')
     const result = await repairLocal($, found.digest)
@@ -147,7 +183,9 @@ async function repairLocal($: any, digest: string) {
   if (busy) return {text: '本机组件正在安装，请等当前任务完成。'}
   busy = true
   try {
-    const result = await invoke($, ['repair', digest], 600000)
+    // 里面每一步自己有上限（下载断线一分钟就停、装软件包最多四十分钟）；以前外面十分钟就断，网络慢的人永远装不完
+    const result = await invoke($, ['repair', digest], 5400000, n =>
+      show($, `正在准备本机剪辑工具，已经 ${n} 分钟。第一次要下载，网络慢会久一点，请不要关掉电脑。`))
     state = interpret(result, true)
     return {text: state.ok ? state.text + ' 现在可以接续原项目。' : state.text}
   } catch {
@@ -182,11 +220,13 @@ export async function localTranscript($: any, project: {dir:string; template:str
   if (typeof file !== 'string' || !file || file.length > 1024 || typeof language !== 'string' ||
       !/^(auto|[a-z]{2,3}(?:-[a-z]{2,8})?)$/i.test(language)) return {deny: '请指定项目内的素材和有效语种，例如 zh、en、ms 或 auto。'}
   try {
-    const result = await invoke($, ['speech', project.dir, project.template, file, language], 600000)
+    const result = await invoke($, ['speech', project.dir, project.template, file, language], 600000, n =>
+      show($, `正在把声音转成文字，已经 ${n} 分钟。原片越长越久，转好会自己接着做，请不要关掉电脑。`))
+    if (!result.ok && result.code === 'timeout') return {deny: SPLIT}
     if (!result.ok) return {deny: String(result.message || RETRY) + ' 请在电脑重新打开工作台复查。'}
     if (!Array.isArray(result.segments) || !result.segments.length) return {deny: '未能识别到人声，请核对项目音轨。'}
     return {result: JSON.stringify({type:'transcript', segments:result.segments})}
   } catch (err: any) {
-    return {deny: err?.message === 'python' ? PY : '本机转写未完成，可使用较短的原音片段重试。原项目已保留。请重新打开工作台检查。'}
+    return {deny: err?.message === 'python' ? PY : err?.message === 'late' ? SPLIT : '本机转写未完成，可使用较短的原音片段重试。原项目已保留。请重新打开工作台检查。'}
   }
 }
