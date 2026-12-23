@@ -262,10 +262,13 @@ def _roundtrip(ffmpeg, ffprobe, font):
     return []
 
 
-def _lack(bad, font):
+def _lack(bad, font, ours=True):
     """What the person reads: what happened, then what to do."""
     if bad == ["font"]:
         return "请补齐中文字体 " + font + " 或系统中文语言包，再重试。"
+    if bad == ["slow"] and not ours:
+        return ("电脑里原来那一份处理影片的工具（FFmpeg）开得太慢，或是卡住了。"
+                "可以等一两分钟再重新检查，也可以让 KeepCut 装自己的一份。")
     if bad == ["slow"]:
         return ("处理影片的工具已经在电脑里，只是这次开得太慢，多半是防毒软件正在检查它。"
                 "请等一两分钟再重新检查，不用重新下载。")
@@ -276,6 +279,12 @@ def _lack(bad, font):
     return "这台电脑处理影片的工具（FFmpeg）少了几样功能：" + "、".join(bad) + "。"
 
 
+def _ours(tool, root):
+    if platform.system() == "Windows":
+        return bool(re.fullmatch("ffmpeg-9[.]1-[0-9a-f]{32}", tool.parent.name))
+    return _root(root) / "bin" in tool.parents
+
+
 def _media(root):
     font = _FONT.get(platform.system(), "Noto Sans CJK SC")
     ffmpeg, ffprobe, bad = _choose(root)
@@ -284,10 +293,12 @@ def _media(root):
             bad = _roundtrip(ffmpeg, ffprobe, font)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             bad = ["slow" if _busy(exc) else "media_test"]
+    # Only our own copy is worth waiting for. Another one on this computer may be stuck for good.
+    ours = bad == ["slow"] and ffmpeg is not None and _ours(ffmpeg, root)
     return dict(ok=not bad, ffmpeg=ffmpeg is not None and "ffmpeg" not in bad,
                 ffprobe=ffprobe is not None and "ffprobe" not in bad, font=font,
                 missing=bad, roundtrip=not bad,
-                message=_lack(bad, font) if bad else "H.264、AAC、音视频解码和中文字幕实测通过。")
+                busy=ours, message=_lack(bad, font, ours) if bad else "H.264、AAC、音视频解码和中文字幕实测通过。")
 
 
 def _brew():
@@ -321,21 +332,38 @@ _KINDS = dict(network="F1", blocked="F2", http="F2", source="F2", range="F2",
               checksum="F3", size="F3", length="F3", archive="F3", binary="F3", signature="F3",
               space="F4", guarded="F5",
               start="F6", test="F6", self_test="F6", version="F6", incompatible="F6",
-              other="F7", disk="F7", install="F7", slow="F8", brew="F9")
+              other="F7", disk="F7", install="F7", slow="F8", brew="F9",
+              model="F3", exists="F10", damaged="F10")
 _TOLD = dict(
     F1="网络断了，自动接了几次都接不上。请换一个稳定的网络，再装一次。",
     F2="连不上下载网站，可能是这个网络挡住了它。请改用手机热点，或过半小时再装一次。",
     F3="下载回来的文件不对，已经丢掉，没有用它。请换一个网络，再装一次。",
     F4="%(where)s空间不够，%(short)s再装一次。",
-    F5="被电脑的防毒软件挡住或拿走了。请打开防毒软件的保护记录，允许%(file)s，再装一次。",
+    F5="多半是被防毒软件挡住了。请打开「Windows 安全中心」→「病毒和威胁防护」→「保护历史记录」，"
+       "找到%(file)s按允许，再装一次。",
     F6="下载好了，但在这台电脑上打不开。请更新系统、重开电脑，再装一次。",
     F7="碰到没见过的状况。请重开电脑，再装一次。还是不行，就把代号发给龙哥。",
     F8="第一次打开它等太久，防毒软件可能还在检查。请等几分钟，再装一次。",
-    F9="Homebrew 没有装成。请让你的 Claude 或 Codex 执行 brew install %(brew)s，再回来重新检查。")
+    F9="Mac 上帮忙装软件的 Homebrew 没能把它装起来。请让你的 Claude Code 或 Codex 执行 "
+       "brew install %(brew)s，再回来重新检查。",
+    F10="以前装过，但是坏了，也不能直接盖掉。请把这个代号发给龙哥。")
+# The same code, but another way out: by the system's number, or by the reason.
+_HELD_TOLD = "电脑里别的程序一直占着它，多半是防毒软件还在检查。请等几分钟，再装一次。还是不行，就重开电脑再装。"
+_NUMBER_TOLD = {
+    "SSL": "连不上下载网站。请先看看电脑的日期和时间对不对，再装一次。还是不行，就改用手机热点。",
+    "13": _HELD_TOLD, "32": _HELD_TOLD, "33": _HELD_TOLD,
+    "1260": "这台电脑的管理规定不让它打开，多半是公司或学校的电脑。请把代号发给龙哥。",
+    **{str(n): "Windows 的「智能应用控制」或电脑的规定不让它打开。请把代号发给龙哥。" for n in range(4550, 4561)}}
+_REASON_TOLD = dict(
+    path="装组件的文件夹被换成了快捷方式，所以没有继续。请把代号发给龙哥。",
+    override="这台电脑另外指定了语音识别程序的位置，那里的文件打不开。请把代号发给龙哥。",
+    incompatible="这台 Mac 打不开它。电脑有 Homebrew 的话，请让你的 Claude Code 或 Codex 执行 "
+                 "brew install whisper.cpp，再回来重新检查。没有的话，请把代号发给龙哥。")
 # The speech program needs Microsoft's Visual C++ files. These numbers: not there, or too old.
 _VC = ("C0000135", "C0000139", "C0000142", "C0000005")
-_VC_TOLD = ("这台电脑少了微软的一个小组件，或是它太旧。请让你的 Claude 或 Codex 执行 "
-            "winget install --id Microsoft.VCRedist.2015+.x64 -e，Windows 问你就按「是」，再装一次。")
+_VC_WAY = "winget install --id Microsoft.VCRedist.2015+.x64 -e --accept-source-agreements --accept-package-agreements"
+_VC_ASK = "请让你的 Claude Code 或 Codex 执行 " + _VC_WAY + "，Windows 问你就按「是」"
+_VC_TOLD = "这台电脑少了微软的一个小组件，或是它太旧。" + _VC_ASK + "，再装一次。"
 _NAMES = dict(ffmpeg="处理影片的工具", whisper="语音识别程序", model="听懂讲话的语音模型")
 _STEPS = dict(download="下载", open="解开", test="第一次打开", place="放到位置", install="安装")
 _LOG = "安装记录.txt"
@@ -405,21 +433,38 @@ def _remember(root, name, outcome, step="install", got=0):
         pass
 
 
-def _failed(root, name, exc, said=""):
-    """Write down why an installation stopped, and say it in one sentence."""
+def _reason(root, name, exc, said=""):
+    """Write down why an installation stopped. Returns (what it was, what to tell the person, code)."""
     reason, number, short = _why(exc)
     kind = _KINDS.get(reason, "F7")
     mark = "-".join([kind, *re.findall("[0-9A-Za-z]+", number)])[:24]
     _remember(root, name, mark + " " + reason, getattr(exc, "step", "install"), getattr(exc, "got", 0))
     drive = _root(root).drive
-    text = (_VC_TOLD if name == "whisper" and number in _VC else _TOLD[kind]) % dict(
+    if reason == "incompatible" and name != "whisper":
+        reason = "version"
+    text = (_VC_TOLD if name == "whisper" and number in _VC else _REASON_TOLD.get(reason)
+            or kind in ("F2", "F5") and _NUMBER_TOLD.get(number)
+            or _TOLD[kind] + ("里面没有，就把代号发给龙哥。" if kind == "F5" and name != "ffmpeg" else "")) % dict(
         where=drive[0].upper() + " 盘" if re.fullmatch("[A-Za-z]:", drive) else "这台电脑",
         short="还差大约 %d MB。请先清出空间，" % (short // 1000000 + 1) if short > 0 else "装到一半就满了。请先清出 1 GB，",
-        file=dict(ffmpeg=" ffmpeg", whisper=" whisper").get(name, "它"),
+        file=dict(ffmpeg=" ffmpeg ", whisper=" whisper ").get(name, "它"),
         brew=dict(whisper="whisper.cpp").get(name, "ffmpeg-full"))
-    if said and (reason not in _KINDS or reason == "incompatible"):
+    if said and reason not in _KINDS and reason not in _REASON_TOLD:
         text = said  # the download module knows better
-    return "%s没装好：%s（代号 %s）" % (_NAMES.get(name, "组件"), text, mark)
+    return _NAMES.get(name, "组件"), text, mark
+
+
+def _lines(rows):
+    """One sentence for each cause. Two parts that failed for the same cause share one."""
+    names = {}
+    for name, text, mark in rows:
+        names.setdefault((text, mark), []).append(name)
+    return ["%s%s没装好：%s（代号 %s）" % ("和".join(who), "都" * (len(who) > 1), text, mark)
+            for (text, mark), who in names.items()]
+
+
+def _failed(root, name, exc, said=""):
+    return _lines([_reason(root, name, exc, said)])[0]
 
 
 def _in_use(exc):
@@ -444,13 +489,32 @@ def _short(folder, need):
     return need + 64 * 1024 * 1024 - shutil.disk_usage(folder).free
 
 
-def _sweep(dest):
-    """Clear our own unfinished folders from earlier tries once they are hours old. Nothing else."""
-    for p in dest.iterdir():
+def _sweep(root):
+    """Clear what our own earlier tries have left once nobody works on it any more. Nothing else.
+
+    A working folder changes at every step, at most some ten minutes apart, except during a download.
+    A download that is under way shows in its ".half-" file. Older versions had neither: hours for those.
+    """
+    base, now = _root(root), time.time()
+    rows, folders, busy = [], (base, base / "bin"), False
+    for folder in folders:
         with contextlib.suppress(OSError):
-            half = re.fullmatch(r"ffmpeg-9\.1-[0-9a-f]{32}", p.name) and not (p / "ffmpeg.exe").exists()
-            if ((half or re.fullmatch(r"\.media-[0-9a-z_]{8,12}", p.name)) and p.is_dir()
-                    and not p.is_symlink() and time.time() - p.stat().st_mtime > 6 * 3600):
+            if not folder.is_symlink():
+                rows += folder.iterdir()
+    for p in rows:
+        with contextlib.suppress(OSError):
+            if re.fullmatch(r"\.half-[0-9a-f]{16}(-[0-9a-f]{12})?", p.name) and not p.is_symlink() and p.is_file():
+                age = now - p.stat().st_mtime
+                busy = busy or p.name.count("-") == 2 and age < 180
+                if age > 3 * 86400:
+                    p.unlink()
+    for p in rows:
+        with contextlib.suppress(OSError):
+            new = re.fullmatch(r"\.(media|speech)-[0-9a-f]{12}", p.name) or (
+                re.fullmatch(r"ffmpeg-9\.1-[0-9a-f]{32}", p.name) and not (p / "ffmpeg.exe").exists())
+            old = re.fullmatch(r"\.(media|speech)-[0-9a-z_]{8}", p.name)
+            if (new and not busy or old) and p.is_dir() and not p.is_symlink() \
+                    and now - p.stat().st_mtime > (1800 if new else 6 * 3600):
                 shutil.rmtree(p, ignore_errors=True)
 
 
@@ -486,13 +550,14 @@ def _publish(folder, dest):
     """Put the tested pair in its place and return that folder. An older copy is never overwritten.
 
     Windows refuses to move a folder while an antivirus still reads in it. Wait about a minute,
-    then copy the programs one by one, compare each copy, and try the pair again.
+    then copy the programs one by one, compare each copy, and try the pair again. Any other refusal
+    goes straight to copying, unless copying cannot help: disk full, name taken, or called a virus.
     """
     home = dest / ("ffmpeg-9.1-" + uuid.uuid4().hex)
     try:
         _patient(lambda: folder.rename(home), _MOVES)
     except OSError as exc:
-        if not _in_use(exc):
+        if _why(exc)[0] == "space" or getattr(exc, "winerror", None) in (183, 225, 226):
             raise
         short = _short(dest, _WIN_TOOLS)
         if short > 0:
@@ -521,20 +586,22 @@ def _install_windows(root, progress=None):
             progress("ffmpeg", name, done, total)
 
     installer = _module("runtime_install")
-    dest = _root(root) / "bin"
+    base = _root(root)
+    dest = base / "bin"
     need = _WIN_BYTES + _WIN_TOOLS
     try:
         dest.mkdir(parents=True, exist_ok=True)
         if dest.is_symlink():
             raise _Stop("path")
-        _sweep(dest)
+        _sweep(root)
+        need -= installer.kept(base, _WIN_SHA, _WIN_BYTES)
         if _short(dest, need) > 0:
             raise _Stop("space")
         watch = {} if progress is None else dict(
             progress=lambda done, total, waiting: now("wait" if waiting else "download", done, total))
         with _scratch(".media-", dest) as hold:
             folder, archive = hold / "bin", hold / "ffmpeg.zip"
-            installer.download_verified(_WIN_URL, _WIN_SHA, archive, _WIN_BYTES, **watch)
+            installer.download_verified(_WIN_URL, _WIN_SHA, archive, _WIN_BYTES, keep=base, **watch)
             now("open")
             folder.mkdir()
             installer.extract_win_tools(archive, folder, ["ffmpeg.exe", "ffprobe.exe"])
@@ -544,7 +611,9 @@ def _install_windows(root, progress=None):
             with _allow(240, 600, 60):
                 _prove(folder)
                 now("place")
-                return _publish(folder, dest)
+                home = _publish(folder, dest)
+            installer.forget(base, _WIN_SHA, _WIN_BYTES)  # until here, trying again needs no download
+            return home
     except Exception as exc:
         reason, number, short = _why(exc)
         if reason == "space" and short <= 0:
@@ -620,6 +689,7 @@ def _plan(needs, root):
 def check(root=None, *, deep=False):
     """No network. A deep check runs a local model with generated silence."""
     py = dict(ok=sys.version_info >= (3, 10), version=platform.python_version())
+    _sweep(root)
     with _allow(_LIMITS[0], _LIMITS[2 if deep else 1], 3):
         media = _media(root)
     try:
@@ -635,7 +705,7 @@ def check(root=None, *, deep=False):
     if not media["ok"]:
         # Slow is not missing: never offer to download again what is already there.
         needs.append("font" if media["missing"] == ["font"] else
-                     "media_busy" if media["missing"] == ["slow"] else "ffmpeg")
+                     "media_busy" if media.get("busy") else "ffmpeg")
         errors.append(media["message"])
     if not speech["ready"]:
         needs.extend(speech.get("needs") or ["speech_runtime"])
@@ -667,7 +737,7 @@ def repair(root=None, *, approved=False, expected_plan=None, progress=None):
             home = _install_ffmpeg(root, media_item, **watch)
             _remember(root, "ffmpeg", "装好了", got=media_item.get("bytes") or 0)
         except Exception as exc:
-            stopped["media"] = _failed(root, "ffmpeg", exc)
+            stopped["media"] = _reason(root, "ffmpeg", exc)
     wanted = [n for n in before["needs"] if n in ("whisper", "model")]
     if wanted:
         try:
@@ -676,26 +746,26 @@ def repair(root=None, *, approved=False, expected_plan=None, progress=None):
             if voice_plan.get("ok") and voice_plan["items"] == [i for i in before["plan"]["items"] if i.get("name") in wanted]:
                 result = installer.install(wanted, root, approved=True, **watch)
                 if not result["ok"]:
-                    stopped["speech"] = _failed(root, result.get("failed") or wanted[0], _Stop(
+                    stopped["speech"] = _reason(root, result.get("failed") or wanted[0], _Stop(
                         result.get("code"), result.get("number"), result.get("short") or 0,
                         got=result.get("got") or 0), result.get("message"))
         except Exception as exc:
-            stopped["speech"] = _failed(root, wanted[0], exc)
+            stopped["speech"] = _reason(root, wanted[0], exc)
     configure_path(root)
     if progress is not None:
         progress("", "check", 0, 0)
     after = check(root, deep=True)
     parts = after["checks"]
     if home and not parts["media"]["ok"] and not all((home / name).is_file() for name in _PAIR):
-        stopped["media"] = _failed(root, "ffmpeg", _Stop("guarded"))  # taken away right after it worked
-    left = {part: text for part, text in stopped.items()
+        stopped["media"] = _reason(root, "ffmpeg", _Stop("guarded"))  # taken away right after it worked
+    left = {part: row for part, row in stopped.items()
             if not parts[part].get("ok" if part == "media" else "ready")}
     if left and not after["ok"]:
         after["code"] = "repair_failed"
         # The reason takes the place of the plain "not there" line about the same part.
-        plain = {parts[part].get("message"): text for part, text in left.items()}
-        after["errors"] = [plain.pop(line, line) for line in after["errors"]] + list(plain.values())
-        after["message"] = " ".join(after["errors"])
+        plain = {parts[part].get("message") for part in left}
+        rows = after["errors"] = _lines(left.values()) + [line for line in after["errors"] if line not in plain]
+        after["message"] = rows[0] if len(rows) == 1 else "\n".join("%d. %s" % row for row in enumerate(rows, 1))
     return after
 
 

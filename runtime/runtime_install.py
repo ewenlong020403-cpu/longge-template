@@ -53,10 +53,11 @@ _HOSTS = frozenset({"github.com", "codeload.github.com", "release-assets.githubu
                     "cdn-lfs.hf.co", "cas-bridge.xethub.hf.co", "us.aws.cdn.hf.co"})
 
 
-# While no new data arrives, wait this long before each further request. A connection that keeps breaking
-# but brings something each time may go on: the largest file here is 488 MB. _ASKS only ends a loop.
-_WAITS = (2, 5, 10, 20, 30)
-_ASKS = 400
+# While no new data arrives, wait this long before each further request: about four minutes once a download
+# is under way, the first five waits if it never began. A connection that keeps breaking but brings
+# something each time may go on: the largest file here is 488 MB. _ASKS only ends a loop.
+_WAITS = (2, 5, 10, 20, 30, 45, 60, 60)
+_ASKS = 1500
 # Windows: a file still in use, one that a protection program or policy refuses, and a full disk.
 _GUARDED = frozenset((5, 32, 33, 225, 226, 1260, *range(4550, 4561)))
 _FULL = frozenset((39, 112))
@@ -178,6 +179,60 @@ def _commit(temp, dest):
                 raise
 
 
+# What has arrived stays next to the tools as ".half-" and the start of its SHA-256, so that the next try
+# goes on from there, even after the computer was switched off. While a try works on it the name is longer.
+_HALF = r"\.half-[0-9a-f]{16}(?:-[0-9a-f]{12})?"
+# Seconds without a change: nobody is working on it any more. Windows refuses to rename a file in use anyway.
+_QUIET = 5 if os.name == "nt" else 180
+
+
+def _halves(keep, sha256, size):
+    """Unfinished files of this very download that nobody is using, the largest first."""
+    name, found = ".half-" + sha256[:16].lower(), []
+    with contextlib.suppress(OSError):
+        for p in Path(keep).glob(name + "*"):
+            with contextlib.suppress(OSError):
+                info = p.lstat()
+                if (re.fullmatch(_HALF, p.name) and stat.S_ISREG(info.st_mode) and 0 < info.st_size <= size
+                        and (p.name == name or time.time() - info.st_mtime > _QUIET)):
+                    found.append((info.st_size, p))
+    return sorted(found, key=lambda row: -row[0])
+
+
+def kept(keep, sha256, size):
+    """Bytes of this download that an earlier try has left behind."""
+    return (_halves(keep, sha256, size) or [(0, None)])[0][0]
+
+
+def forget(keep, sha256, size):
+    """The download is no longer needed."""
+    for _, p in _halves(keep, sha256, size):
+        with contextlib.suppress(OSError):
+            p.unlink()
+
+
+def _claim(keep, sha256, size):
+    """The file to work on. Only one of two installers can take over what an earlier try has left."""
+    mine = Path(keep) / (".half-" + sha256[:16].lower() + "-" + uuid.uuid4().hex[:12])
+    for _, p in _halves(keep, sha256, size):
+        try:
+            p.rename(mine)
+            os.utime(mine)
+            break
+        except OSError:
+            continue
+    return mine
+
+
+def _leave(mine, good):
+    """Keep it for the next try, unless it was wrong."""
+    with contextlib.suppress(OSError):
+        if good and mine.stat().st_size:
+            mine.replace(mine.with_name(mine.name[:22]))
+        else:
+            mine.unlink()
+
+
 def _open(url, have, size, limit):
     """Ask the original address for everything after the first `have` bytes.
 
@@ -211,7 +266,7 @@ def _open(url, have, size, limit):
 def _read(response, out, size, limit, progress):
     while True:
         try:
-            chunk = response.read(65536)
+            chunk = response.read1(65536)  # what is there now: nothing is lost when the connection breaks
         except (OSError, ValueError, http.client.HTTPException) as exc:
             raise _Cut from exc
         if not chunk:
@@ -224,33 +279,39 @@ def _read(response, out, size, limit, progress):
 
 
 def _fetch(url, out, size, limit, progress):
-    """Fill `out`, picking up a broken connection where it stopped. True: it came in one piece."""
-    have = idle = starts = 0
+    """Fill `out`, going on from what it holds. True: it came in one piece."""
+    have, idle, starts, moved = out.seek(0, 2), 0, 0, False
+    if size and have == size:
+        return False
     for _ in range(_ASKS):
-        code, number, weight = "network", "", 1
+        code, number, weight, now = "network", "", 1, have
         try:
             response, first = _open(url, have, size, limit)
             with response:
                 starts += not first
                 out.seek(first)
                 out.truncate()
-                _read(response, out, size, limit, progress)
-            if size is None or out.tell() == size:
+                now = first
+                try:
+                    _read(response, out, size, limit, progress)
+                finally:
+                    now = out.tell()
+            if size is None or now == size:
                 return not first
-            now = out.tell()
         except _Cut as cut:
-            now = out.tell()
             if cut.__cause__ is not None:
                 code, number, weight = _net_trouble(cut.__cause__)
             if cut.__cause__ is None or number == 416:
                 now = 0  # the site answered with another part: begin again
         now = now if size else 0
-        idle = 0 if now - have >= MIB else idle + weight
+        idle, moved = 0 if now > have else idle + weight, moved or now > have
         have = now
-        if idle > len(_WAITS) or starts > 4:
+        if idle > (len(_WAITS) if moved and weight == 1 else 5) or starts > 4:
             break
         if progress is not None:
             progress(have, size or 0, True)
+        with contextlib.suppress(OSError):
+            os.utime(out.name)  # still at work on it
         time.sleep(_WAITS[idle - 1] if idle else 1)
     raise InstallError(code, {"blocked": "这个网络不让电脑连到下载网站。", "http": "下载网站暂时拿不到这个文件。"}.get(
         code, "网络断了，自动接了几次都接不上。"), number)
@@ -264,11 +325,12 @@ def _digest(stream):
     return h.hexdigest()
 
 
-def download_verified(url, sha256, destination, size=None, *, limit=1024*1024*1024, progress=None):
+def download_verified(url, sha256, destination, size=None, *, limit=1024*1024*1024, progress=None, keep=None):
     """Only for use after explicit user approval, including by the FFmpeg installer.
 
     Nothing is used before the whole file matches its pinned SHA-256, in however
     many pieces it came. progress(bytes so far, total, waiting to reconnect) is optional.
+    keep: a folder that holds what has arrived for a later try. After use, call forget().
     """
     got = 0
     try:
@@ -281,19 +343,27 @@ def download_verified(url, sha256, destination, size=None, *, limit=1024*1024*10
         if dest.exists() or dest.is_symlink():
             raise InstallError("exists", "同名文件已存在，未覆盖。")
         with _scratch(".verify-", dest.parent) as hold:
-            tmp = hold / "partial"
-            with tmp.open("x+b") as out:
-                for last in (False, True):
-                    try:
-                        whole = _fetch(url, out, size, limit, progress)
-                    finally:
-                        got = out.tell()
-                    if got and _digest(out) == sha256.lower():
-                        break
-                    # A file joined from several answers gets one clean download. A single answer does not.
-                    if whole or last:
-                        raise InstallError("checksum", "安装文件校验失败，未安装。")
-            _held(lambda: _commit(tmp, dest))
+            tmp = _claim(keep, sha256, size) if keep is not None and size else hold / "partial"
+            good = True
+            try:
+                with _held(lambda: tmp.open("r+b" if tmp.exists() else "x+b")) as out:
+                    for last in (False, True):
+                        try:
+                            whole = _fetch(url, out, size, limit, progress)
+                        finally:
+                            got = out.tell()
+                        good = bool(got) and _digest(out) == sha256.lower()
+                        if good:
+                            break
+                        # A file joined from several answers gets one clean download. A single answer does not.
+                        if whole or last:
+                            raise InstallError("checksum", "安装文件校验失败，未安装。")
+                        out.seek(0)
+                        out.truncate()
+                _held(lambda: _commit(tmp, dest))
+            finally:
+                if tmp.parent != hold:
+                    _leave(tmp, good)
         return dest
     except InstallError as exc:
         exc.got = exc.got or got
@@ -502,6 +572,14 @@ def _first_start(program):
                            "%X" % code if code else "")
 
 
+def _same(a, b):
+    """Two ordinary files with the same content."""
+    if b.is_symlink() or not b.is_file() or a.stat().st_size != b.stat().st_size:
+        return False
+    with a.open("rb") as one, b.open("rb") as two:
+        return _digest(one) == _digest(two)
+
+
 def _apply(item, root, progress=None):
     method = item["method"]
     if method == "brew":
@@ -511,16 +589,17 @@ def _apply(item, root, progress=None):
     name = {"zip": "whisper-cli.exe", "framework": "whisper-b5907.dylib", "file": "ggml-small.bin"}[method]
     _mkdir(folder)
     target = folder / name
-    if target.exists() or target.is_symlink():
-        raise InstallError("exists", "检测到同名组件，未覆盖。请先检查组件完整性。")
+    # An antivirus may have taken only some of the speech program's files. Those are put back below.
+    if method != "zip" and (target.exists() or target.is_symlink()):
+        raise InstallError("damaged", "以前装过，但是坏了。")
     reserve = {"zip": 100, "framework": 140, "file": 520}[method] * MIB
-    short = item["bytes"] + reserve - shutil.disk_usage(root).free
+    short = item["bytes"] - kept(root, item["sha256"], item["bytes"]) + reserve - shutil.disk_usage(root).free
     if short > 0:
         raise InstallError("space", "可用磁盘空间不足，未开始下载。", short=short)
     with _scratch(".speech-", root) as td:
         watch = {} if progress is None else dict(progress=lambda got, total, waiting: progress(
             item["name"], "wait" if waiting else "download", got, total))
-        archive = download_verified(item["url"], item["sha256"], Path(td) / item["file"], item["bytes"], **watch)
+        archive = download_verified(item["url"], item["sha256"], Path(td) / item["file"], item["bytes"], keep=root, **watch)
         if method == "file":
             if not speech_engine._valid_model(archive):
                 raise InstallError("model", "多语言模型格式验证失败，未安装。")
@@ -540,9 +619,12 @@ def _apply(item, root, progress=None):
         with _no_box():
             if not speech_engine._cli_usable(stage / name):
                 _first_start(stage / name)
+        there = [n for n in members if (folder / n).exists() or (folder / n).is_symlink()]
+        if not all(_held(lambda: _same(stage / n, folder / n)) for n in there):
+            raise InstallError("damaged", "以前装过，但是坏了。")  # never overwrite another copy
         saved = []
         try:
-            for filename in members:
+            for filename in (n for n in members if n not in there):
                 _held(lambda: _commit(stage / filename, folder / filename))
                 saved.append(folder / filename)
         except BaseException:
@@ -578,6 +660,8 @@ def install(needs, root=None, *, approved=False, progress=None):
                 raise InstallError("override", "自定义语音组件路径无效，修正路径后再试，不会覆盖原设置。")
             _mkdir(root)
             _apply(item, root, progress)
+            if item.get("sha256"):
+                forget(root, item["sha256"], item["bytes"])
             result["installed"].append(name)
         result.update(code="installed" if result["installed"] else "ready",
                       message="指定的语音组件已就绪，请运行本机语音自检。")
