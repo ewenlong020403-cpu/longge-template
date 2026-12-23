@@ -8,7 +8,7 @@ import { liveSpeechProject, liveSessionStart, liveCompose, liveSubmit, liveToolC
 
 import { workbench, registerWorkbench, workbenchHint } from './workbench'
 
-const VERSION = '0.4.55'
+const VERSION = '0.4.56'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
@@ -637,7 +637,7 @@ async function stopDevice($: any) {
   try { await $.store.delete('token') } catch {}
   status = {
     ok: false,
-    message: '这台设备因为疑似复制授权规则，已被自动停用并通知龙哥。如果是误判，请联络龙哥重新开通',
+    message: '这台电脑因为疑似复制授权规则，已经整台停用（Claude Code 插件和工作台都不能用），并通知了龙哥。如果是误判，请联系龙哥重新开通',
     templates: [],
   }
   $.ui.status('龙哥模板：已停用（疑似复制规则）')
@@ -666,7 +666,7 @@ async function report($: any, detail: string, instead = ''): Promise<string> {
       await saveReport($, { detail: plain, n: 1, at, email: String((await $.store.get('email')) || ''), until: first ? first + SAME_MS - 30000 : 0 })
     }
   } catch {}
-  if (v === 'stop') return '这台设备的授权已经自动停用，并已通知龙哥；如果是误判，请联络龙哥重新开通。'
+  if (v === 'stop') return '这台电脑的授权已经整台停用，Claude Code 插件和工作台都不能用，并已通知龙哥；如果是误判，请联系龙哥重新开通。'
   if (v === 'none') return '这一步已经挡下，不要换方法再试。'
   return `这次只挡下、已记录${v === 'later' ? '（现在连不上授权站，连上后会补报）' : ''}，授权没有停。不要换方法再试，请直接照规则剪片${instead ? '；' + instead : ''}；同一台电脑再发生一次就会停用。请用一句话告诉用户这件事。`
 }
@@ -747,14 +747,13 @@ const UPD_WIN = [
   'if not defined C call :try "%APPDATA%\\npm\\claude.cmd"',
   'if not defined C for /f "delims=" %%F in (\'dir /s /b /o-d "%APPDATA%\\Claude\\claude-code\\claude.exe" 2^>nul\') do if not defined C call :try "%%F"',
   'if not defined C (echo 找不到能用的 Claude Code：请把 Claude 更新到最新版，还是不行就把这个画面截图给龙哥 & pause & exit /b 1)',
-  'call "%C%" plugin marketplace update longge',
-  'if errorlevel 1 goto bad',
-  'call "%C%" plugin update longge-template@longge',
-  'if errorlevel 1 goto bad',
+  // 不是 0 就算失败：有的程序失败时回负数，「if errorlevel 1」会当成成功
+  'call "%C%" plugin marketplace update longge || goto bad',
+  'call "%C%" plugin update longge-template@longge || goto bad',
   'echo.', 'echo 更新好了！请把 Claude（Claude Code）完全关掉，再重新打开。', 'echo.', 'pause', 'exit /b 0',
   ':bad', 'echo.', 'echo 更新没成功，请把这个画面截图给龙哥。', 'echo.', 'pause', 'exit /b 1',
   ':try', 'if /i not "%~x1"==".exe" if /i not "%~x1"==".cmd" if /i not "%~x1"==".bat" exit /b 0', 'if not exist "%~1" exit /b 0',
-  'call "%~1" --version >nul 2>nul', 'if errorlevel 1 echo 跳过不能用的 Claude："%~1"& exit /b 0', 'set "C=%~1"', 'exit /b 0', '',
+  'call "%~1" --version >nul 2>nul || (echo 跳过不能用的 Claude："%~1"& exit /b 0)', 'set "C=%~1"', 'exit /b 0', '',
 ].join('\r\n')
 async function ensureUpdater($: any) {
   const win = await isWin($)

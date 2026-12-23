@@ -73,11 +73,11 @@ def release():
     need(f.is_file(),'缺少正式发行清单，请检查官方插件是否已完整安装。')
     pin=json.loads(read(f))
     v=pin['version']
-    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
+    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
          and 1000<=pin['size']<=8*1024**2 and re.fullmatch('[a-f0-9]{64}',pin['sha256']),
          '发行清单无效，未做改动。')
     for ver,files in {**pin['previous'],v:pin['files']}.items():
-        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7') and 10<=len(files)<=128
+        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8') and 10<=len(files)<=128
              and {'studio.py','version.py','login.html','account.py','guard.py'}<=set(files)
              and len(set(k.casefold() for k in files))==len(files),'工作台程序清单有误。')
         for name,h in files.items():
@@ -102,7 +102,7 @@ def choose(explicit):
     # Older customers may have used Windows "Extract All", which adds a
     # second folder named after the ZIP. Only inspect these exact locations.
     folders=(cwd,*(Path.home()/sub for sub in ('Downloads','Desktop','Documents')))
-    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4','LGVD-Studio-1.1.5','LGVD-Studio-1.1.6','LGVD-Studio-1.1.7')
+    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4','LGVD-Studio-1.1.5','LGVD-Studio-1.1.6','LGVD-Studio-1.1.7','LGVD-Studio-1.1.8')
     for path in (default,*(base/name for base in folders for name in names)):
         if not os.path.lexists(path):continue
         item=safe(path,True)
@@ -151,7 +151,15 @@ def twins(root,pin):
             with contextlib.suppress(OSError):
                 if stat.S_ISREG(f.lstat().st_mode) and f.lstat().st_nlink==2:f.unlink()
 
-def verify(root,files,half={},cut=None):
+def spare(p,pin):
+    # The second start file that the updater lays next to the real one while it swaps files. Power lost then leaves it there.
+    # Ours only by content: with the updater's two edits undone it must be an official start file. An empty one runs nothing.
+    name={'KeepCut打不开就按这个.command':'Mac-Start.command','KeepCut打不开就按这个.cmd':'Windows-Start.cmd'}.get(p.name)
+    if not name or not stat.S_ISREG(p.lstat().st_mode):return False
+    body=read(p).replace(b'.local/update_keepcut.py --resume',b'update_keepcut.py --resume').replace(b'"ME=%~dp0Windows-Start.cmd"',b'"ME=%~f0"')
+    return not body or sha(body) in official(pin).get(name,())
+
+def verify(root,files,half={},cut=None,pin=None):
     # cut: the updater left a note, so it puts back whatever is damaged or missing from its own checked backup.
     safe(root,True)
     for rel,h in files.items():
@@ -168,7 +176,7 @@ def verify(root,files,half={},cut=None):
         if p.is_dir():
             safe(p,True)
             if re.fullmatch(r'\.keepcut-program-[A-Za-z0-9_-]+',p.name) or review_folder(p):continue
-        elif re.fullmatch(r'\.kc-[A-Za-z0-9_]+',p.name) or p.suffix.lower() in DOCUMENTS or p.name in ('.DS_Store','desktop.ini','Thumbs.db'):
+        elif re.fullmatch(r'\.kc-[A-Za-z0-9_]+',p.name) or p.suffix.lower() in DOCUMENTS or p.name in ('.DS_Store','desktop.ini','Thumbs.db') or pin and spare(p,pin):
             safe(p);continue
         kind='文件夹' if p.is_dir() else '文件'
         raise Stop(f'工作台目录里有一个不是工作台自己的{kind}：「{p.name}」，为了安全没有升级，原件都保留着。'
@@ -192,13 +200,13 @@ def identify(root,pin):
     cut=cut_off(root);half=official(pin)
     if cut is not None and any(not os.path.lexists(root/rel) or sha(read(root/rel))!=h for rel,h in pin['files'].items()):
         if cut.get('from') in list(pin['previous']):
-            verify(root,pin['previous'][cut['from']],half,cut)
+            verify(root,pin['previous'][cut['from']],half,cut,pin)
             return cut['from']
     try:version=sha(read(root/'version.py'))
     except FileNotFoundError:raise Stop('目标文件夹已存在，但不是完整的工作台。请选择原来的程序目录。') from None
     for v,files in {pin['version']:pin['files'],**pin['previous']}.items():
         if files['version.py']!=version:continue
-        verify(root,files,{} if v==pin['version'] else half)
+        verify(root,files,{} if v==pin['version'] else half,None,pin)
         for extra in half.keys()-files.keys():
             need(not os.path.lexists(root/extra) or sha(read(root/extra)) in half[extra],'工作台内有同名文件，已保留原件。')
         return v
@@ -355,10 +363,10 @@ def upgrade(root,payload,pin,approval):
             need(not os.path.lexists(root/'.local/instance.json'),'原工作台仍在退出，暂不更新。')
             time.sleep(.15)
         verify(staging,pin['files'])
-        verify(root,pin['previous'][now['installed']],official(pin),cut_off(root))
+        verify(root,pin['previous'][now['installed']],official(pin),cut_off(root),pin)
         res=call(staging,'update_keepcut.py',root,'--approve')
         need(res.get('version')==pin['version'],'请确认升级已完成。')
-        verify(root,pin['files'])
+        verify(root,pin['files'],pin=pin)
 
 def reply(data):
     print(json.dumps(data,ensure_ascii=False,allow_nan=False),flush=True)
@@ -507,7 +515,7 @@ def main():
         else:
             safe(root.parent,True,True).mkdir(mode=0o700,parents=True,exist_ok=True)
             install(root,payload,pin)
-    verify(root,pin['files'])
+    verify(root,pin['files'],pin=pin)
     if args.op=='install':
         reply(inspect(root,pin));return 0
     # Only pass the authenticated client's ordinary CLI. The user confirms their
