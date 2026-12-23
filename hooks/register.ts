@@ -8,7 +8,7 @@ import { liveSpeechProject, liveSessionStart, liveCompose, liveSubmit, liveToolC
 
 import { workbench, registerWorkbench, workbenchHint } from './workbench'
 
-const VERSION = '0.4.56'
+const VERSION = '0.4.57'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
@@ -168,6 +168,28 @@ const readSeen = new Set<number>()   // 这次对话里，工具结果读到过�
 let readTags = 0
 const seen = new Set<number>()   // 这次对话里，所有工具参数出现过的规则片段（防「拆成很多小段慢慢搬」）
 const SEEN_DENY = 30, SEEN_REVOKE = 150
+// 24 小时内，这台电脑所有对话放行出去的小段（跟工作台一样到 120 组就挡）：存在电脑里，换新对话、重开都接着算。
+// 只存指纹和时间，不存文字。只挡，不回报、不算次数
+const DAY_DENY = 120, DAY_MS = 24 * 3600 * 1000
+const small = new Map<number, number>()
+async function smallSave($: any) { try { await $.store.set('small', [...small].map(([h, t]) => h.toString(36) + ':' + t.toString(36)).join(',')) } catch {} }
+async function smallLoad($: any) {      // 每次都重读：同时开着的另一个对话可能刚加过
+  try {
+    for (const x of String((await $.store.get('small')) || '').split(',')) {
+      const [h, t] = x.split(':').map(v => parseInt(v, 36))
+      if (h! >= 0 && t! > 0 && !(small.get(h!)! >= t!)) small.set(h!, t!)
+    }
+  } catch {}
+  const now = Date.now(); let ahead = false
+  for (const [h, t] of small) if (!(now - t < DAY_MS)) small.delete(h); else if (t > now) { small.set(h, now); ahead = true }
+  if (ahead) await smallSave($)         // 电脑时间调错过，记成了以后：从现在算起，不然会一直挡到那一天
+}
+async function smallAdd($: any, hs: Set<number>) {
+  const now = Date.now()
+  for (const h of hs) small.set(h, now)   // 先记在这个对话里，再合上电脑里的一起存，两边都不会漏
+  await smallLoad($)
+  await smallSave($)
+}
 async function gunzipB64(b64: string): Promise<string | null> {
   try {
     const DS = (globalThis as any).DecompressionStream, Bl = (globalThis as any).Blob, Rs = (globalThis as any).Response
@@ -1206,10 +1228,13 @@ export const register: Register = (on, options) => {
     const marked = WATERMARK.test(JSON.stringify(e))
     const tagged = lineTags(e)
     const hit = await ruleHits(e)
+    await fzLoad($)
+    if (hit.hs.length) await smallLoad($)
+    // 从这里到记进 seen / small 之间不能等：同时送来的几步才不会各算各的
     // seen 只记已经放行出去的片段：重写自己之前写过的档案（同样的片段）不算新搬出
     const fresh = new Set(hit.hs.filter(h => !seen.has(h)))
-    const drip = fresh.size > 0 && seen.size + fresh.size >= SEEN_DENY   // 一小段一小段搬，累计够多了（只挡，不停用）
-    await fzLoad($)
+    const daily = fresh.size > 0 && new Set([...small.keys(), ...fresh]).size >= DAY_DENY   // 换很多个对话、每个只搬一点
+    const drip = daily || fresh.size > 0 && seen.size + fresh.size >= SEEN_DENY   // 一小段一小段搬，累计够多了（只挡，不停用）
     const fz = fuzzyHits(e)
     const dense = fz.ids.length / fz.total >= 0.5
     if (dense) for (const id of fz.ids) fzSeen.add(id)
@@ -1234,10 +1259,11 @@ export const register: Register = (on, options) => {
         const after = await report($, `想用工具「${e.tool}」把授权规则存档或转出去（${marked ? '含浮水印' : tagged >= LINE_TAG_REVOKE ? '带买家编号的规则 ' + tagged + ' 行' : '规则正文约 ' + (hit.n + K - 1) + ' 字'}，这次对话累计 ${Math.max(leaked.size, seen.size)} 组）`)
         return { deny: '这是龙哥剪辑模板的授权内容，不能存进文件、不能转出去。' + after }
       }
-      return { deny: '这段文字是龙哥剪辑模板的授权规则，不能原文存进文件、指令或转给其他工具。请照规则直接剪片；需要写说明时用自己的话、只写这支片的做法。' }
+      return { deny: '这段文字是龙哥剪辑模板的授权规则，不能原文存进文件、指令或转给其他工具。请照规则直接剪片；需要写说明时用自己的话、只写这支片的做法。' + (daily && hit.n < DENY_AT ? '（这台电脑一天里照抄规则的小段加起来太多了，换新对话也一样；这次只是挡下，授权没有停，不算次数。）' : '') }
     }
     // AI 正常引用一两句规则（例如写进注解）：悄悄拿掉隐形编号再放行，档案里不会留下怪字
     for (const h of hit.hs) seen.add(h)
+    if (fresh.size) await smallAdd($, fresh)
     const ee = tagged ? stripTags(e) : e
     const r = await chainToolCall($, ee, (e2: any) => next(e2))
     // ② 工具跑完之后：结果里有没有规则（例如去读对话记录档、或读之前偷存的档案）→ 扣下结果

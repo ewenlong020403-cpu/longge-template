@@ -1,6 +1,6 @@
 {
   "name": "longge-template",
-  "version": "0.4.56",
+  "version": "0.4.57",
   "description": "KeepCut 龙哥 AI 剪辑工作台。通过本机工作台核验开通权限，分析口播、生成字幕并继续原项目。旧版 /longge-live 项目仍可使用。",
   "author": {
     "name": "龙哥"
