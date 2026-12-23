@@ -674,7 +674,7 @@ def _plan(needs, root):
         items.append(_ffmpeg_plan())
     labels = dict(font="请通过操作系统添加中文字体或中文语言包。",
                   media_busy="处理影片的工具已经在电脑里，请等一两分钟再重新检查。",
-                  python="请从 python.org 安装 Python 3.10 或更新版本。",
+                  python="请装 Python 3.14：https://www.python.org/downloads/release/python-31411/ （不要按首页最上面那颗，那是 3.15，高级画面还不支持）。",
                   speech_runtime="请更新完整的工作台并重新运行自检。")
     for part in needs:
         if part in labels:
@@ -701,7 +701,7 @@ def check(root=None, *, deep=False):
     needs, errors = [], []
     if not py["ok"]:
         needs.append("python")
-        errors.append("需要 Python 3.10 或更新版本。")
+        errors.append("需要 Python 3.10 或更新版本，请装 3.14。")
     if not media["ok"]:
         # Slow is not missing: never offer to download again what is already there.
         needs.append("font" if media["missing"] == ["font"] else

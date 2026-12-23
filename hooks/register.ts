@@ -8,7 +8,7 @@ import { liveSpeechProject, liveSessionStart, liveCompose, liveSubmit, liveToolC
 
 import { workbench, registerWorkbench, workbenchHint } from './workbench'
 
-const VERSION = '0.4.54'
+const VERSION = '0.4.55'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/

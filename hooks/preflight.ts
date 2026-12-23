@@ -9,7 +9,7 @@ let preparation: Promise<string> | null = null
 let seenPlan = ''
 let generation = 0
 const HELP = 'https://lgvdedit.com/#kc-start'
-const PY = '这台电脑需要 Python 3.10 或更新版本。请安装后重新打开工作台。'
+const PY = '这台电脑还没有 Python。请装 Python 3.14，再打开一次：https://www.python.org/downloads/release/python-31411/ （不要装 3.15，高级画面还不支持）。'
 const RETRY = '本机检查未完成。请更新插件并重新打开工作台。'
 const SPLIT = '这台电脑转这段声音花太久，已经先停下来，原项目没有动。请先关掉其他很占电脑的程序，' +
   '把原片的声音切成几段（每段 10 分钟以内，存在这个项目里），一段一段转，再把每段的开始时间加回字幕时间。'
@@ -29,7 +29,8 @@ async function interpreter($: any): Promise<string[]> {
     : [['/opt/homebrew/bin/python3'], ['/usr/local/bin/python3'], ['python3']]
   for (const argv of candidates) {
     try {
-      const p = await $.process.run([...argv, '-I', '-B', '-c', 'import sys;print(int(sys.version_info >= (3,10)))'], {timeoutMs: 8000})
+      const p = await $.process.run([...argv, '-I', '-B', '-c', 'import sys;print(int(sys.version_info >= (3,10)))'],
+        {timeoutMs: 8000, env: {PYTHON_MANAGER_AUTOMATIC_INSTALL: 'false'}})      // Windows 新的 Python 管理程序：一个都没有时会自己下载，不准
       if (p.exitCode === 0 && String(p.stdout).trim() === '1') {
         python = argv
         return argv

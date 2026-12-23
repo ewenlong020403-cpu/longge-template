@@ -4,6 +4,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -200,23 +201,61 @@ def time_limit(seconds):
     return max(240., seconds * 9)
 
 
+def _arrives(line):
+    """whisper-cli.exe reads its arguments in the system code page. What that page does not have arrives as question marks."""
+    if os.name != "nt":
+        return True
+    try:
+        return bool(line.encode("mbcs"))
+    except (UnicodeError, LookupError):
+        return False
+
+
+def _desk(model):
+    """A folder of its own for every run, so two at once never meet. On Windows next to the model: from there the model has a plain name too."""
+    if os.name == "nt":
+        for old in model.parent.glob("keepcut-speech-*"):
+            # Left behind when the computer was switched off in the middle. No run lasts this long.
+            try:
+                if time.time() - old.stat().st_mtime > 7 * 86400 and old.is_dir() and not old.is_symlink():
+                    shutil.rmtree(old, ignore_errors=True)
+            except OSError:
+                pass
+        try:
+            return tempfile.TemporaryDirectory(prefix="keepcut-speech-", dir=model.parent, ignore_cleanup_errors=True)
+        except OSError:
+            pass
+    return tempfile.TemporaryDirectory(prefix="keepcut-speech-", ignore_cleanup_errors=os.name == "nt")
+
+
 def _run(wav, seconds, lang, cancelled, root, probing=False):
     _check(cancelled)
     cli, model = _components(root)
     if not cli or not model:
         d = _status(cli, model)
         raise SpeechError(d["code"], d["message"])
-    with tempfile.TemporaryDirectory(prefix="keepcut-speech-") as td:
+    with _desk(model) as td:
         dest = Path(td) / "speech"
-        args = [str(cli), "-m", str(model), "-l", lang, "-t", "2", "-ng", "-bs", "3",
-                "-bo", "3", "-np", "-ojf", "-of", str(dest), "-f", str(wav)]
+        # whisper-cli.exe loses every letter in a path that the system code page does not have. Give it plain names only.
+        sound, words, brain = str(wav), str(dest), str(model)
+        if os.name == "nt":
+            try:
+                shutil.copyfile(wav, Path(td) / "in.wav")
+            except OSError as exc:
+                raise SpeechError("storage", "电脑硬盘空间不够，或暂时写不进去，还没开始识别。请先清出一点空间再试。") from exc
+            sound, words = "in.wav", "speech"
+            if Path(td).parent == model.parent:
+                brain = "..\\" + model.name
+        args = [str(cli), "-m", brain, "-l", lang, "-t", "2", "-ng", "-bs", "3",
+                "-bo", "3", "-np", "-ojf", "-of", words, "-f", sound]
         if cli.name == _LIBRARY:
             args = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--mac",
                     str(cli), str(model), lang, str(wav), str(dest.with_suffix(".json")), str(int(probing))]
         elif probing:
             args.extend(["-nf"])
         elif lang == "zh":
-            args.extend(["--prompt", _ZH_PROMPT])
+            if _arrives(_ZH_PROMPT):
+                args.extend(["--prompt", _ZH_PROMPT])
         limit = time.monotonic() + time_limit(seconds)
         try:
             proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

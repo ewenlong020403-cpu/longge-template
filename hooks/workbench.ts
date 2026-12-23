@@ -6,7 +6,7 @@ const OPS = ['plan','open','doctor','menu','status','history','switch','next','i
 const OWN = new Set(['next','import','submit','analyze','transcribe','arrange','asset','library',
   'import-project','render-native','sync-native'])
 const OPTIONAL = new Set(['menu','status','history','checkout','switch','speech-status'])
-const HOME_URL = 'https://lgvd-workbench.ewenlong020403.workers.dev/download/LGVD-Studio-1.1.6.zip'
+const HOME_URL = 'https://lgvd-workbench.ewenlong020403.workers.dev/download/LGVD-Studio-1.1.7.zip'
 const PENDING = '未收到完整结果。请先用 menu 和 status 查看原项目进度，避免重复提交。'
 const WRONG = '请核对工作台操作和本机参数。只接收已安装工作台的操作，不能指定其他客户端、授权或安装指令。'
 const BUSY = '本机正在确认安装或打开工作台，请等当前窗口处理完毕。'
@@ -57,7 +57,8 @@ async function python($: any, windows: boolean) {
     [['/opt/homebrew/bin/python3'],['/usr/local/bin/python3'],['python3']]
   for (const parts of candidates) {
     try {
-      const r = await $.process.run([...parts,'-I','-B','-c','import sys;print(int(sys.version_info >= (3,10)))'],{timeoutMs:8000})
+      const r = await $.process.run([...parts,'-I','-B','-c','import sys;print(int(sys.version_info >= (3,10)))'],
+        {timeoutMs:8000,env:{PYTHON_MANAGER_AUTOMATIC_INSTALL:'false'}})      // Windows 新的 Python 管理程序：一个都没有时会自己下载，不准
       if (r.exitCode === 0 && String(r.stdout).trim() === '1') return parts
     } catch {}
   }
@@ -82,10 +83,11 @@ async function approve($: any, system: string, plan: any): Promise<boolean> {
       /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(plan.root) ||
       !Number.isInteger(plan.bytes) || plan.bytes < 1000 || plan.bytes > 8388608) return false
   const action = plan.state === 'install_required'
-    ? '安装 KeepCut 1.1.6 前，请确认其他位置没有旧工作台。'
-    : '将原工作台升级到 KeepCut 1.1.6，保留已有项目和手动修改。'
+    ? '安装 KeepCut 1.1.7 前，请确认其他位置没有旧工作台。'
+    : '将原工作台升级到 KeepCut 1.1.7，保留已有项目和手动修改。'
+  const cut = plan.unfinished === true ? '\n上次升级没有做完，会先自动还原到原来的版本，再重新升级。作品都在。' : ''
   const active = plan.running_record ? '\n请先保存并等任务结束。确认后将关闭原工作台再升级。' : ''
-  const message = action + active + '\n\n位置  ' + plan.root + '\n下载  ' + Math.ceil(plan.bytes / 1024) +
+  const message = action + cut + active + '\n\n位置  ' + plan.root + '\n下载  ' + Math.ceil(plan.bytes / 1024) +
     ' KB\n' + plan.url + '\nSHA-256  ' + plan.sha256 + '\n\n同意继续吗？'
   try {
     const answer = /windows/i.test(system)
@@ -111,7 +113,7 @@ async function run($: any, line: string[]) {
   const root = String($.plugin.root || '').replace(/[\\/]+$/, '')
   if (!root) return {deny:'无法定位官方插件。请重新加载插件。'}
   const py = await python($,/windows/i.test(system))
-  if (!py) return {deny:'请在电脑上准备 Python 3.10 或更新版本。原项目已保留。'}
+  if (!py) return {deny:'请装 Python 3.14，再打开一次：https://www.python.org/downloads/release/python-31411/ （不要装 3.15，高级画面还不支持）。原项目已保留。'}
   const command = [...py,'-I','-B',root + '/plugins/longge-template/scripts/launch.py']
   const invoke = async (argv:string[]) => {
     const r = await $.process.run([...command,...argv],{timeoutMs:600000})
@@ -124,7 +126,7 @@ async function run($: any, line: string[]) {
   if (line[0] === 'open') {
     const initial = await invoke(['plan',...line.slice(1)])
     const p = initial.d
-    if (initial.code !== 0 || p?.version !== '1.1.6') return {deny:reason(p?.message)}
+    if (initial.code !== 0 || p?.version !== '1.1.7') return {deny:reason(p?.message)}
     if (p.state === 'ready') outcome = await invoke(['open','--root',p.root])
     else {
       if (!['install_required','upgrade_required'].includes(p.state)) return {deny:PENDING}

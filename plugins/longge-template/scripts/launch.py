@@ -31,6 +31,13 @@ DOCUMENTS={'.txt','.md','.png','.jpg','.jpeg','.pdf','.mp4','.mov','.json','.web
 
 class Stop(ValueError):pass
 
+def held(exc):
+    # Windows: another program holds the file open. Say which one, by name only, never the path.
+    name=Path(str(exc.filename or '')).name if isinstance(exc,PermissionError) else ''
+    if not name or name.startswith('.'):return ''
+    return ('「'+name+'」正被别的程序占用，或这台电脑不让动它，所以先停下。作品都在。'
+            '请关掉打开它的程序（编辑器、文件夹预览、杀毒扫描），再试一次。')
+
 class Parser(argparse.ArgumentParser):
     def error(self,message):
         # argparse errors can echo a private path, glossary, or a live ticket.
@@ -66,11 +73,11 @@ def release():
     need(f.is_file(),'缺少正式发行清单，请检查官方插件是否已完整安装。')
     pin=json.loads(read(f))
     v=pin['version']
-    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
+    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
          and 1000<=pin['size']<=8*1024**2 and re.fullmatch('[a-f0-9]{64}',pin['sha256']),
          '发行清单无效，未做改动。')
     for ver,files in {**pin['previous'],v:pin['files']}.items():
-        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6') and 10<=len(files)<=128
+        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7') and 10<=len(files)<=128
              and {'studio.py','version.py','login.html','account.py','guard.py'}<=set(files)
              and len(set(k.casefold() for k in files))==len(files),'工作台程序清单有误。')
         for name,h in files.items():
@@ -95,7 +102,7 @@ def choose(explicit):
     # Older customers may have used Windows "Extract All", which adds a
     # second folder named after the ZIP. Only inspect these exact locations.
     folders=(cwd,*(Path.home()/sub for sub in ('Downloads','Desktop','Documents')))
-    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4','LGVD-Studio-1.1.5','LGVD-Studio-1.1.6')
+    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4','LGVD-Studio-1.1.5','LGVD-Studio-1.1.6','LGVD-Studio-1.1.7')
     for path in (default,*(base/name for base in folders for name in names)):
         if not os.path.lexists(path):continue
         item=safe(path,True)
@@ -122,18 +129,42 @@ def review_folder(folder):
         safe(item)
     return count>0
 
-def verify(root,files,half={}):
+def official(pin):
+    # Every official content each program file has had. An upgrade that was cut off leaves a mix of these.
+    d={}
+    for files in (pin['files'],*pin['previous'].values()):
+        for rel,h in files.items():d.setdefault(rel,set()).add(h)
+    return d
+
+def cut_off(root):
+    # The updater's own note that it did not finish. None: there is none.
+    note=root/'.local/upgrade.json'
+    if not os.path.lexists(note):return None
+    try:d=json.loads(read(note))
+    except (OSError,ValueError):d={}
+    return d if isinstance(d,dict) else {}
+
+def twins(root,pin):
+    # Up to 1.1.6 the updater names a new file by a second link. Power lost right then leaves both names; drop the temporary one.
+    for folder in {(root/rel).parent for rel in official(pin)}:
+        for f in folder.glob('.kc-????????'):
+            with contextlib.suppress(OSError):
+                if stat.S_ISREG(f.lstat().st_mode) and f.lstat().st_nlink==2:f.unlink()
+
+def verify(root,files,half={},cut=None):
+    # cut: the updater left a note, so it puts back whatever is damaged or missing from its own checked backup.
     safe(root,True)
     for rel,h in files.items():
-        need(sha(read(root/rel)) in (h,half.get(rel)),'原工作台文件已变动，已保留原件和所有项目。请检查所选版本。')
+        if cut is not None:safe(root/rel,missing=True);continue
+        need(sha(read(root/rel)) in (h,*half.get(rel,())),'原工作台文件已变动，已保留原件和所有项目。请检查所选版本。')
     for d in ('.local','我的剪辑'):
         if os.path.lexists(root/d):safe(root/d,True)
     for k in ('host.lock','instance.json'):
         if os.path.lexists(root/'.local'/k):safe(root/'.local'/k)
     # Ordinary documents stay untouched. Do not import unverified sibling code.
-    folders={Path(k).parts[0] for k in files if '/' in k}|{'.local','我的剪辑','__pycache__','__MACOSX'}
+    folders={Path(k).parts[0] for k in (*files,*half) if '/' in k}|{'.local','我的剪辑','__pycache__','__MACOSX'}
     for p in root.iterdir():
-        if p.name in files or p.name in folders:continue
+        if p.name in files or p.name in half or p.name in folders:continue
         if p.is_dir():
             safe(p,True)
             if re.fullmatch(r'\.keepcut-program-[A-Za-z0-9_-]+',p.name) or review_folder(p):continue
@@ -143,16 +174,33 @@ def verify(root,files,half={}):
         raise Stop(f'工作台目录里有一个不是工作台自己的{kind}：「{p.name}」，为了安全没有升级，原件都保留着。'
                    '请把它移到「我的剪辑」里或工作台资料夹外面（不要删除），再重新打开工作台。')
 
+def partial(root,pin):
+    # A first installation that was cut off: only program files of ours, some of them missing or empty, never opened.
+    names=official(pin);folders={d.as_posix() for k in names for d in Path(k).parents};here=set();todo=[root]
+    while todo:
+        for p in todo.pop().iterdir():
+            rel=p.relative_to(root).as_posix();st=p.lstat()
+            if stat.S_ISDIR(st.st_mode) and rel in folders:todo.append(p)
+            elif not stat.S_ISREG(st.st_mode) or rel not in names and p.name not in ('.DS_Store','Thumbs.db','desktop.ini'):return False
+            elif st.st_size:here.add(rel)
+    return not any(set(files)<=here for files in (pin['files'],*pin['previous'].values()))
+
 def identify(root,pin):
     if not os.path.lexists(root):return None
     safe(root,True)
+    if partial(root,pin):return None
+    cut=cut_off(root);half=official(pin)
+    if cut is not None and any(not os.path.lexists(root/rel) or sha(read(root/rel))!=h for rel,h in pin['files'].items()):
+        if cut.get('from') in list(pin['previous']):
+            verify(root,pin['previous'][cut['from']],half,cut)
+            return cut['from']
     try:version=sha(read(root/'version.py'))
     except FileNotFoundError:raise Stop('目标文件夹已存在，但不是完整的工作台。请选择原来的程序目录。') from None
     for v,files in {pin['version']:pin['files'],**pin['previous']}.items():
         if files['version.py']!=version:continue
-        verify(root,files,pin['files'])
-        for extra in pin['files'].keys()-files.keys():
-            need(not os.path.lexists(root/extra) or sha(read(root/extra))==pin['files'][extra],'工作台内有同名文件，已保留原件。')
+        verify(root,files,{} if v==pin['version'] else half)
+        for extra in half.keys()-files.keys():
+            need(not os.path.lexists(root/extra) or sha(read(root/extra)) in half[extra],'工作台内有同名文件，已保留原件。')
         return v
     raise Stop('当前版本与插件不匹配。请用匹配的正式入口，原工程不会被覆盖或降级。')
 
@@ -172,6 +220,9 @@ def inspect(root,pin):
         report['approval_id']=sha(json.dumps([report,binding],sort_keys=True).encode())
         report['message']=('请确认这是首次安装，其他位置没有旧的工作台。' if not previous else
                            '原位置升级会保留已保存的作品，不需要重新购买。')
+        if previous and (cut_off(root) is not None or any(sha(read(root/k))!=h for k,h in pin['previous'][previous].items())):
+            report['unfinished']=True
+            report['message']='上次升级没有做完，作品都还在。确认后会先自动还原到 '+previous+'，再重新升级。'
         if active:report['message']+=' 请先保存，等当前任务完成，确认可关闭原工作台后再继续。'
     return report
 
@@ -220,7 +271,7 @@ def unpack(path,payload,pin):
                 if not os.path.lexists(d):
                     d.mkdir(mode=0o700);dirs.append(d)
                 safe(d,True)
-            with p.open('xb') as stream:stream.write(data)
+            with p.open('xb') as stream:stream.write(data);stream.flush();os.fsync(stream.fileno())
             made.append((p,sha(data)))
             if name.endswith('.command') and os.name!='nt':p.chmod(0o700)
         verify(path,pin['files'])
@@ -231,6 +282,20 @@ def unpack(path,payload,pin):
         for d in reversed(dirs):
             with contextlib.suppress(OSError):d.rmdir()
         raise
+
+def install(root,payload,pin):
+    # Build it next to the real place and move it there in one step: power lost halfway never leaves half a workbench.
+    with tempfile.TemporaryDirectory(prefix='.keepcut-stage-',dir=root.parent,ignore_cleanup_errors=True) as tmp:
+        staging=Path(tmp)/'LGVD-Studio'
+        unpack(staging,payload,pin)
+        if os.path.lexists(root):
+            need(partial(root,pin),'安装位置已经变化，请重新核对。')
+            root.rename(root.with_name('.keepcut-unfinished-'+os.urandom(4).hex()))      # kept, not deleted
+        for i in range(10):
+            try:staging.rename(root);break
+            except PermissionError:
+                if i==9:raise
+                time.sleep(.3)
 
 def env():
     keys={'HOME','USERPROFILE','LOCALAPPDATA','APPDATA','SYSTEMROOT','WINDIR','PROGRAMFILES','PROGRAMFILES(X86)',
@@ -251,11 +316,14 @@ def call(root,tool,*args):
     # -X utf8 is an option, not an environment variable, so it still applies with -I and -E.
     flags=['-I','-B','-X','utf8'] if tool=='update_keepcut.py' else ['-E','-s','-B','-X','utf8']
     p=subprocess.run([sys.executable,*flags,str(root/tool),*map(str,args)],cwd=root,env=env(),
-                     capture_output=True,stdin=subprocess.DEVNULL,timeout=100)
+                     capture_output=True,stdin=subprocess.DEVNULL,timeout=300)
     try:d=json.loads(p.stdout)
     except (TypeError,ValueError,UnicodeError):d={}
+    why=d.get('error') if isinstance(d,dict) and tool=='update_keepcut.py' else None
+    # The updater's own reason says which file is in the way. Never pass on a path.
+    if not isinstance(why,str) or len(why)>200 or str(root.parent) in why or re.search(r'[A-Za-z]:\\|(?:^|\s)/',why):why=None
     need(not p.returncode and isinstance(d,dict) and d.get('ok') is True,
-         '升级未完成。先保存当前工作、等任务结束并正常退出；如有文件冲突，请保留原项目和程序备份。')
+         why or '升级未完成。先保存当前工作、等任务结束并正常退出；如有文件冲突，请保留原项目和程序备份。')
     return d
 
 def answering(root):
@@ -287,7 +355,7 @@ def upgrade(root,payload,pin,approval):
             need(not os.path.lexists(root/'.local/instance.json'),'原工作台仍在退出，暂不更新。')
             time.sleep(.15)
         verify(staging,pin['files'])
-        verify(root,pin['previous'][now['installed']],pin['files'])
+        verify(root,pin['previous'][now['installed']],official(pin),cut_off(root))
         res=call(staging,'update_keepcut.py',root,'--approve')
         need(res.get('version')==pin['version'],'请确认升级已完成。')
         verify(root,pin['files'])
@@ -416,11 +484,12 @@ def parse(argv):
 
 def main():
     os.umask(0o077)
-    need(sys.version_info>=(3,10),'请先在电脑上安装 Python 3.10 或更新版本。')
+    need(sys.version_info>=(3,10),'请装 Python 3.14，再打开一次：https://www.python.org/downloads/release/python-31411/ （不要装 3.15，高级画面还不支持）。')
     args=parse(sys.argv[1:])
     cmd=command(args)
     pin=release()
     root=choose(args.root)
+    if os.path.lexists(root):twins(root,pin)
     plan=inspect(root,pin)
     if plan['state']=='ready' and args.approved_plan:
         raise Stop('该程序现已就绪。之前的安装确认已失效，请重新打开工作台。')
@@ -437,7 +506,7 @@ def main():
             upgrade(root,payload,pin,args.approved_plan)
         else:
             safe(root.parent,True,True).mkdir(mode=0o700,parents=True,exist_ok=True)
-            unpack(root,payload,pin)
+            install(root,payload,pin)
     verify(root,pin['files'])
     if args.op=='install':
         reply(inspect(root,pin));return 0
@@ -450,7 +519,7 @@ if __name__=='__main__':
     utf8_output()
     try:raise SystemExit(main())
     except Stop as exc:reply({'state':'blocked','message':str(exc)});raise SystemExit(2)
-    except (OSError,KeyError,TypeError,ValueError,subprocess.SubprocessError,zipfile.BadZipFile):
-        reply({'state':'blocked','message':'本机程序检查未完成。请保留原目录，核对工作台版本、可用空间和文件权限。'})
+    except (OSError,KeyError,TypeError,ValueError,subprocess.SubprocessError,zipfile.BadZipFile) as exc:
+        reply({'state':'blocked','message':held(exc) or '本机程序检查未完成。请保留原目录，核对工作台版本、可用空间和文件权限。'})
         raise SystemExit(2)
 

@@ -21,7 +21,7 @@ The workbench is for preview and fine adjustment. The edit itself is done by you
 
 ## 官方入口
 
-这是指向同一个本机工作台的两个连接方式，当前对话只调用其中一个。无需同时安装两种助手。保留原生 Claude 插件的独立入口。电脑需 Python 3.10 或更新版本。若没有电脑会话或运行权限，说明应先在电脑完成准备。禁止从聊天索取敏感登录资料。
+这是指向同一个本机工作台的两个连接方式，当前对话只调用其中一个。无需同时安装两种助手。保留原生 Claude 插件的独立入口。电脑需 Python 3.10 或更新版本。电脑没有 Python 时，请学员装 3.14：https://www.python.org/downloads/release/python-31411/ 。不要装 3.15，高级画面还不支持。已有 3.10 以上的照常能用。若没有电脑会话或运行权限，说明应先在电脑完成准备。禁止从聊天索取敏感登录资料。
 
 - 在 Codex 里，「执行」表示从本技能所在文件夹解析官方 `../../scripts/launch.py`，用 `python3 -I -B "启动器完整路径"` 追加操作和分开的参数。Windows 用 `py -3 -I -B`。不要搜索或运行同名的第三方脚本。
 - 在 Claude Code 里，「执行」只用 `mcp__longge-template__workbench`，传入独立操作和字符串参数数组，例如 `{"op":"open"}` 或 `{"op":"analyze","args":["项目编号","--language","zh"]}`。工具按需要自动附上 Claude 来源。不要通过终端读写插件缓存。未加载时提示按需在当前会话重载已装插件。
