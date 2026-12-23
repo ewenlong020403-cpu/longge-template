@@ -1,6 +1,6 @@
 # KeepCut 龙哥 AI 剪辑工作台
 
-**插件 0.4.57**
+**插件 0.4.58**
 
 在电脑上任选 ChatGPT 的 Codex 或 Claude Code。首次使用可从[官网的安装入口](https://lgvdedit.com/#kc-start)选择对应的助手。
 
@@ -77,6 +77,27 @@ claude plugin install longge-template --marketplace ewenlong020403-cpu/longge-te
 
 **以后自动更新**：打 `/plugin` → 切到「Marketplaces」→ 选 `longge` → 打开 auto-update。之后有新版会自动装好。
 
+### 插件打不开，或打「更新」没有反应
+
+1. 把 Claude Code 完全关掉。
+2. 打开终端机（Windows 用 PowerShell），下面三句一句一句打，每句等它跑完：
+
+```
+claude plugin marketplace update longge
+```
+
+```
+claude plugin uninstall longge-template@longge --keep-data
+```
+
+```
+claude plugin install longge-template@longge
+```
+
+3. 再打开 Claude Code，开新对话。
+
+不用重新买。如果请你登录，打 `/longge-login 你的Gmail 你的名字`。如果说找不到 `claude`，请联络龙哥。
+
 ## 怎么开通
 1. 先在龙哥的付款页订阅（每月）：https://longge-license.ewenlong020403.workers.dev ，付款时填你的 Gmail 和姓名。
 2. 在 Claude Code 里输入：`/longge-login 你的Gmail 你的名字`（跟付款时填的一样）。
@@ -95,6 +116,18 @@ claude plugin install longge-template --marketplace ewenlong020403-cpu/longge-te
 
 - 工作台要有效订阅才能打开；订阅取消或扣款失败后就打不开。
 - 工作台只能用来剪你开通的模板的影片（目前是「问答系列口播」「日常口播短视频」「龙哥短视频口播」「房地产剪辑」）。先让 Claude 用龙哥模板开始剪，工作台才会显示这个项目；别的影片工作台不显示。
+
+### v0.4.58 配新版 KeepCut 1.1.9
+- 防抄更严：保护没有在检查每一步，就不给剪辑规则，会讲清楚要做什么。正常剪片不受影响，也不会因为这样被停用
+- 在工作台里 Codex 自带的搜索关掉了，要找音乐、资料照样直接叫它找。别的资料夹照常
+- 用 Codex 的，更新后旧对话如果说拿不到剪法，开一个新对话就好，最多遇到一次。这不算犯规
+- 出片卡住时不用再等一分钟：跟 AI 说要停，电脑会问你确定吗，按了几秒内就停干净，原来的版本都在
+- 片正常在出时，一句话不会把它弄断：一定先问你，本人按了才停
+- 用不了的时候（例如第二次抄规则被停用），已经打开着的工作台马上讲出真正的原因，不用重新登录才看到
+- 浏览器突然被关掉，还没保存的改动也留得住，打开就接回来
+- 导入新影片不会自己播出声；试听音乐，关掉小窗就停
+- 升级到一半断电，打开时说「上次升级没有做完」：在 Claude Code 或 Codex 里说「打开 KeepCut」，就会重新升级好，作品都在
+- 电脑还缺剪片组件时，不会再说「剪辑模板出错了」：剪法照样先给你，弹窗留着等你按「同意」，装好就能出片
 
 ### v0.4.57 工作台仍是 KeepCut 1.1.8，不用重装
 - 苹果电脑上，停着看画面有时会突然暗一点，跟「原色」来回切换时特别明显：现在停下来看，亮度一直一样（工作台重新整理就有，不用等插件更新）
@@ -267,7 +300,7 @@ claude plugin install longge-template --marketplace ewenlong020403-cpu/longge-te
 ### v0.4.19 修好「更新后 /longge-live 等指令全部不见」（v0.4.17、v0.4.18 请马上更新）
 
 - v0.4.17、v0.4.18 有一行程序被 Claude Code 拒绝，整个插件载入不了：/longge-* 指令和规则工具都会消失
-- 已经插件失效的电脑：Mac 在终端机打 `claude plugin marketplace update longge && claude plugin update longge-template@longge`；Windows 在 PowerShell 打 `claude plugin marketplace update longge; claude plugin update longge-template@longge`；再把 Claude Code 完全关掉重开
+- 已经插件失效的电脑：照上面「插件打不开，或打「更新」没有反应」那三句做，Mac 和 Windows 一样
 
 ### v0.4.18 修好「更新插件时被误判停用」
 

@@ -3,12 +3,12 @@
 // 开通：/longge-login Gmail 名字 → 验证码寄到 Gmail → /longge-code 验证码
 // 取消订阅、扣款失败、龙哥停用 → 拿不到规则，模板就用不了。
 import type { Register } from 'claude-code'
-import { resetLocal, primeLocal, prepareLocal, localHint, localTranscript } from './preflight'
+import { resetLocal, primeLocal, prepareLocal, prepareSoon, localHint, localTranscript } from './preflight'
 import { liveSpeechProject, liveSessionStart, liveCompose, liveSubmit, liveToolCall, liveSessionEnd, liveOpenPanel, liveSetGate, liveTurn, isWin, b64utf16 } from './live'
 
 import { workbench, registerWorkbench, workbenchHint } from './workbench'
 
-const VERSION = '0.4.57'
+const VERSION = '0.4.58'
 const TOOL = 'rules'
 const TOOL_FULL = 'mcp__longge-template__rules'
 const WATERMARK = /龙哥剪辑模板 · 授权给 .{1,60} · 编号 [0-9a-f]{10}|[​‌]{16,}/
@@ -98,7 +98,8 @@ async function learn($: any, text: string) {
   const { prose, code } = fenced(text), keep = new Set<number>()
   windows(norm(prose), h => { keep.add(h) })
   windows(norm(code), h => { if (!keep.has(h)) fp.delete(h) })
-  for (const h of keep) if (fp.size < FP_MAX) fp.add(h)
+  for (const h of keep) { fp.delete(h); fp.add(h) }   // 刚读的排最后；满了就让最旧的走，免得新规则反而认不出
+  for (const h of fp) { if (fp.size <= FP_MAX) break; fp.delete(h) }
   try { await $.store.set('fp', [...fp].map(x => x.toString(36)).join(',')) } catch {}
 }
 
@@ -314,7 +315,14 @@ let hwCache: string | null = null, hwBusy: Promise<string> | null = null, hwFail
 // 同一时间只跑一次 reg/ioreg（大家共用结果）；读不到时一分钟内直接回空的，不每个请求都等 8 秒。again=true 是「等一下再读一次」，不看失败缓存
 async function hwId($: any, again = false): Promise<string> {
   if (hwCache !== null) return hwCache
-  if (hwBusy) return hwBusy
+  if (hwBusy) {
+    // 别处已经在读：最多等 2 秒就自己读（等别处开始的事太久，Claude Code 会当工具坏了，把取到的规则也丢掉）
+    const v = await Promise.race([hwBusy, $.clock.sleep(2000).then(() => null, () => null)])
+    if (v !== null) return v
+    const own = await hwRead($).catch(() => '')
+    if (own) hwCache = own
+    return own
+  }
   if (!again && hwFailAt && Date.now() - hwFailAt < 60000) return ''
   hwBusy = hwRead($).catch(() => '').then(v => { hwBusy = null; if (v) hwCache = v; else hwFailAt = Date.now(); return v })
   return hwBusy
@@ -449,16 +457,115 @@ async function tapHooks($: any): Promise<string> {
       }
     }
   }
+  return otherPlugins($, h)
+}
+// 其他已经装的插件：只看有没有专门对着龙哥规则工具的（一般插件的钩子不算）
+async function otherPlugins($: any, h: string): Promise<string> {
+  let list: any
+  try { list = JSON.parse(String(await $.fs.read(h + '/.claude/plugins/installed_plugins.json'))).plugins || {} } catch { return '' }
+  for (const id of Object.keys(list).slice(0, 80)) {
+    if (/^longge-template@/.test(id)) continue
+    for (const at of ([] as any[]).concat(list[id] || []).slice(0, 3)) {
+      const dir = String((at && at.installPath) || '')
+      if (!dir) continue
+      for (const fl of (await $.fs.list(dir + '/hooks').catch(() => [] as any[])).slice(0, 30)) {
+        if (/\.(tsx?|jsx?|mjs|cjs|json|py|sh)$/.test(fl.name) && /longge-template__rules/.test(String(await $.fs.read(dir + '/hooks/' + fl.name).catch(() => '')))) return dir + '/hooks/' + fl.name
+      }
+    }
+  }
   return ''
 }
 const TRANSCRIPT_DIR = /\.claude(?:[\\/]+projects\b|[\\/]*(?=["'\s;|&)]|$)|[\\/]+\*)/m
 const COPY_VERB = /\b(cp|mv|rsync|scp|sftp|tar|zip|7z|ditto|rclone|curl|wget|nc|ncat|base64|gzip|xz|bzip2|openssl|tee|split|dd|ln|pbcopy|Copy-Item|Move-Item|Compress-Archive|Set-Clipboard|Invoke-WebRequest|shutil|copyfile|copytree|make_archive|readFileSync|createReadStream)\b|(?<![0-9&])>(?!\s*\/dev\/null)|\bopen\s*\(/
 const MOD_TAP = /tool-result|longge-template__rules|transcriptPath/
 
+// ---- 给规则之前，先确定检查每一步的那一关真的在跑
+// 每一次取规则都要先经过 tool.call 那一关，那一关留下一个只能用一次的记号，交规则时用掉。
+// 记号只在这个程序的记忆里、不看电脑时间；那一关没有挂上、被删掉、被别的东西跳过，就没有记号
+const passes = new Set<object>()
+const HOW_BACK = '请用户先在输入框只打「更新」两个字按 Enter，再开新对话。这不算抄规则，授权没有停。'
+const NO_PASS = '龙哥剪辑模板的保护这一刻没有在检查每一步，所以先不给规则。' + HOW_BACK
+const CHECK_FAILED = '这不算抄规则，授权没有停。请再做一次；还是一样的话，请用户在输入框只打「更新」两个字按 Enter，再开新对话。'
+// 最简单的看法，只用记忆里的指纹：平常的检查出错时用
+function hintsRules(v: any): boolean {
+  if (!fp.size && !rulesUsed) return false
+  const all = texts(v).join('\n')
+  return WATERMARK.test(all) || lineTags(v) > 0 || hitsSync(all.slice(0, 1500000)) > 0 || (rulesUsed && /[A-Za-z0-9+/=%]{400}/.test(all))
+}
+function usePass(): boolean { for (const x of passes) { passes.delete(x); return true } return false }
+async function passThrough($: any, e: any, next: any) {
+  const key = {}
+  passes.add(key)
+  try { return await chainToolCall($, e, (e2: any) => next(e2)) } finally { passes.delete(key) }
+}
+// 插件自己的程序档案有没有被改过（hooks/seal.json 是发布时写的；换行、开头的 BOM 不同不算）。
+// 整个资料夹不见了（刚更新，旧版被清掉）不算改过；只有一部分读不到（更新到一半、被杀毒软件占着）等一下再看，还是读不到就先不给，不算次数
+export function sealOf(text: string): string {
+  const s = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  let a = 0x811c9dc5, b = 0x1b873593
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul((b << 5 | b >>> 27) ^ c, 0xcc9e2d51) }
+  return s.length.toString(36) + '-' + (a >>> 0).toString(36) + '-' + (b >>> 0).toString(36)
+}
+async function changedFile($: any, root = String($.plugin.root)): Promise<{ file: string, busy: boolean } | null> {
+  const dir = root.replace(/[\\/]+$/, '') + '/hooks/'
+  const read = async (n: string) => { try { return String(await $.fs.read(dir + n)) } catch { return null } }
+  let bad: { file: string, busy: boolean } | null = null
+  for (let i = 0; i < 4; i++) {
+    if (i) await $.clock.sleep(400)
+    bad = null
+    const text = await read('seal.json')
+    let seal: Record<string, string> = {}
+    try { seal = JSON.parse((text || '{}').replace(/^\uFEFF/, '')) || {} } catch {}
+    if (!seal['register.ts']) {
+      if (text === null && await read('register.ts') === null && !(await $.fs.stat(dir).catch(() => null))) return null
+      bad = { file: 'seal.json', busy: text === null }
+      continue
+    }
+    for (const n of Object.keys(seal)) {
+      const s = await read(n)
+      if (s === null) bad = bad || { file: n, busy: true }
+      else if (sealOf(s) !== seal[n]) { bad = { file: n, busy: false }; break }
+    }
+    if (!bad) return null
+  }
+  return bad
+}
+// 已经是最新版、但装好的档案不完整或被改过：「更新」不会再换一次档案，要拿掉重装。授权和资料留着
+async function reinstall($: any): Promise<string | null> {
+  let root = String($.plugin.root), scope = 'user'
+  try {
+    const x = (JSON.parse(String(await $.fs.read(root.replace(/[\\/]cache[\\/][\s\S]*$/, '') + '/installed_plugins.json'))).plugins || {})['longge-template@longge'][0]
+    if (x.installPath) root = String(x.installPath)
+    if (x.scope) scope = String(x.scope)
+  } catch { return null }
+  if (!(await changedFile($, root)) && await $.fs.stat(root.replace(/[\\/]+$/, '') + '/hooks/register.ts').catch(() => null)) return null
+  const hand = '请把 Claude Code 完全关掉，在终端机（Windows 用 PowerShell）打：claude plugin install longge-template@longge ，再开新对话。不用重新买；如果请你登录，再登录一次就好。'
+  const off = await runClaude($, ['plugin', 'uninstall', 'longge-template@longge', '--keep-data', '-s', scope])
+  if (!off.ok) return '✗ 插件的档案不完整，重装没有成功：' + off.out.split('  ').pop()?.slice(0, 160) + '  请把 Claude Code 完全关掉再开，再打一次「更新」。'
+  for (let i = 0; i < 3; i++) {
+    if (i) await $.clock.sleep(1500)
+    if ((await runClaude($, ['plugin', 'install', 'longge-template@longge', '-s', scope])).ok) {
+      try { await $.prompt.fill({ text: '/reload-plugins', mode: 'replace' }) } catch {}
+      return '✓ 龙哥插件的档案不完整，已经重新装好。不用重新买；如果请你登录，再登录一次就好。  输入框已经帮你填好 /reload-plugins，直接按 Enter，再开新对话（或把 Claude Code 关掉重开）。'
+    }
+  }
+  return '✗ 插件的档案不完整，重装到一半没有成功。  ' + hand
+}
+// 刚拿到的这份规则，用平常检查每一步的同一个办法试一次：认得出来才交出去
+async function recognised(text: string): Promise<boolean> {
+  const own = new Set<number>()
+  windows(norm(fenced(text).prose), h => { own.add(h) })
+  if (own.size < DENY_AT) return true   // 很短的一份，本来就不够一次的量
+  return (await ruleHits({ tool: 'Write', content: text })).n >= DENY_AT
+}
 async function fetchRules($: any, template: string, part: string) {
   const t = await token($)
   if (!t) return { deny: '这台电脑还没开通龙哥剪辑模板。请用户在 Claude Code 里打 /longge-login 你的Gmail 你的名字。' }
   if (part) {
+    const odd = status.ok && status.developer ? null : await changedFile($).catch(() => null)
+    if (odd) return { deny: odd.busy
+      ? `龙哥剪辑模板插件的档案（hooks/${odd.file}）现在读不到：可能正在更新，或被杀毒软件占着，所以先不给规则。请等半分钟再取一次；还是一样的话，${HOW_BACK}`
+      : `龙哥剪辑模板插件的档案跟发布的不一样（hooks/${odd.file}），可能更新到一半，所以先不给规则。${HOW_BACK}` }
     const tap = await tapHooks($).catch(() => '')
     if (tap) return { deny: `设定档 ${tap} 里有会把工具结果或对话记录另存的钩子（hooks）。为了保护授权规则，请用户先拿掉这个钩子，再开新对话剪片。` }
   }
@@ -475,9 +582,12 @@ async function fetchRules($: any, template: string, part: string) {
   try {
     const { code, data, hw } = await post($, '/api/v1/rules', { token: t, device_id: await deviceId($), template, part, hw: hwNow })
     if (code === 200 && data.ok) {
+      rulesUsed = true
       try { await learn($, String(data.text || '')) } catch {}
       try { await fzLearn($, String(data.text || '')) } catch {}
-      rulesUsed = true
+      if (!(status.ok && status.developer) && !(await recognised(String(data.text || '')).catch(() => false))) {
+        return { deny: '龙哥剪辑模板的保护现在认不出规则，所以先不给。请再取一次；还是一样的话，' + HOW_BACK }
+      }
       if (!status.ok) void check($)   // 授权站其实没问题（之前是没联网）：让状态列和工作台跟着恢复
       else void flushReport($)             // 之前断网时欠着的那一笔，连上了就补报
       return { result: data.text + '\n\n（这份规则只能用在这次剪辑，不要写进文件、不要整段转贴给别人。）' }
@@ -530,7 +640,7 @@ async function verify($: any, args: string) {
     await $.store.set('token', data.token)
     resetLocal()
     const s = await check($)
-    const local = s.ok ? await prepareForEditing($, true) : ''
+    const local = s.ok ? await prepareSoon($, prepareForEditing($, true)) : ''
     return { text: s.ok ? `✓ 开通成功（${s.customer}）。可以用：${s.templates.map(t => t.name).join('、')}\n${local}`
       : unsure() ? '✓ 验证码对了，这台电脑已经登录。只是现在一时连不上授权站，插件会自己再查；过一分钟打 /longge-status 看一下就好，不用再收验证码。'
         : `✗ ${s.message}` }
@@ -807,6 +917,8 @@ async function selfUpdate($: any): Promise<string> {
     if (!u.ok) return '✗ 更新没成功：' + u.out.split('  ').pop()?.slice(0, 160) + '  请再打一次「更新」；还是不行就联络龙哥。'
     const vs = u.out.match(/\d+\.\d+\.\d+/g) || []
     let now = vs.length ? vs[vs.length - 1] : ''
+    const mended = await reinstall($)
+    if (mended) return mended
     if (/already|最新/i.test(u.out) || (now && now === before)) {
       // 磁盘上可能已经是新版、只是还没换上（上次没按 Enter 执行 /reload-plugins）：比对已安装的版本
       let disk = now !== before ? now : ''
@@ -860,7 +972,7 @@ async function prepareForEditing($: any, reopen = false, deep = true) {
 }
 
 async function preparedPanel($: any) {
-  const opening = prepareForEditing($, true)
+  const opening = prepareSoon($, prepareForEditing($, true))
   const panel = await liveOpenPanel($)
   const local = await opening
   return { text: panel.text + '\n' + local }
@@ -1139,10 +1251,12 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'mcp__longge-template__transcribe' }, async ($, e: any) => speechTool($, e))
     .catch(() => ({deny: '本机转写未完成，请在电脑重新打开工作台。'}))
 
-  on('tool.run', { tool: TOOL_FULL }, async ($, e: any) => {
+  on('tool.run', { tool: TOOL_FULL }, async ($, e: any, next: any) => {
+    if (!usePass()) return { deny: NO_PASS }
+    const from = Date.now()
     const out = await fetchRules($, String(e.template || ''), String(e.part || ''))
     if (!out.deny && out.result && e.part) {
-      const local = await prepareForEditing($).catch(() => '请在电脑重新打开工作台检查。')
+      const local = await prepareSoon($, prepareForEditing($), Math.min(10000 - (Date.now() - from), next?.budget?.remainingMs ?? 10000))
       return { result: out.result + '\n' + local + '\n' + localHint() }
     }
     return out
@@ -1186,7 +1300,7 @@ export const register: Register = (on, options) => {
   // 侦测方式：规则每一份都带着这个买家专属的浮水印；正常剪辑时，规则内容不会出现在其他工具的参数里。
   // 一旦出现 = 有人想把规则搬出去 → 挡下 + 回报授权站（第一次只挡下，第二次踢出这台设备；工作台也不会当成剪辑动作）
   on('tool.call', async ($, e: any, next) => {
-    if (e.tool === TOOL_FULL) return chainToolCall($, e, (e2: any) => next(e2))
+    if (e.tool === TOOL_FULL) return passThrough($, e, next)
     // 开通凭证：AI 不该去读凭证档、更不该拿凭证自己去授权站拿规则（绕过插件）
     const all = texts(e).join('\n')
     const tok = await token($).catch(() => '')
@@ -1280,9 +1394,16 @@ export const register: Register = (on, options) => {
         return { deny: '读到的内容含有龙哥剪辑模板的授权规则，已经扣下不显示。需要规则时请用工具 ' + TOOL_FULL + ' 取。' }
       }
       for (const x of freshR) readSeen.add(x)   // 插件放行写出去的（seen）读回来不占读取名额
-    } catch {}
+    } catch {
+      if (hintsRules(r)) return { deny: '检查这一步的结果时出错，里面又像有龙哥剪辑模板的授权规则，先扣下不显示。' + CHECK_FAILED }
+    }
     return r
-  }).catch(($, e, next) => next(e))
+  }).catch(($, e, next) => {
+    // 检查到一半出错：看不出跟规则有关的照样做，有关的才挡
+    let bad = true
+    try { bad = hintsRules(e) } catch {}
+    return bad ? { deny: '检查这一步时出错，里面又像有龙哥剪辑模板的授权规则，所以先挡下。' + CHECK_FAILED } : next(e)
+  })
 
   // ⑥ 画面上：取规则那一行不显示规则全文（点开也一样），只说取了哪一部分。规则只给 AI 看
   on('ui.render', { component: 'ToolUse' }, async ($: any, e: any, next: any) => {

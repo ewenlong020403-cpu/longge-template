@@ -21,7 +21,7 @@ import zipfile
 
 SITE='https://lgvd-workbench.ewenlong020403.workers.dev/download/'
 OPS=('open','plan','install','doctor','menu','history','status','switch','next','speech-status',
-     'transcribe','analyze','asset','arrange','library','import','submit','import-project','checkout','sync-native','render-native','rules')
+     'transcribe','analyze','asset','arrange','library','import','submit','import-project','checkout','sync-native','render-native','rules','stop')
 PATHS={'import','submit','asset','import-project','sync-native','render-native'}
 SPEECH={'transcribe','analyze','arrange'}
 VIA=PATHS|SPEECH|{'next'}
@@ -47,6 +47,12 @@ def need(ok,text):
     if not ok:raise Stop(text)
 
 def sha(raw):return hashlib.sha256(raw).hexdigest()
+def seen(path,wants):
+    # Settings and notes saved again by an editor (other line ends, a mark at the start) are still the official ones.
+    raw=read(path);h=sha(raw)
+    if h in wants or Path(path).suffix not in ('.json','.md'):return h
+    raw=raw.removeprefix(b'\xef\xbb\xbf').replace(b'\r\n',b'\n')
+    return next((x for x in map(sha,(raw,raw.replace(b'\n',b'\r\n'))) if x in wants),h)
 
 def safe(path,folder=False,missing=False):
     p=Path(path).absolute()
@@ -73,11 +79,11 @@ def release():
     need(f.is_file(),'缺少正式发行清单，请检查官方插件是否已完整安装。')
     pin=json.loads(read(f))
     v=pin['version']
-    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
+    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
          and 1000<=pin['size']<=8*1024**2 and re.fullmatch('[a-f0-9]{64}',pin['sha256']),
          '发行清单无效，未做改动。')
     for ver,files in {**pin['previous'],v:pin['files']}.items():
-        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8') and 10<=len(files)<=128
+        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9') and 10<=len(files)<=128
              and {'studio.py','version.py','login.html','account.py','guard.py'}<=set(files)
              and len(set(k.casefold() for k in files))==len(files),'工作台程序清单有误。')
         for name,h in files.items():
@@ -102,7 +108,7 @@ def choose(explicit):
     # Older customers may have used Windows "Extract All", which adds a
     # second folder named after the ZIP. Only inspect these exact locations.
     folders=(cwd,*(Path.home()/sub for sub in ('Downloads','Desktop','Documents')))
-    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4','LGVD-Studio-1.1.5','LGVD-Studio-1.1.6','LGVD-Studio-1.1.7','LGVD-Studio-1.1.8')
+    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4','LGVD-Studio-1.1.5','LGVD-Studio-1.1.6','LGVD-Studio-1.1.7','LGVD-Studio-1.1.8','LGVD-Studio-1.1.9')
     for path in (default,*(base/name for base in folders for name in names)):
         if not os.path.lexists(path):continue
         item=safe(path,True)
@@ -164,7 +170,7 @@ def verify(root,files,half={},cut=None,pin=None):
     safe(root,True)
     for rel,h in files.items():
         if cut is not None:safe(root/rel,missing=True);continue
-        need(sha(read(root/rel)) in (h,*half.get(rel,())),'原工作台文件已变动，已保留原件和所有项目。请检查所选版本。')
+        need(seen(root/rel,(h,*half.get(rel,()))) in (h,*half.get(rel,())),'原工作台文件已变动，已保留原件和所有项目。请检查所选版本。')
     for d in ('.local','我的剪辑'):
         if os.path.lexists(root/d):safe(root/d,True)
     for k in ('host.lock','instance.json'):
@@ -198,7 +204,7 @@ def identify(root,pin):
     safe(root,True)
     if partial(root,pin):return None
     cut=cut_off(root);half=official(pin)
-    if cut is not None and any(not os.path.lexists(root/rel) or sha(read(root/rel))!=h for rel,h in pin['files'].items()):
+    if cut is not None and any(not os.path.lexists(root/rel) or seen(root/rel,(h,))!=h for rel,h in pin['files'].items()):
         if cut.get('from') in list(pin['previous']):
             verify(root,pin['previous'][cut['from']],half,cut,pin)
             return cut['from']
@@ -208,7 +214,7 @@ def identify(root,pin):
         if files['version.py']!=version:continue
         verify(root,files,{} if v==pin['version'] else half,None,pin)
         for extra in half.keys()-files.keys():
-            need(not os.path.lexists(root/extra) or sha(read(root/extra)) in half[extra],'工作台内有同名文件，已保留原件。')
+            need(not os.path.lexists(root/extra) or seen(root/extra,half[extra]) in half[extra],'工作台内有同名文件，已保留原件。')
         return v
     raise Stop('当前版本与插件不匹配。请用匹配的正式入口，原工程不会被覆盖或降级。')
 
@@ -228,7 +234,7 @@ def inspect(root,pin):
         report['approval_id']=sha(json.dumps([report,binding],sort_keys=True).encode())
         report['message']=('请确认这是首次安装，其他位置没有旧的工作台。' if not previous else
                            '原位置升级会保留已保存的作品，不需要重新购买。')
-        if previous and (cut_off(root) is not None or any(sha(read(root/k))!=h for k,h in pin['previous'][previous].items())):
+        if previous and (cut_off(root) is not None or any(seen(root/k,(h,))!=h for k,h in pin['previous'][previous].items())):
             report['unfinished']=True
             report['message']='上次升级没有做完，作品都还在。确认后会先自动还原到 '+previous+'，再重新升级。'
         if active:report['message']+=' 请先保存，等当前任务完成，确认可关闭原工作台后再继续。'
@@ -383,7 +389,7 @@ def local_path(value):
 def command(args):
     op=args.op
     extra=[]
-    need(args.value is None or op not in ('open','install','plan','menu','doctor','speech-status'),'此操作不需要额外参数。')
+    need(args.value is None or op not in ('open','install','plan','menu','doctor','speech-status','stop'),'此操作不需要额外参数。')
     if op=='rules':
         # Template rules come from the licence station through the signed-in workbench. Nothing here is a path or a project id.
         need(re.fullmatch('daily-talk|longge-shortvideo|malay-qa|real-estate',args.value or ''),'请指定模板代号：daily-talk、longge-shortvideo、malay-qa 或 real-estate。')
@@ -398,6 +404,10 @@ def command(args):
             extra+=['--page',str(args.page)]
         return [op,*extra]
     need(args.part is None and args.page is None,'部分编号和页码只用于取模板规则。')
+    if args.confirm is not None:
+        need(op=='stop','确认码只用于停止工作台。')
+        need(re.fullmatch('[0-9]{4}',args.confirm),'确认码是四位数字，请照刚才那句话里的再打一次。')
+        extra+=['--confirm',args.confirm]
     if op in PATHS:
         extra.append(local_path(args.value))
     elif args.value is not None:
@@ -464,7 +474,7 @@ def parse(argv):
     p=Parser(allow_abbrev=False)
     p.add_argument('op',choices=OPS,nargs='?',default='open')
     p.add_argument('value',nargs='?')
-    for name in ('root','source','approved-plan','ticket','output','language','base','edition','subject','project','outline'):
+    for name in ('root','source','approved-plan','ticket','output','language','base','edition','subject','project','outline','confirm'):
         p.add_argument('--'+name)
     p.add_argument('--saved-and-close',action='store_true')
     p.add_argument('--via',choices=('codex','claude'))
