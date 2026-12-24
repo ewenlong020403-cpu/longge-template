@@ -1,6 +1,6 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "longge-template",
-  "version": "0.4.58",
+  "version": "0.4.59",
   "description": "打开 KeepCut 龙哥 AI 剪辑工作台，在原项目继续剪辑。由设备本人登录并核准所需组件。"
 }

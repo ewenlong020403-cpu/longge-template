@@ -968,27 +968,46 @@ async function openWindow($: any): Promise<string> {
   await ensureBoot($)
   const dir = await home($)
   const root = $.plugin.root
-  await syncUi($); uiSynced = true
-  await flush($, true)                             // 用户在这个对话开面板：工作台换成这个对话的
+  // 画面档正被占用、换不进去：旧的那份还在就照样开（下次再换新的），只有连旧的都没有才算打不开
+  let why: any = null
+  try { await syncUi($); uiSynced = true } catch (err) { why = err }
+  await flush($, true).catch(() => {})             // 用户在这个对话开面板：工作台换成这个对话的
+  if (why && !(await ex($, dir + '/index.html'))) return '打不开窗口：工作台的画面写不进这台电脑（' + String(why).slice(0, 120) + '）。请等半分钟再打一次 /longge-live。'
+  // 桌面图标、「应用程序」里的小程式都是方便用的：做不成就跳过，窗口照样开
   try {
     if (await isWin($)) {
-      const ps = '﻿' + WIN_PS
-      await $.fs.write(dir + '/open_windows.ps1', ps)
-      await $.process.run(['powershell', '-NoProfile', '-Command', `Copy-Item -Force '${(root + '/ui/longge.ico').replace(/'/g, "''")}' '${(dir + '/longge.ico').replace(/'/g, "''")}'`])
-      const r = await $.process.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', dir + '/open_windows.ps1'])
+      let icon = false
+      try {
+        await $.fs.write(dir + '/open_windows.ps1', '﻿' + WIN_HEAD + WIN_ICON)
+        await $.process.run(['powershell', '-NoProfile', '-Command', `Copy-Item -Force '${(root + '/ui/longge.ico').replace(/'/g, "''")}' '${(dir + '/longge.ico').replace(/'/g, "''")}'`]).catch(() => {})
+        const r = await $.process.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', dir + '/open_windows.ps1'])
+        icon = r.exitCode === 0
+        if (!icon) $.ui.log('longge-live 桌面图标没做成：' + String((r as any).stderr || r.stdout || '').slice(0, 600), { to: 'debug' })
+      } catch (err) { $.ui.log('longge-live 桌面图标没做成：' + String(err), { to: 'debug' }) }
+      if (icon) return '已打开「龙哥AI剪辑器」。桌面上也放了一个「龙哥AI剪辑器」图标，以后双击它就能打开。'
+      const r = await $.process.run(['powershell', '-NoProfile', '-NonInteractive', '-EncodedCommand', b64utf16(WIN_HEAD + WIN_OPEN)])
       if (r.exitCode !== 0) throw new Error(String((r as any).stderr || r.stdout || 'powershell 失败'))
-      return '已打开「龙哥AI剪辑器」。桌面上也放了一个「龙哥AI剪辑器」图标，以后双击它就能打开。'
+      return '已打开「龙哥AI剪辑器」。桌面图标这次没放成，不影响使用，以后在 Claude Code 打 /longge-live 就能打开。'
     }
     const h = dir.replace(/\/\.longge-live$/, '')
     const app = h + '/Applications/龙哥AI剪辑器.app'
     const url = 'file://' + encodeURI(dir + '/index.html')
-    await $.process.run(['mkdir', '-p', app + '/Contents/MacOS', app + '/Contents/Resources'])
-    await $.fs.write(app + '/Contents/Info.plist', MAC_PLIST)
-    await $.fs.write(app + '/Contents/MacOS/launcher', MAC_SH.replace('__URL__', url))
-    await $.process.run(['chmod', '+x', app + '/Contents/MacOS/launcher'])
-    await $.process.run(['cp', root + '/ui/longge.icns', app + '/Contents/Resources/longge.icns'])
-    await $.process.run(['touch', app])
-    await $.process.run(['open', app])
+    const sh = MAC_SH.replace('__URL__', url)
+    let made = false
+    try {
+      await $.process.run(['mkdir', '-p', app + '/Contents/MacOS', app + '/Contents/Resources'])
+      await $.fs.write(app + '/Contents/Info.plist', MAC_PLIST)
+      await $.fs.write(app + '/Contents/MacOS/launcher', sh)
+      await $.process.run(['chmod', '+x', app + '/Contents/MacOS/launcher'])
+      await $.process.run(['cp', root + '/ui/longge.icns', app + '/Contents/Resources/longge.icns']).catch(() => {})
+      await $.process.run(['touch', app]).catch(() => {})
+      made = (await $.process.run(['open', app])).exitCode === 0
+    } catch (err) { $.ui.log('longge-live 小程式没装成：' + String(err), { to: 'debug' }) }
+    if (!made) {
+      const r = await $.process.run(['/bin/bash', '-c', sh])
+      if (r.exitCode !== 0) throw new Error(String((r as any).stderr || r.stdout || 'open 失败'))
+      return '已打开「龙哥AI剪辑器」。「应用程序」里的图标这次没装成，不影响使用，以后在 Claude Code 打 /longge-live 就能打开。'
+    }
     return '已打开「龙哥AI剪辑器」。它也装进了「应用程序」资料夹（~/Applications/龙哥AI剪辑器.app），可以拖到 Dock，以后点一下就开。'
   } catch (err) {
     return '打不开窗口：' + String(err) + '\n可以直接用浏览器打开：' + dir + '/index.html'
@@ -1025,8 +1044,8 @@ done
 exec open "$D/index.html"
 `
 
-const WIN_PS = `$ErrorActionPreference = 'Stop'
-# 龙哥AI剪辑器：用电脑里的 Chrome 或 Edge 以独立窗口打开（没有网址栏），并在桌面放一个图标
+// 龙哥AI剪辑器：用电脑里的 Chrome 或 Edge 以独立窗口打开（没有网址栏）。WIN_HEAD 找浏览器；WIN_ICON 放桌面图标、经由它打开；WIN_OPEN 是图标做不成时直接打开
+const WIN_HEAD = `$ErrorActionPreference = 'Stop'
 $d = Join-Path $env:USERPROFILE '.longge-live'
 function AppPath($n) { foreach ($k in @('HKCU:','HKLM:')) { try { $p = (Get-ItemProperty "$k\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\$n" -ErrorAction Stop).'(default)'; if ($p -and (Test-Path $p)) { return $p } } catch {} } return $null }
 $exe = AppPath 'chrome.exe'; $prof = 'chrome'
@@ -1035,17 +1054,50 @@ if (-not $exe) { $e2 = Join-Path \${env:ProgramFiles(x86)} 'Microsoft\\Edge\\App
 $url = ([System.Uri](Join-Path $d 'index.html')).AbsoluteUri
 if (-not $exe) { Start-Process $url; exit 0 }
 $a = "--user-data-dir=\`"$(Join-Path $d $prof)\`" --autoplay-policy=no-user-gesture-required --allow-file-access-from-files --no-first-run --no-default-browser-check --disable-features=Translate --app=\`"$url\`""
-$ws = New-Object -ComObject WScript.Shell
+`
+// 离开 Claude 去开：能经由桌面（explorer）最好；没有图标时直接叫浏览器，再不行就用预设浏览器开网页
+const WIN_OPEN = `try { Start-Process -FilePath $exe -ArgumentList $a } catch { Start-Process $url }
+`
+const WIN_ICON = `$ws = New-Object -ComObject WScript.Shell
 $desk = [Environment]::GetFolderPath('Desktop')
 $lnkPath = Join-Path $desk '龙哥AI剪辑器.lnk'
-$tmpLnk = Join-Path $desk 'longge-ai-editor.lnk'
-# Windows 的捷径程序不认中文档名：先用英文名存，再改成中文名
-$lnk = $ws.CreateShortcut($tmpLnk)
-$lnk.TargetPath = $exe; $lnk.Arguments = $a; $lnk.WorkingDirectory = $d
-$ico = Join-Path $d 'longge.ico'; if (Test-Path $ico) { $lnk.IconLocation = $ico }
-$lnk.Description = '龙哥AI剪辑器 · 实时剪辑面板'
-$lnk.Save()
-Move-Item -Force -LiteralPath $tmpLnk -Destination $lnkPath
+# 暂存的捷径每次用新的名字：做不成时只清掉这次自己刚做的，学员别的捷径不会碰到
+$mine = [guid]::NewGuid().ToString('N')
+$leaf = 'longge-ai-editor-' + $mine + '.lnk'
+$tmpLnk = Join-Path $desk $leaf
+$seed = ''
+$ico = Join-Path $d 'longge.ico'
+try {
+  # WScript.Shell 只认系统语言的字：英文 Windows 配中文用户名，路径会变成 ??，存不进去
+  $ansi = [Text.Encoding]::Default; $all = $tmpLnk + $exe + $a + $ico
+  if ($ansi.GetString($ansi.GetBytes($all)) -ceq $all) {
+    # Windows 的捷径程序不认中文档名：先用英文名存，再改成中文名
+    $lnk = $ws.CreateShortcut($tmpLnk)
+    $lnk.TargetPath = $exe; $lnk.Arguments = $a; $lnk.WorkingDirectory = $d
+    if (Test-Path -LiteralPath $ico) { $lnk.IconLocation = $ico }
+    $lnk.Description = '龙哥AI剪辑器 · 实时剪辑面板'
+    $lnk.Save()
+  } else {
+    # 先在英文路径的公用资料夹做一个空壳，搬到桌面，再用认得所有文字的 Shell.Application 填内容；填完读回来核对，不对就不要这个图标
+    $seed = Join-Path $env:PUBLIC $leaf
+    $s = $ws.CreateShortcut($seed); $s.TargetPath = $env:ComSpec; $s.Save()
+    Move-Item -LiteralPath $seed -Destination $tmpLnk
+    $dir = (New-Object -ComObject Shell.Application).NameSpace("$desk")
+    $lnk = $dir.ParseName("$leaf").GetLink
+    $lnk.Path = "$exe"; $lnk.Arguments = "$a"; $lnk.WorkingDirectory = "$d"
+    if (Test-Path -LiteralPath $ico) { $lnk.SetIconLocation("$ico", 0) }
+    $lnk.Save()
+    # 参数读回来只有前 259 个字（Windows 自己截短），所以参数直接看捷径档里存的原文
+    $back = $dir.ParseName("$leaf").GetLink
+    $full = [BitConverter]::ToString([IO.File]::ReadAllBytes($tmpLnk)).Contains([BitConverter]::ToString([Text.Encoding]::Unicode.GetBytes($a)))
+    if ($back.Path -ne $exe -or $full -ne $true) { throw 'icon text lost' }
+  }
+  Move-Item -Force -LiteralPath $tmpLnk -Destination $lnkPath
+} catch {
+  $why = $_
+  foreach ($f in @($seed, $tmpLnk)) { if ($f) { try { Remove-Item -Force -LiteralPath $f -ErrorAction Stop } catch { } } }
+  throw $why
+}
 # 经由 Windows 桌面（explorer）去开，窗口就不会跟着 Claude 一起被关掉
 Start-Process explorer.exe -ArgumentList "\`"$lnkPath\`""
 `
@@ -3727,8 +3779,15 @@ async function freeName($: any, dir: string, stem: string, ext: string) {
 let credQ: Promise<void> = Promise.resolve()
 function addCredit($: any, cf: string, line: string) {
   return (credQ = credQ.catch(() => {}).then(async () => {
-    const old = String(await $.fs.read(cf).catch(() => ''))
-    await $.fs.write(cf, (old ? old.trimEnd() + '\n' : '这个项目从网上素材库下载的素材（标「要标出处」的，发片时请把出处写在影片说明里）：\n') + line)
+    // 素材已经下载好了：出处档正被别的程序开着、写不进去，就另外存一份「_补」，不能说成下载失败
+    for (const f of [cf, cf.replace(/\.txt$/, '_补.txt')]) {
+      try {
+        const old = String(await $.fs.read(f).catch(() => ''))
+        await $.fs.write(f, (old ? old.trimEnd() + '\n' : '这个项目从网上素材库下载的素材（标「要标出处」的，发片时请把出处写在影片说明里）：\n') + line)
+        return
+      } catch {}
+    }
+    status($, '素材下载好了，但出处写不进档案，请自己记下来：' + line.trim().slice(0, 200))
   }))
 }
 async function download($: any, url: string, dest: string) {
