@@ -21,10 +21,10 @@ import zipfile
 
 SITE='https://lgvd-workbench.ewenlong020403.workers.dev/download/'
 OPS=('open','plan','install','doctor','menu','history','status','switch','next','speech-status',
-     'transcribe','analyze','asset','arrange','library','import','submit','import-project','checkout','sync-native','render-native','rules','stop')
+     'transcribe','analyze','asset','arrange','library','import','submit','import-project','checkout','sync-native','render-native','rules','review','stop')
 PATHS={'import','submit','asset','import-project','sync-native','render-native'}
 SPEECH={'transcribe','analyze','arrange'}
-VIA=PATHS|SPEECH|{'next'}
+VIA=PATHS|SPEECH|{'next','review'}
 ACTIONS=('music','sfx','cuts','captions','titles','visuals')
 MOODS=('auto','tech','gentle','beat','warm','cinematic','bright')
 DOCUMENTS={'.txt','.md','.png','.jpg','.jpeg','.pdf','.mp4','.mov','.json','.webp','.wav','.mp3','.m4a','.flac','.ogg','.webm','.mkv','.m4v'}
@@ -79,11 +79,11 @@ def release():
     need(f.is_file(),'缺少正式发行清单，请检查官方插件是否已完整安装。')
     pin=json.loads(read(f))
     v=pin['version']
-    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
+    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
          and 1000<=pin['size']<=8*1024**2 and re.fullmatch('[a-f0-9]{64}',pin['sha256']),
          '发行清单无效，未做改动。')
     for ver,files in {**pin['previous'],v:pin['files']}.items():
-        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10') and 10<=len(files)<=128
+        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11') and 10<=len(files)<=128
              and {'studio.py','version.py','login.html','account.py','guard.py'}<=set(files)
              and len(set(k.casefold() for k in files))==len(files),'工作台程序清单有误。')
         for name,h in files.items():
@@ -108,7 +108,7 @@ def choose(explicit):
     # Older customers may have used Windows "Extract All", which adds a
     # second folder named after the ZIP. Only inspect these exact locations.
     folders=(cwd,*(Path.home()/sub for sub in ('Downloads','Desktop','Documents')))
-    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4','LGVD-Studio-1.1.5','LGVD-Studio-1.1.6','LGVD-Studio-1.1.7','LGVD-Studio-1.1.8','LGVD-Studio-1.1.9','LGVD-Studio-1.1.10')
+    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4','LGVD-Studio-1.1.5','LGVD-Studio-1.1.6','LGVD-Studio-1.1.7','LGVD-Studio-1.1.8','LGVD-Studio-1.1.9','LGVD-Studio-1.1.10','LGVD-Studio-1.1.11')
     for path in (default,*(base/name for base in folders for name in names)):
         if not os.path.lexists(path):continue
         item=safe(path,True)
@@ -393,7 +393,7 @@ def command(args):
     if op=='rules':
         # Template rules come from the licence station through the signed-in workbench. Nothing here is a path or a project id.
         need(re.fullmatch('daily-talk|longge-shortvideo|malay-qa|real-estate',args.value or ''),'请指定模板代号：daily-talk、longge-shortvideo、malay-qa 或 real-estate。')
-        others=('via','ticket','wait','frames','output','language','subject','base','edition','project','kind','outline','actions','style','mood')
+        others=('via','ticket','wait','frames','output','language','subject','base','edition','project','kind','outline','actions','style','mood','ask','verdict')
         need(all(getattr(args,k) is None for k in others) and not args.free_media and not args.local_only,'取模板规则只接收模板代号、部分编号和页码。')
         extra.append(args.value)
         if args.part is not None:
@@ -410,9 +410,22 @@ def command(args):
         extra+=['--confirm',args.confirm]
     if op in PATHS:
         extra.append(local_path(args.value))
+    elif op=='review':
+        # The newest version of a project, or a finished film on this computer.
+        need(args.value,'请提供工程编号，或成片在这台电脑上的位置。')
+        extra.append(args.value if re.fullmatch(r'P[a-f0-9]{12}',args.value) else local_path(args.value))
     elif args.value is not None:
         need(re.fullmatch(r'P[a-f0-9]{12}',args.value),'项目编号格式不符。')
         extra.append(args.value)
+    if any(x is not None for x in (args.ask,args.verdict)) or args.skip or args.again:
+        need(op=='review' and sum((args.ask is not None or args.again,args.verdict is not None,args.skip))==1,'原话、评分、跳过和再评只用于评审，一次用一样。')
+        if args.ask is not None:
+            need(len(args.ask)<=1200,'用户的原话太长，请留最重要的 1200 个字以内。')
+            value=' '.join(''.join(c if c.isprintable() else ' ' for c in args.ask).split())
+            if value:extra.append('--ask='+value)
+        if args.verdict is not None:extra+=['--verdict',local_path(args.verdict)]
+        if args.skip:extra.append('--skip')
+        if args.again:extra.append('--again')
     if op in VIA:
         need(args.via in ('codex','claude'),'请指定当前客户端。')
     if args.via is not None:
@@ -474,9 +487,11 @@ def parse(argv):
     p=Parser(allow_abbrev=False)
     p.add_argument('op',choices=OPS,nargs='?',default='open')
     p.add_argument('value',nargs='?')
-    for name in ('root','source','approved-plan','ticket','output','language','base','edition','subject','project','outline','confirm'):
+    for name in ('root','source','approved-plan','ticket','output','language','base','edition','subject','project','outline','confirm','ask','verdict'):
         p.add_argument('--'+name)
     p.add_argument('--saved-and-close',action='store_true')
+    p.add_argument('--skip',action='store_true')
+    p.add_argument('--again',action='store_true')
     p.add_argument('--via',choices=('codex','claude'))
     p.add_argument('--wait',type=int)
     p.add_argument('--part')
