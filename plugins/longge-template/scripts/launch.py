@@ -21,9 +21,9 @@ import zipfile
 
 SITE='https://lgvd-workbench.ewenlong020403.workers.dev/download/'
 OPS=('open','plan','install','doctor','menu','history','status','switch','next','speech-status',
-     'transcribe','analyze','asset','arrange','library','import','submit','import-project','checkout','sync-native','render-native','rules','review','stop')
+     'transcribe','analyze','asset','arrange','library','import','submit','import-project','checkout','sync-native','render-native','rules','review','look','cutout','stop')
 PATHS={'import','submit','asset','import-project','sync-native','render-native'}
-SPEECH={'transcribe','analyze','arrange'}
+SPEECH={'transcribe','analyze','arrange','look'}
 VIA=PATHS|SPEECH|{'next','review'}
 ACTIONS=('music','sfx','cuts','captions','titles','visuals')
 MOODS=('auto','tech','gentle','beat','warm','cinematic','bright')
@@ -79,11 +79,11 @@ def release():
     need(f.is_file(),'缺少正式发行清单，请检查官方插件是否已完整安装。')
     pin=json.loads(read(f))
     v=pin['version']
-    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
+    need(v in ('1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11','1.1.12') and pin['url'] in ('',SITE+'LGVD-Studio-'+v+'.zip')
          and 1000<=pin['size']<=8*1024**2 and re.fullmatch('[a-f0-9]{64}',pin['sha256']),
          '发行清单无效，未做改动。')
     for ver,files in {**pin['previous'],v:pin['files']}.items():
-        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11') and 10<=len(files)<=128
+        need(ver in ('1.0.0','1.0.1','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11','1.1.12') and 10<=len(files)<=128
              and {'studio.py','version.py','login.html','account.py','guard.py'}<=set(files)
              and len(set(k.casefold() for k in files))==len(files),'工作台程序清单有误。')
         for name,h in files.items():
@@ -108,7 +108,7 @@ def choose(explicit):
     # Older customers may have used Windows "Extract All", which adds a
     # second folder named after the ZIP. Only inspect these exact locations.
     folders=(cwd,*(Path.home()/sub for sub in ('Downloads','Desktop','Documents')))
-    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4','LGVD-Studio-1.1.5','LGVD-Studio-1.1.6','LGVD-Studio-1.1.7','LGVD-Studio-1.1.8','LGVD-Studio-1.1.9','LGVD-Studio-1.1.10','LGVD-Studio-1.1.11')
+    names=('LGVD-Studio','LGVD-Studio-1.0.0','LGVD-Studio-1.0.1','LGVD-Studio-1.1.0','LGVD-Studio-1.1.1','LGVD-Studio-1.1.2','LGVD-Studio-1.1.3','LGVD-Studio-1.1.4','LGVD-Studio-1.1.5','LGVD-Studio-1.1.6','LGVD-Studio-1.1.7','LGVD-Studio-1.1.8','LGVD-Studio-1.1.9','LGVD-Studio-1.1.10','LGVD-Studio-1.1.11','LGVD-Studio-1.1.12')
     for path in (default,*(base/name for base in folders for name in names)):
         if not os.path.lexists(path):continue
         item=safe(path,True)
@@ -128,7 +128,7 @@ def review_folder(folder):
     if folder.name.startswith('.'):return False
     count=0
     for item in folder.iterdir():
-        if item.name in ('.DS_Store','Thumbs.db','desktop.ini'):
+        if item.name in ('.DS_Store','Thumbs.db','desktop.ini') or companion(item):
             safe(item);continue
         count+=1
         if count>12 or not re.fullmatch(r'frame-(?:0[1-9]|1[0-2])\.jpg',item.name):return False
@@ -165,6 +165,11 @@ def spare(p,pin):
     body=read(p).replace(b'.local/update_keepcut.py --resume',b'update_keepcut.py --resume').replace(b'"ME=%~dp0Windows-Start.cmd"',b'"ME=%~f0"')
     return not body or sha(body) in official(pin).get(name,())
 
+def companion(p):
+    # macOS lays a small "._name" record next to a file on an external drive. It is no program and nothing loads it.
+    if not p.name.startswith('._') or not os.path.lexists(p.with_name(p.name[2:])) or not stat.S_ISREG(p.lstat().st_mode) or p.lstat().st_size>65536:return False
+    return read(p,65536)[:4]==b'\x00\x05\x16\x07'
+
 def verify(root,files,half={},cut=None,pin=None):
     # cut: the updater left a note, so it puts back whatever is damaged or missing from its own checked backup.
     safe(root,True)
@@ -182,7 +187,7 @@ def verify(root,files,half={},cut=None,pin=None):
         if p.is_dir():
             safe(p,True)
             if re.fullmatch(r'\.keepcut-program-[A-Za-z0-9_-]+',p.name) or review_folder(p):continue
-        elif re.fullmatch(r'\.kc-[A-Za-z0-9_]+',p.name) or p.suffix.lower() in DOCUMENTS or p.name in ('.DS_Store','desktop.ini','Thumbs.db') or pin and spare(p,pin):
+        elif re.fullmatch(r'\.kc-[A-Za-z0-9_]+',p.name) or p.suffix.lower() in DOCUMENTS or p.name in ('.DS_Store','desktop.ini','Thumbs.db') or pin and spare(p,pin) or companion(p):
             safe(p);continue
         kind='文件夹' if p.is_dir() else '文件'
         raise Stop(f'工作台目录里有一个不是工作台自己的{kind}：「{p.name}」，为了安全没有升级，原件都保留着。'
@@ -195,7 +200,7 @@ def partial(root,pin):
         for p in todo.pop().iterdir():
             rel=p.relative_to(root).as_posix();st=p.lstat()
             if stat.S_ISDIR(st.st_mode) and rel in folders:todo.append(p)
-            elif not stat.S_ISREG(st.st_mode) or rel not in names and p.name not in ('.DS_Store','Thumbs.db','desktop.ini'):return False
+            elif not stat.S_ISREG(st.st_mode) or rel not in names and p.name not in ('.DS_Store','Thumbs.db','desktop.ini') and not companion(p):return False
             elif st.st_size:here.add(rel)
     return not any(set(files)<=here for files in (pin['files'],*pin['previous'].values()))
 
@@ -224,6 +229,7 @@ def inspect(root,pin):
     active=bool(previous and os.path.lexists(root/'.local/instance.json'))
     report={'state':state,'version':pin['version'],'installed':previous,'running_record':active,'root':str(root),
             'sha256':pin['sha256'],'url':pin['url'],'bytes':pin['size']}
+    if state=='ready':report['next']='已经装好。执行 menu 看开着没有、登录了没有。'
     if state!='ready':
         # Invalidate a prior close approval when another app instance has started.
         binding={}
@@ -237,6 +243,8 @@ def inspect(root,pin):
         if previous and (cut_off(root) is not None or any(seen(root/k,(h,))!=h for k,h in pin['previous'][previous].items())):
             report['unfinished']=True
             report['message']='上次升级没有做完，作品都还在。确认后会先自动还原到 '+previous+'，再重新升级。'
+        report['next']=('先把版本、大小、下载网址和位置告诉用户，他同意了才执行 open --root "这里的 root" --approved-plan 这里的 approval_id'
+                        +(' --saved-and-close（先请他保存）' if active else '')+'。装好再执行 menu。')
         if active:report['message']+=' 请先保存，等当前任务完成，确认可关闭原工作台后再继续。'
     return report
 
@@ -321,6 +329,21 @@ def env():
     d['PATH']=os.pathsep.join(x for x in os.environ.get('PATH',os.defpath).split(os.pathsep) if x and os.path.isabs(x))
     return d
 
+def steady():
+    # The same list as findPython in the Claude plugin: the usual Python when it is 3.11 to 3.14, else a named one. None: there is none.
+    names=('3.14','3.13','3.12','3.11')
+    if os.name=='nt':rows=[['py','-3'],['python'],['python3'],*(['py','-'+v] for v in names)]
+    else:rows=[['/opt/homebrew/bin/python3'],['/usr/local/bin/python3'],['python3'],*([x+v+y] for v in names for x,y in
+        (('/Library/Frameworks/Python.framework/Versions/','/bin/python3'),('/opt/homebrew/bin/python',''),('/usr/local/bin/python',''),('python','')))]
+    for row in rows:
+        exe=shutil.which(row[0])
+        if not exe:continue
+        try:p=subprocess.run([exe,*row[1:],'-I','-B','-c','import sys;print(int((3,11)<=sys.version_info[:2]<=(3,14)))'],capture_output=True,stdin=subprocess.DEVNULL,
+                             timeout=8,env={**os.environ,'PYTHON_MANAGER_AUTOMATIC_INSTALL':'false'})        # never let Windows download one by itself
+        except (OSError,subprocess.SubprocessError):continue
+        if p.returncode==0 and p.stdout.strip()==b'1':return [exe,*row[1:]]
+    return None
+
 def utf8_output():
     # Windows writes a pipe in the ANSI code page before Python 3.15, which breaks Chinese replies.
     for stream in (sys.stdout,sys.stderr):
@@ -374,6 +397,11 @@ def upgrade(root,payload,pin,approval):
         need(res.get('version')==pin['version'],'请确认升级已完成。')
         verify(root,pin['files'],pin=pin)
 
+def client():
+    # Who is asking, by the marks each app puts in its own shell. The workbench never sees them: env() leaves them out.
+    if any(k.startswith('CODEX_') and k!='CODEX_HOME' for k in os.environ):return 'codex'
+    return 'claude' if os.environ.get('CLAUDECODE') else None
+
 def reply(data):
     print(json.dumps(data,ensure_ascii=False,allow_nan=False),flush=True)
 
@@ -393,23 +421,25 @@ def command(args):
     if op=='rules':
         # Template rules come from the licence station through the signed-in workbench. Nothing here is a path or a project id.
         need(re.fullmatch('daily-talk|longge-shortvideo|malay-qa|real-estate',args.value or ''),'请指定模板代号：daily-talk、longge-shortvideo、malay-qa 或 real-estate。')
-        others=('via','ticket','wait','frames','output','language','subject','base','edition','project','kind','outline','actions','style','mood','ask','verdict')
+        others=('via','ticket','wait','frames','output','language','subject','base','edition','project','kind','outline','actions','style','mood','ask','verdict','card','want','pictures','used','at')
         need(all(getattr(args,k) is None for k in others) and not args.free_media and not args.local_only,'取模板规则只接收模板代号、部分编号和页码。')
         extra.append(args.value)
         if args.part is not None:
-            need(re.fullmatch('[0-9]{2}',args.part),'部分编号是两位数字，例如 01。')
+            need(re.fullmatch(r'[0-9]{2}(?:_[^\s/\\]{1,60})?',args.part),'部分编号是两位数字，例如 01。')
             extra+=['--part',args.part]
         if args.page is not None:
             need(args.part is not None and 1<=args.page<=99,'页码要和部分编号一起给，从 1 开始。')
             extra+=['--page',str(args.page)]
         return [op,*extra]
-    need(args.part is None and args.page is None,'部分编号和页码只用于取模板规则。')
+    need(args.part is None and (args.page is None or op=='look' and 1<=args.page<=999),'部分编号只用于取模板规则；页码用于取模板规则和看片，从 1 开始。')
     if args.confirm is not None:
         need(op=='stop','确认码只用于停止工作台。')
         need(re.fullmatch('[0-9]{4}',args.confirm),'确认码是四位数字，请照刚才那句话里的再打一次。')
         extra+=['--confirm',args.confirm]
-    if op in PATHS:
+    need(args.at is None or op=='cutout','--at 只用于抠人像。')
+    if op in PATHS or op=='cutout':
         extra.append(local_path(args.value))
+        extra+=['--at='+x for x in args.at or ()]
     elif op=='review':
         # The newest version of a project, or a finished film on this computer.
         need(args.value,'请提供工程编号，或成片在这台电脑上的位置。')
@@ -426,24 +456,37 @@ def command(args):
         if args.verdict is not None:extra+=['--verdict',local_path(args.verdict)]
         if args.skip:extra.append('--skip')
         if args.again:extra.append('--again')
+    if any(x is not None for x in (args.card,args.want,args.pictures,args.used)):
+        need(op=='look' and args.value,'看片卡、学员的原话、看图同意和换了什么，只用于看片，要写工程编号。')
+        if args.card is not None:extra+=['--card',local_path(args.card)]
+        if args.want is not None:
+            need(len(args.want)<=300,'学员的原话留重点，最多 300 个字。')
+            value=' '.join(''.join(c if c.isprintable() else ' ' for c in args.want).split())
+            if value:extra.append('--want='+value)
+        if args.pictures is not None:extra+=['--pictures',args.pictures]
+        if args.used is not None:
+            need(len(args.used)<=200 and args.used.isprintable(),'换了什么只写固定的几样，例如 开头=先问一句,收尾=请留言。')
+            extra.append('--used='+args.used)
     if op in VIA:
-        need(args.via in ('codex','claude'),'请指定当前客户端。')
+        need(args.via in ('codex','claude'),'请写明是谁在剪：Codex 加 --via codex，Claude Code 加 --via claude。')
     if args.via is not None:
-        need(op in VIA|{'library','history','status','checkout','switch','menu','speech-status'},'此命令不接收客户端参数。')
+        need(op in VIA|{'library','history','status','checkout','switch','menu','speech-status','cutout'},'此命令不接收客户端参数。')
         extra+=['--via',args.via]
     if args.ticket is not None:
         need(op in SPEECH|{'submit'} and re.fullmatch('[0-9a-f]{24}',args.ticket),'请使用当前任务票据。')
         extra+=['--ticket',args.ticket]
+    if args.page is not None:extra+=['--page',str(args.page)]
     if args.wait is not None:
         need(op=='next' and 0<=args.wait<=120,'请将等待接单时间设为 0 到 120 秒。')
         extra+=['--wait',str(args.wait)]
     if args.frames is not None or (args.output is not None and op=='analyze'):
-        need(op=='analyze' and args.frames is not None and 1<=args.frames<=12 and args.output,
-             '本机分析请同时指定 1 至 12 张镜头小图和新输出目录。')
+        need(op=='analyze' and args.frames is not None and 1<=args.frames<=12,'镜头小图请用 --frames 写 1 至 12 张；--output 不用填。')
         extra+=['--frames',str(args.frames)]
     if args.output is not None:
-        need(op in ('render-native','analyze'),'仅接续渲染和本机镜头分析可指定输出。')
-        extra+=['--output',local_path(args.output)]
+        need(op in ('render-native','analyze','look'),'仅接续渲染、本机镜头分析和看片可指定输出。')
+        name=op!='render-native' or re.fullmatch(r'[^/\\]{1,80}\.mp4',args.output)
+        need(name,'接续渲染只写档名，例如 preview_v2.mp4。')
+        extra+=['--output',args.output if op=='render-native' else local_path(args.output)]
     need(op!='render-native' or args.output,'请指定接续渲染的输出文件名。')
     if args.language is not None:
         need(op in SPEECH and re.fullmatch('auto|[A-Za-z]{2,3}(?:[-_][A-Za-z]{2})?',args.language),'请选择有效的转写语言。')
@@ -482,16 +525,17 @@ def parse(argv):
     for item in argv:
         if item.startswith('--'):
             option=item.partition('=')[0]
-            need(option not in seen,'同一参数只能提供一次。')
+            need(option not in seen or option=='--at','同一参数只能提供一次。')
             seen.add(option)
     p=Parser(allow_abbrev=False)
     p.add_argument('op',choices=OPS,nargs='?',default='open')
     p.add_argument('value',nargs='?')
-    for name in ('root','source','approved-plan','ticket','output','language','base','edition','subject','project','outline','confirm','ask','verdict'):
+    for name in ('root','source','approved-plan','ticket','output','language','base','edition','subject','project','outline','confirm','ask','verdict','card','want','used'):
         p.add_argument('--'+name)
     p.add_argument('--saved-and-close',action='store_true')
     p.add_argument('--skip',action='store_true')
     p.add_argument('--again',action='store_true')
+    p.add_argument('--pictures',choices=('yes','no'))
     p.add_argument('--via',choices=('codex','claude'))
     p.add_argument('--wait',type=int)
     p.add_argument('--part')
@@ -501,10 +545,11 @@ def parse(argv):
     p.add_argument('--style',choices=('adaptive','mobile','daily','dialogue'))
     p.add_argument('--mood',choices=MOODS)
     p.add_argument('--actions',nargs='+',choices=ACTIONS)
+    p.add_argument('--at',action='append',nargs='?',const='')
     network=p.add_mutually_exclusive_group()
     network.add_argument('--free-media',action='store_true')
     network.add_argument('--local-only',action='store_true')
-    args=p.parse_args(argv)
+    args=(p.parse_intermixed_args if 'cutout' in argv else p.parse_args)(argv)        # --at 写在底片前面也读得懂
     if args.root is not None:args.root=local_path(args.root)
     if args.approved_plan is not None:
         need(args.op in ('open','install') and re.fullmatch('[0-9a-f]{64}',args.approved_plan),
@@ -517,8 +562,14 @@ def parse(argv):
 
 def main():
     os.umask(0o077)
+    if not (3,11)<=sys.version_info[:2]<=(3,14) and 'KEEPCUT_PYTHON_CHOSEN' not in os.environ:
+        better=steady()
+        if better:
+            return subprocess.run([*better,'-I','-B',str(Path(__file__).absolute()),*sys.argv[1:]],stdin=subprocess.DEVNULL,
+                                  env={**os.environ,'KEEPCUT_PYTHON_CHOSEN':'1'}).returncode
     need(sys.version_info>=(3,10),'请装 Python 3.14，再打开一次：https://www.python.org/downloads/release/python-31411/ （不要装 3.15，高级画面还不支持）。')
     args=parse(sys.argv[1:])
+    if args.via is None and args.op in ('menu','status'):args.via=client()
     cmd=command(args)
     pin=release()
     root=choose(args.root)

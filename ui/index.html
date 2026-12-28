@@ -361,7 +361,7 @@ canvas.wv{position:absolute;left:0;top:0;width:100%;height:100%}
 .newjob:hover{background:rgba(245,196,81,.18)}
 .bigdraft{margin-top:10px;font-size:13px;color:#f5d58c;cursor:pointer;text-decoration:underline;text-underline-offset:3px;opacity:.85}.bigdraft:hover{opacity:1;color:#fff}
 .njp{position:fixed;inset:0;z-index:9997;background:rgba(5,8,12,.7);display:none;align-items:center;justify-content:center}.njp.on{display:flex}
-.njp>div{width:680px;max-height:92vh;overflow:auto;background:#11161d;border:1px solid #2a3441;border-radius:16px;padding:22px 26px;color:#dfe7f0;font-size:14px;box-shadow:0 24px 70px rgba(0,0,0,.65)}
+.njp>div{box-sizing:border-box;width:min(680px,calc(100vw - 24px));max-height:92vh;overflow:auto;background:#11161d;border:1px solid #2a3441;border-radius:16px;padding:22px 26px;color:#dfe7f0;font-size:14px;box-shadow:0 24px 70px rgba(0,0,0,.65)}
 .njp h3{margin:0 0 4px;font-size:18px;color:var(--gold)}.njp .sub{color:#8a97a6;font-size:13px;margin-bottom:14px}
 .njp h4{margin:16px 0 8px;font-size:14px;color:#fff}.njp h4 i{font-style:normal;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--gold);color:#1a1204;font-size:12px;margin-right:8px}
 .njdrop{border:2px dashed #3a4656;border-radius:12px;padding:20px;text-align:center;color:#9fb1c3;transition:.15s}
@@ -373,6 +373,7 @@ canvas.wv{position:absolute;left:0;top:0;width:100%;height:100%}
 .njfiles div span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.njfiles div em{font-style:normal;color:#6b7988;font-size:11px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl}
 .njfiles div u{text-decoration:none;cursor:pointer;color:#8a97a6;padding:0 4px}.njfiles div u:hover{color:#ff8a8a}
 .njtpl{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.njtpl>.wide{grid-column:1/-1}@media(max-width:560px){.njp>div{padding:18px 16px}.njtpl{grid-template-columns:1fr}.njgo{flex-wrap:wrap}}
 .njtpl>div{border:2px solid #26313d;border-radius:12px;padding:12px 14px;cursor:pointer;background:#141a22}.njtpl>div:hover{border-color:#3d4b5a}
 .njtpl>div.on{border-color:var(--gold);background:rgba(245,196,81,.07)}
 .njtpl b{display:block;color:#fff;font-size:14px;margin-bottom:4px}.njtpl small{color:#8a97a6;font-size:12px;line-height:1.5;display:block}
@@ -695,7 +696,7 @@ body:not(.simple) .col.r>#grade{order:-1}
     <div class="status"><span class="pulse"></span><span id="stxt">等待连线</span></div>
     <div class="modesw" id="modesw" title="简单模式只留最常用的东西"><span data-m="simple">简单</span><span data-m="pro">专业</span></div>
     <div class="again" id="again">↻ 重看剪辑过程</div>
-    <div class="newjob" id="newjob" title="加素材、选模板，交给 AI 开始剪">＋ 新建影片</div>
+    <div class="newjob" id="newjob" title="加素材，交给 AI 开始剪">＋ 新建影片</div>
     <div class="newjob jyx" id="jyexp" title="做成剪映草稿：底片、画面元素、字幕、音效都分好轨，打开剪映就能接着改">✂ 剪映</div>
     <div class="export"><i class="fill" id="exf"></i><span id="ext">⬇ 导出成片</span></div>
   </header>
@@ -746,7 +747,7 @@ body:not(.simple) .col.r>#grade{order:-1}
         <div class="gbar"><span class="gb" id="gcmp" title="按住不放：看调色前的样子">◐ 按住看调色前</span><span class="gb" id="grst">↺ 重置</span><span class="gb pri" id="gsend" title="把这组调色写成修改，交给 AI 用到成片">⚡ 交给 AI 调整片</span></div>
       </div>
       <div class="guide"><h4>怎么用</h4><ol>
-        <li>按 <b>「＋ 新建影片」</b>：放素材、选模板，按开始</li>
+        <li>按 <b>「＋ 新建影片」</b>：放素材，按开始，AI 会先看片再剪</li>
         <li>等 AI 剪好，中间会自动播放。按 <b>▶</b> 或直接点画面播放 / 暂停</li>
         <li>哪里不满意：停在那里按 <b>「✏️ 我要改这里」</b>，写下要怎么改，再按 <b>「⚡ 交给 AI 改」</b></li>
         <li>满意了按右上角 <b>「⬇ 导出成片」</b></li></ol>
@@ -2130,23 +2131,24 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
   const _L=window.__LIVE;window.__LIVE=d=>{TPLS=Array.isArray(d.tpls)?d.tpls:[];BKEY=d.bkey||'';return _L(d)};
   const box=document.createElement('div');box.className='njp';document.body.appendChild(box);
   const E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const AUTO='auto',pickT=()=>TPL==AUTO?{id:AUTO,name:'让 AI 看片决定'}:TPLS.find(x=>x.id==TPL);   // 开通两个以上模板才有「让 AI 看片决定」
   const send=async P=>{if(!BRIDGE||!BKEY){toast('工作台没连上 Claude：回到跟 AI 剪片的 Claude Code 对话；对话关掉了就重开一个、打 /longge-live');return false}
     try{const r=await fetch('http://127.0.0.1:'+BRIDGE+'/edits',{method:'POST',body:JSON.stringify({...P,key:BKEY})});return r.ok}catch(e){toast('连不上插件');return false}};
-  function ready(){const t=TPLS.find(x=>x.id==TPL);if(!FILES.length)return'先加素材';if(!t)return'选一个模板';
+  function ready(){const t=pickT();if(!FILES.length)return'先加素材';if(!t)return'选一种剪法';
     if(TPL=='daily-talk'&&!COLOR)return'选一个主色';if(TPL=='malay-qa'&&!LANG)return'选讲话的语言';return''}
   function draw(){
-    if(TPLS.length==1&&!TPL)TPL=TPLS[0].id;
-    const t=TPLS.find(x=>x.id==TPL),why=ready(),note=box.querySelector('#njnote')?.value||'',fxn=box.querySelector('#njfx')?.value||'';let N=TPL=='daily-talk'||TPL=='malay-qa'||TPL=='longge-shortvideo'?4:3;
-    box.innerHTML=`<div><h3>＋ 新建影片</h3><div class="sub">加素材、选模板，按「开始剪」就交给后面的 AI 剪，过程会出现在这个工作台。原档不会被改动。</div>
+    if(TPLS.length&&!pickT()||TPL==AUTO&&TPLS.length<2)TPL='';if(!TPL&&TPLS.length)TPL=TPLS.length==1?TPLS[0].id:AUTO;
+    const t=pickT(),why=ready(),note=box.querySelector('#njnote')?.value||'',fxn=box.querySelector('#njfx')?.value||'';let N=TPL=='daily-talk'||TPL=='malay-qa'||TPL=='longge-shortvideo'?4:3;
+    box.innerHTML=`<div><h3>＋ 新建影片</h3><div class="sub">加素材，按「开始剪」就交给后面的 AI 剪，过程会出现在这个工作台。原档不会被改动。</div>
     <h4><i>1</i>加素材</h4>
     <div class="njdrop" id="njdrop"><b>把影片拖进这里</b>或<br><span class="njbtn" data-x="pick">从电脑选档案…</span></div>
     <div class="njfiles">${FILES.map((f,i)=>`<div>🎬 <span>${E(f.name)}</span><em title="${E(f.path)}">${E(f.path)}</em><u data-x="rm" data-i="${i}" title="拿掉">✕</u></div>`).join('')}</div>
-    <h4><i>2</i>选模板</h4>
-    ${TPLS.length?`<div class="njtpl">${TPLS.map(x=>`<div data-x="tpl" data-id="${E(x.id)}" class="${x.id==TPL?'on':''}"><b>${E(x.name)}</b><small>${E(DESC[x.id]||'')}</small></div>`).join('')}</div>`:'<div class="sub">还没读到你开通的模板（等插件连上）</div>'}
+    <h4><i>2</i>怎样剪</h4>
+    ${TPLS.length?`<div class="njtpl">${TPLS.length>1?`<div data-x="tpl" data-id="auto" class="wide ${TPL==AUTO?'on':''}"><b>让 AI 看片决定</b><small>AI 先看你在讲什么，挑一套合适的剪法，说一句打算怎样剪，就直接开剪</small></div>`:''}${TPLS.map(x=>`<div data-x="tpl" data-id="${E(x.id)}" class="${x.id==TPL?'on':''}"><b>${E(x.name)}</b><small>${E(DESC[x.id]||'')}</small></div>`).join('')}</div>`:'<div class="sub">还没读到你开通的模板（等插件连上）</div>'}
     ${TPL=='daily-talk'?`<h4><i>3</i>选主色 <small style="color:#8a97a6;font-weight:400">大字和重点字用这个颜色</small></h4><div class="njopt">${COL.map(([n,c])=>`<span data-x="col" data-v="${n}" class="${COLOR==n?'on':''}"><i style="background:${c}"></i>${n}</span>`).join('')}</div>`:''}
     ${TPL=='malay-qa'?`<h4><i>3</i>讲话的语言 <small style="color:#8a97a6;font-weight:400">字幕跟讲的语言走</small></h4><div class="njopt">${LANGS.map(n=>`<span data-x="lang" data-v="${n}" class="${LANG==n?'on':''}">${n}</span>`).join('')}</div>`:''}
     ${TPL=='longge-shortvideo'?`<h4><i>3</i>做到哪一档 <small style="color:#8a97a6;font-weight:400">不选就让 AI 看片子帮你定</small></h4><div class="njopt">${['简单','标准','精修'].map(n=>`<span data-x="lvl" data-v="${n}" class="${LEVEL==n?'on':''}">${n}</span>`).join('')}</div>`:''}
-    ${t?`<h4><i>${N++}</i>特效 <small style="color:#8a97a6;font-weight:400">AI 会照模板自动帮你配；想指定的点选，没有的就写下来</small></h4>
+    ${t&&TPL!=AUTO?`<h4><i>${N++}</i>特效 <small style="color:#8a97a6;font-weight:400">AI 会照模板自动帮你配；想指定的点选，没有的就写下来</small></h4>
     <div class="njopt">${(EFX[TPL]||[]).map(n=>`<span data-x="fx" data-v="${E(n)}" class="${FX.has(n)?'on':''}">${FX.has(n)?'✓ ':''}${E(n)}</span>`).join('')}</div>
     <textarea id="njfx" style="margin-top:8px;height:46px" placeholder="想要的特效写在这里，例如：讲到「三个步骤」时数字 1 2 3 依序弹出；结尾放我的 logo 慢慢放大…">${E(fxn)}</textarea>`:''}
     <h4><i>${N}</i>补充要求 <small style="color:#8a97a6;font-weight:400">（可以不填）</small></h4>
@@ -2242,7 +2244,7 @@ setInterval(()=>{if(PEND_READY||!PROJ||REPLAY)return;
   function draw(){const k=stage();if(k===lastStage)return;lastStage=k;
     flow.innerHTML=FL.map((t,i)=>`<span class="${i<k?'done':i==k?'now':''}${i==0||i==3?' click':''}" data-i="${i}"><i>${i<k?'✓':i+1}</i>${t}</span>`).join('<b>›</b>');
     if(!hasVideo&&!$('v').dataset.raw){wait.style.display='';wait.innerHTML=k==0
-      ?`<div class="go"><b style="font-size:20px">还没有影片</b><div class="bigstart" id="bigstart">＋ 新建影片</div><div class="bigdraft" id="bigdraft">打开草稿：接着剪以前的影片</div><div class="how"><em>① 放素材</em><em>② 选模板</em><em>③ 按开始</em></div><small style="display:block;margin-top:10px">AI 剪的过程会出现在下面的时间线，剪好会在这里播放</small></div>`
+      ?`<div class="go"><b style="font-size:20px">还没有影片</b><div class="bigstart" id="bigstart">＋ 新建影片</div><div class="bigdraft" id="bigdraft">打开草稿：接着剪以前的影片</div><div class="how"><em>① 放素材</em><em>② 按开始</em><em>③ AI 看片再剪</em></div><small style="display:block;margin-top:10px">AI 剪的过程会出现在下面的时间线，剪好会在这里播放</small></div>`
       :`<div class="go"><b style="font-size:18px">AI 正在剪…</b><small>第一版剪好会在这里自动播放<br>剪的过程看下面的时间线和左边的进度</small></div>`;
       const bs=$('bigstart');bs&&bs.addEventListener('click',e=>{e.stopPropagation();$('newjob').click()});const bd=$('bigdraft');bd&&bd.addEventListener('click',e=>{e.stopPropagation();window.__proj&&__proj.open()})}}
   flow.addEventListener('click',e=>{const x=e.target.closest('[data-i]');if(!x)return;if(x.dataset.i=='0')$('newjob').click();if(x.dataset.i=='3')document.querySelector('.export').click()});
@@ -3532,13 +3534,13 @@ let AISTATE='idle';
   const cv=document.createElement('canvas');cv.className='bhcv';ov.insertBefore(cv,bar);
   const tip=document.createElement('div');tip.className='bhtip';(bar||ov).appendChild(tip);
   const mkV=()=>{const x=document.createElement('video');x.muted=true;x.playsInline=true;x.preload='auto';x.crossOrigin='anonymous';return x};
-  const nv=mkV(),mv=mkV();let MID='',ready=false;
+  const nv=mkV(),mv=mkV();let MID='',ready=false,BAD=[];
   const W=360,H=640;cv.width=W;cv.height=H;
   const ctx=cv.getContext('2d'),oa=document.createElement('canvas'),ob=document.createElement('canvas');oa.width=ob.width=W;oa.height=ob.height=H;
   const ca=oa.getContext('2d',{willReadFrequently:true}),cb=ob.getContext('2d',{willReadFrequently:true});
   const fixU=u=>{const b=window.__viaBridge?window.__viaBridge(u):u;return b};   // 一律走插件小通道：本机档直接画进画布会被浏览器锁住，读不到人像
   const _h=handle;handle=function(ev){
-    if(ev.type=='bmask'){if(ev.id!==MID){MID=ev.id;ready=false;painted=false;nv.src=fixU(ev.nc);mv.src=fixU(ev.mk);nv.load();mv.load()}return}
+    if(ev.type=='bmask'){BAD=ev.bad||[];if(ev.id!==MID){MID=ev.id;ready=false;painted=false;nv.src=fixU(ev.nc);mv.src=fixU(ev.mk);nv.load();mv.load()}return}
     return _h(ev)};
   const ok=x=>x.readyState>=2&&!x.seeking;
   [nv,mv].forEach(x=>x.addEventListener('loadeddata',()=>{ready=nv.readyState>=2&&mv.readyState>=2}));
@@ -3566,6 +3568,7 @@ let AISTATE='idle';
     if(!want){cv.classList.remove('on');tip.classList.remove('on');if(!nv.paused)nv.pause();if(!mv.paused)mv.pause();return}   // 取消选取就停掉两台隐藏影片，省解码
     if(!ready||tainted){cv.classList.remove('on');
       if(st.moved||st.sel)showTip(tainted?'预览不到人像（浏览器不让读档），出完草稿就看得到效果':'人像还没算好：这一版草稿出好后（第一次约半分钟），拖字就能马上看到字躲到人后面');return}
+    if(BAD.some(q=>v.currentTime>=q[0]&&v.currentTime<=q[1])){cv.classList.remove('on');showTip('这一段的人抠不干净，这句字先留在人前面<br>请把它拖到不挡脸的地方',true);return}
     sync();
     const t=v.currentTime,now=performance.now();
     if(!v.paused&&painted&&now-PT<60)return;   // 播放中最多约 15 次／秒重画就够，省电脑
@@ -4818,7 +4821,7 @@ body:has(.dfp.on) .toast2{position:fixed;z-index:9991}
   let STICKY=false;function say(t,bad,keep){msg.textContent=t||'';STICKY=!!(t&&keep);msg.classList.toggle('on',!!t);msg.classList.toggle('bad',!!bad)}
   function shown(){const k=q.value.trim().toLowerCase();return LIST.map((p,i)=>({p,i})).filter(x=>!k||x.p.name.toLowerCase().includes(k))}
   function draw(){
-    const nw='<div class="c nw" data-new="1" title="放素材、选模板，交给 AI 开始剪"><div class="tb"><div><i>＋</i>新建影片<small>拖影片进来<br>或选资料夹里的档案</small></div></div><b>&nbsp;</b></div>';
+    const nw='<div class="c nw" data-new="1" title="放素材，交给 AI 开始剪"><div class="tb"><div><i>＋</i>新建影片<small>拖影片进来<br>或选资料夹里的档案</small></div></div><b>&nbsp;</b></div>';
     const S=shown();
     let body=S.map(({p,i})=>`<div class="c${p.dir===CURP?' cur':''}${p.dir===WANT?' busy':''}" data-i="${i}" title="${esc2(p.dir)}"><div class="tb">${p.thumb?`<img src="${esc2(p.thumb)}" alt="" loading="lazy">`:`<span class="nt">${p.wait?'画面准备中…':'没有画面'}</span>`}${p.dir===CURP?'<u>正在剪</u>':''}<s>${p.dir===CURP?'正在看这支':p.dir===WANT?'换过去中…':'打开这支'}</s></div><b>${esc2(p.name)}</b><span>${ago(p.at)}</span></div>`).join('');
     if(!S.length)body='<div class="ld">'+(!linked()?esc2(NOLINK):q.value.trim()?'找不到名字里有「'+esc2(q.value.trim())+'」的影片':LT?'还没有剪过的影片。按左边「＋ 新建影片」开第一支':'正在找剪过的影片…')+'</div>';

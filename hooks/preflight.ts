@@ -1,4 +1,5 @@
 // Only the plugin starts the included local checks. The AI never reads the plugin folder.
+import { findPython, forgetPython } from './workbench'
 type LocalState = { ok: boolean; text: string; digest: string; at: number; tested: boolean }
 let state: LocalState | null = null
 let pending: Promise<LocalState> | null = null
@@ -29,18 +30,8 @@ async function interpreter($: any): Promise<string[]> {
   if (python) return python
   const machine = await $.session.machine().catch(() => ({sysname: ''}))
   const windows = /windows/i.test(String(machine.sysname))
-  const candidates = windows ? [['py', '-3'], ['python'], ['python3']]
-    : [['/opt/homebrew/bin/python3'], ['/usr/local/bin/python3'], ['python3']]
-  for (const argv of candidates) {
-    try {
-      const p = await $.process.run([...argv, '-I', '-B', '-c', 'import sys;print(int(sys.version_info >= (3,10)))'],
-        {timeoutMs: 8000, env: {PYTHON_MANAGER_AUTOMATIC_INSTALL: 'false'}})      // Windows 新的 Python 管理程序：一个都没有时会自己下载，不准
-      if (p.exitCode === 0 && String(p.stdout).trim() === '1') {
-        python = argv
-        return argv
-      }
-    } catch {}
-  }
+  const hit = await findPython($, windows)
+  if (hit) return python = hit.argv
   throw new Error('python')
 }
 
@@ -84,7 +75,7 @@ async function invoke($: any, args: string[], timeoutMs: number, minute?: (n: nu
   if (!root) throw new Error('runtime')
   const argv = [...py, '-I', '-B', root + '/runtime/' + file, ...args]
   const response = minute ? await runTimed($, argv, timeoutMs, minute) : await $.process.run(argv, env ? {timeoutMs, env} : {timeoutMs})
-  if (response.exitCode !== 0) { python = null; throw new Error('runtime') }
+  if (response.exitCode !== 0) { python = null; forgetPython(); throw new Error('runtime') }
   return JSON.parse(String(response.stdout))
 }
 
@@ -216,6 +207,15 @@ export async function rendererEnv($: any, init: any) {
   return {...init, env: {...(init?.env || {}), PATH: [...dirs, previous].join(sep)}}
 }
 
+// 双端工作台的对话：不叫用户去打 /longge-live（那是旧面板）。工作台打开时会自己检查、请他按同意
+export function forBench(text: string) {
+  return text.split(AGAIN).join('要再试，用 workbench 的 op=open 打开工作台，它会检查，请用户在电脑上按' + AGREE + '。原项目已保留。')
+    .split('再打 /longge-live').join('再取一次剪法')
+}
+export function benchMissing() {
+  return doing || state && !state.ok && state.digest
+    ? '这台电脑还缺剪片要用的组件：先请用户在电脑弹窗按' + AGREE + '，只有他本人可以确认，装好才能出片。规则可以先看，剪法可以先商量；还没装好以前不要出片，也不要自己找别的工具硬剪。' : ''
+}
 export function localHint() {
   return '用户请求剪辑并同意使用指定素材时，先取已授权的模板规则，打开对应的项目，' +
     '调用 ' + SPEECH_TOOL + '，只传当前项目内实际素材的相对路径和语种。默认自动判断，普通话可用 zh。' +

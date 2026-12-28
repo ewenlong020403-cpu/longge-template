@@ -126,6 +126,24 @@ async function okProject($: any, d: string): Promise<boolean> {
   $.ui.status('龙哥AI剪辑器：这个项目不是用你开通的模板剪的，工作台不显示')
   return false
 }
+// 这个对话在用旧面板吗：用户在旧面板上交给 AI、讲话、写标记；或 AI 碰到一个「这个对话开始以前就有」的旧面板项目
+let fromPanel = false
+const bornAt = Date.now()
+const COPY = /[\\/](?:接续|我的剪辑)(?:[\\/]|$)/                  // 双端工作台自己的副本，里面也有剪辑表，不算旧面板
+export async function oldPanelFolder($: any, dir: string): Promise<boolean> {
+  let d = String(dir || '').replace(/[\\/]+$/, '')
+  for (let k = 0; k < 3 && /[\\/]./.test(d) && !COPY.test(d); k++, d = dirOf(d))
+    for (const f of [MARKER, '/timeline.json', '/.longge_history']) {
+      const st = await $.fs.stat(d + f).catch(() => null)
+      if (st && !(st.mtimeMs >= bornAt)) return true
+    }
+  return false
+}
+export async function livePanelUsed($: any): Promise<boolean> {
+  if (fromPanel) return true
+  for (const d of touched) if (await oldPanelFolder($, d)) return fromPanel = true
+  return false
+}
 // Do not use a project merely restored from another conversation.
 export async function liveSpeechProject($: any) {
   const dir = [...projects][0] || ''
@@ -1318,7 +1336,7 @@ async function onGo($: any, clip: string) {
 
 const RULE = `【龙哥AI剪辑器 · 实时面板】这台电脑开着「龙哥AI剪辑器」面板，它读项目资料夹里的剪辑表来显示剪辑过程。剪片时请一直维护这些文件（秒为单位，时间是成片时间）：
 - timeline.json：[{"id":"S1","src":"素材名","src_in":0,"src_out":3.2,"t0":0,"t1":3.2}, …] 成片的每个片段
-- layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要用 L.get('grade') 或 layout['grade'] 这类写法读（或在程序里加一行注释 LONGGE_GRADE_OK）；没处理的话插件会在出片后对整支片补套，连字幕也会被调到。字幕位置也是用户在面板画面上拖的（由插件写，你不要改、不要删）：layout.capPos={"x":0.5,"y":0.75,"s":1} 是全部字幕的位置，某一句可以有自己的 caps[i].pos（同样格式，优先用它）；x、y 是字幕中心在画面宽、高的比例，s 是字大小的倍数（1 = 原本大小）。出片程序要照这个位置和大小出字幕（例如 ASS 用 \\an5\\pos(x*宽,y*高) 和字号×s），程序里要出现 capPos 这个字；没有 capPos 也没有 pos 时照模板原本的位置。字体也是用户在面板选的：layout.capFont={"name":"字体名","file":"字体/档名.ttf"} 是全部字幕的字体，某一句可以有 caps[i].font（同样格式，优先用它）；字体档在项目的「字体」资料夹，出片程序要用这个字体名出字幕（ASS 的 Fontname 或 \\fn字体名，ffmpeg 的 ass 滤镜加 fontsdir=字体），程序里要出现 capFont 这个字。layout.capBehind / caps[i].behind 是「字在人后」，由插件在出片后自己做（会暂时拿掉字幕再出一版纯画面、算人像盖回去，存在 .longge_behind），你不要改、不要删，出片程序也不用处理。layout.blur=[{"s":开始,"e":结束,"x":0.1,"y":0.2,"w":0.3,"h":0.1,"mode":"blur 或 mosaic"}] 是用户在面板画面上拉的打码框（x、y、w、h 是画面比例），由插件写、插件在出片后自己套上，你不要改、不要删，出片程序也不用处理。layout.key=[{"s":开始,"e":结束,"bg":"blur / color / media","color":"#色码","media":"素材路径"}] 是用户在面板按的「抠像换背景」（不用绿幕），由插件写、插件在出片前自己把那几段素材抠好换背景，你不要改、不要删，出片程序也不用处理；出片程序读素材时要照 timeline 的 src 找档（src 可能是绝对路径或 ../.longge_key/ 开头的相对路径，用 os.path.join 之类接上「素材」资料夹就好），不要只认得档名
+- layout.json：{"caps":[{"s":0,"e":2.5,"t":"字幕文字","k":"重点字"}], "box":[{"t":1.2,"label":"动效名"}], "dur":成片总长, "grade":{…,"ff":"ffmpeg 滤镜"}}。grade 是用户在面板「调色」拖出来的（由插件写，你不要改、不要删）：出片程序有 grade.ff 时，要在画面拼好之后、上字幕和动效之前加上这串滤镜（只调画面，不动字幕颜色），程序里要用 L.get('grade') 或 layout['grade'] 这类写法读（或在程序里加一行注释 LONGGE_GRADE_OK）；没处理的话插件会在出片后对整支片补套，连字幕也会被调到。字幕位置也是用户在面板画面上拖的（由插件写，你不要改、不要删）：layout.capPos={"x":0.5,"y":0.75,"s":1} 是全部字幕的位置，某一句可以有自己的 caps[i].pos（同样格式，优先用它）；x、y 是字幕中心在画面宽、高的比例，s 是字大小的倍数（1 = 原本大小）。出片程序要照这个位置和大小出字幕（例如 ASS 用 \\an5\\pos(x*宽,y*高) 和字号×s），程序里要出现 capPos 这个字；没有 capPos 也没有 pos 时照模板原本的位置。字体也是用户在面板选的：layout.capFont={"name":"字体名","file":"字体/档名.ttf"} 是全部字幕的字体，某一句可以有 caps[i].font（同样格式，优先用它）；字体档在项目的「字体」资料夹，出片程序要用这个字体名出字幕（ASS 的 Fontname 或 \\fn字体名，ffmpeg 的 ass 滤镜加 fontsdir=字体），程序里要出现 capFont 这个字。layout.capBehind / caps[i].behind 是「字在人后」，由插件在出片后自己做（会暂时拿掉字幕再出一版纯画面、算人像盖回去，存在 .longge_behind），你不要改、不要删，出片程序也不用处理；这几句出字时要把墙压暗，只压字的四周、往外慢慢淡到没有，不要整个画面一起压（压到的地方，人的边差一点点都看得出来）。layout.blur=[{"s":开始,"e":结束,"x":0.1,"y":0.2,"w":0.3,"h":0.1,"mode":"blur 或 mosaic"}] 是用户在面板画面上拉的打码框（x、y、w、h 是画面比例），由插件写、插件在出片后自己套上，你不要改、不要删，出片程序也不用处理。layout.key=[{"s":开始,"e":结束,"bg":"blur / color / media","color":"#色码","media":"素材路径"}] 是用户在面板按的「抠像换背景」（不用绿幕），由插件写、插件在出片前自己把那几段素材抠好换背景，你不要改、不要删，出片程序也不用处理；出片程序读素材时要照 timeline 的 src 找档（src 可能是绝对路径或 ../.longge_key/ 开头的相对路径，用 os.path.join 之类接上「素材」资料夹就好），不要只认得档名
 - 画面元素一律做成可以移动的图层（像剪映）：字卡、贴纸、标题、大字、图片、留言框、动画特效……凡是叠在画面上的东西，都在 layout.json 的 els 记一笔 {"id":"E1","kind":"字卡/贴纸/标题/大字/图片/特效","label":"名字","t0":出现,"t1":消失,"x":0.5,"y":0.3,"w":宽,"h":高,"s":1,"r":0,"png":"元素/E1.png","anim":"pop/fade/slide/none"}，x、y 是元素中心在画面宽、高的比例，w、h 是 s=1 时占画面宽、高的比例，s 是大小倍数，r 是旋转角度。出片程序要把每个元素各画成一张透明 PNG 存到 png 那个位置（画面原尺寸比例，只裁元素本身），再照 x、y、w×s、h×s、r 叠到画面上（ffmpeg overlay，用 enable 控制 t0–t1，进场动画照 anim），程序里要出现 els 这个字；hide 是 true 的不要画。用户会在面板画面上直接拖、缩放、转、删、复制这些图层（复制出来的那组 png 跟原本同一张），按「一键修改」后插件改 els 再叫出片程序重出，所以位置、大小、角度一定要照 els 来，不要写死在程序里。元素的动画在 PNG 里只放一张定格样子（面板拖的时候看），真正的动画由出片程序照 anim 做
 - 背景音乐和字幕样式也写进 layout.json，工作台的「即时画面」才播得出、画得像：layout.music=[{"file":"音乐/歌名.mp3","s":开始,"e":结束,"vol":0.2,"off":从歌的第几秒开始}]（音量 0–1；出片程序也照这个混音）；layout.capStyle={"fill":"#FFFFFF","stroke":"#000000","strokeW":0.06,"key":"#F5C451","bg":"","font":"字体名","size":1,"weight":800} 照你用的模板字幕样式填（fill 字色、stroke 描边色、strokeW 描边粗细占字高、key 重点字颜色、bg 字幕底色，没有就空字串）。events.json 每个音效可以加 "file":"音效/档名.mp3" 和 "vol"，即时画面会照这个播
 - events.json：[{"start":1.2,"name":"音效名","what":"用在哪里"}]
@@ -1560,7 +1578,8 @@ async function newJob($: any, raw: string) {
       const p = String(f || '')
       if (MEDIA_RE.test(p) && await $.fs.stat(p).then(() => true).catch(() => false)) files.push(p)
     }
-    const tpl = gate().templates.find(t => t.id === String(P.template || ''))
+    const open = gate().templates, auto = P.template === 'auto' && open.length > 1   // 「让 AI 看片决定」：不指定模板，看完再定
+    const tpl = auto ? { id: 'auto', name: '让 AI 看片决定' } : open.find(t => t.id === String(P.template || ''))
     if (!files.length) { emit($, { type: 'started', seq, ok: false, msg: '找不到素材档案（被移走了？）' }); return }
     if (!tpl) { emit($, { type: 'started', seq, ok: false, msg: '这个模板没有开通' }); return }
     const color = tpl.id === 'daily-talk' && COLORS[String(P.color || '')] ? String(P.color) : ''
@@ -1571,14 +1590,16 @@ async function newJob($: any, raw: string) {
     const fx = (Array.isArray(P.fx) ? P.fx : []).slice(0, 15).map((x: any) => clean(x, 20)).filter(Boolean)
     const fxNote = clean(P.fxNote, 300)
     const note = String(P.note || '').replace(/[\u0000-\u001f]+/g, ' ').slice(0, 300).trim()
-    const text = `【龙哥AI剪辑器 · 新剪一支】请用「${tpl.name}」模板（代号 ${tpl.id}）剪这支片。\n素材（原档只读，不要改动）：\n${files.map(p => '- ' + p).join('\n')}\n` +
+    const text = `【龙哥AI剪辑器 · 新剪一支】${auto ? '剪这支片。用户没有选剪法，请你先看片再决定。' : `请用「${tpl.name}」模板（代号 ${tpl.id}）剪这支片。`}\n素材（原档只读，不要改动）：\n${files.map(p => '- ' + p).join('\n')}\n` +
       (color ? `主色：${color}（${COLORS[color]}）——用户已经在工作台选好，不用再问。\n` : '') +
       (lang ? `讲话语言：${lang}——用户已经在工作台选好。\n` : '') +
       (level ? `做到哪一档：${level}——用户已经在工作台选好，照模板里这一档的做法剪。\n` : '') +
       (fx.length ? `用户指定要用的特效：${fx.join('、')}（其他地方照模板帮他配）。\n` : '') +
       (fxNote ? `用户想自己加的特效：${fxNote}（照他的描述做；做不到或会违反模板的硬规则时，先跟他讲清楚再改做法）。\n` : '') +
       (note ? `用户补充：${note}\n` : '') +
-      `先用 mcp__longge-template__rules 取这个模板的规则，在素材旁边建一个项目资料夹开始剪，工作台会跟着显示。`
+      (auto
+        ? `先用 mcp__longge-template__workbench 看片：open → import → look，照它说的填看片卡、定剪法。上面的补充里有说到风格、关键词或参考片，就照他的（look 加 --want）。只能从已开通的里面挑：${open.map(t => `${t.name}（${t.id}）`).join('、')}。定好以后用一句话告诉用户打算怎样剪，不用等他回答，再用 mcp__longge-template__rules 取那个模板的规则，在素材旁边建一个项目资料夹开始剪，工作台会跟着显示。看不了片就说明原因，请用户自己选一个模板。`
+        : `先用 mcp__longge-template__rules 取这个模板的规则，在素材旁边建一个项目资料夹开始剪，工作台会跟着显示。`)
     emit($, { type: 'started', seq, ok: true, msg: '已交给 AI，开始剪', tpl: tpl.name, n: files.length })
     jobFiles = files; jobAt = Date.now()
     { const v0 = files.find(f => VID_RE.test(f)); if (v0) { lastSrc = v0; emit($, { type: 'srcpreview', path: v0, url: fileUrl(v0), name: base(v0) }) } }   // 一按开始剪就先看到原素材
@@ -1789,6 +1810,7 @@ async function waitOther($: any, proj: string, say: (m: string) => void) {
 async function runLong($: any, argv: string[], init: any = {}): Promise<any> {
   if (argv.length) argv = [mediaCommand(argv[0]!), ...argv.slice(1)]
   init = await rendererEnv($, init).catch(() => init)
+  const { tell, ...plain } = init; init = plain   // tell：程序一边做一边说的话，一段一段交出去
   const ms = Math.round(Number(init.timeoutMs) || 30000)
   if (ms <= 600000) return $.process.run(argv, { ...init, timeoutMs: Math.max(1, Math.min(600000, ms)) })
   const { timeoutMs, stdin, ...rest } = init
@@ -1800,7 +1822,7 @@ async function runLong($: any, argv: string[], init: any = {}): Promise<any> {
       const r = await it.next()
       if (r.done) { code = r.value && r.value.code != null ? Number(r.value.code) : -1; break }
       const t = String((r.value && r.value.text) || '')
-      if (r.value && r.value.stream === 'stderr') { if (err.length < 4e6) err += t } else if (out.length < 4e6) out += t
+      if (r.value && r.value.stream === 'stderr') { if (err.length < 4e6) err += t } else { if (out.length < 4e6) out += t; if (tell) tell(t) }
     }
   } catch (e) { if (!late) throw e } finally { done = true }
   if (late) throw new Error('超过 ' + Math.round(ms / 60000) + ' 分钟还没出完，停掉了')
@@ -1819,6 +1841,7 @@ async function findRenderer($: any, proj: string): Promise<string[] | null> {
 
 let autoBusy = false, autoNext: string | null = null, autoNextSeq = 0, autoNextTick = false
 async function onEdits($: any, raw: string) {
+  if (/^\s*\{\s*"(start|say|go|marks)"/.test(raw) && raw.includes(BKEY)) fromPanel = true
   if (/^\s*\{\s*"(pick|locate|start)"/.test(raw)) return newJob($, raw)
   if (/^\s*\{\s*"gen"/.test(raw)) return genImage($, raw)
   if (/^\s*\{\s*"(say|stop)"/.test(raw)) return aiControl($, raw)
@@ -2037,7 +2060,7 @@ async function keyPrepare($: any, proj: string, final: boolean, say: (m: string)
   const kd = proj + '/.longge_key'
   await $.fs.write(kd + '/.keep', '')
   const used = new Set<string>(), tag = final ? 'F' : 'D'
-  const run = (argv: string[], ms = 3600000) => runLong($, argv, { cwd: proj, timeoutMs: ms }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  const run = (argv: string[], ms = 3600000, more = {}) => runLong($, argv, { cwd: proj, timeoutMs: ms, ...more }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
   const absOf = (m: string) => /^([a-zA-Z]:|\/)/.test(m) ? m : proj + '/' + m
   // 每一段：成片时间 t0–t1 跟抠像范围重叠的部分（换成这一段自己的时间）
   let cum = 0, n = 0, bad = ''
@@ -2060,7 +2083,7 @@ async function keyPrepare($: any, proj: string, final: boolean, say: (m: string)
     for (const [c, m] of cands) if (await $.fs.stat(c).then(() => true).catch(() => false)) { src = c; mode = m; break }
     if (!src) { bad = '找不到素材 ' + sp; continue }
     const st = await $.fs.stat(src)
-    const id = hashStr(['k2', src, st.mtimeMs, st.size, j.si, j.so, JSON.stringify(j.win), tag].join('|')) + '-' + tag   // k2：合成方法改了，旧的版本要重做
+    const id = hashStr(['k3', src, st.mtimeMs, st.size, j.si, j.so, JSON.stringify(j.win), tag].join('|')) + '-' + tag   // k3：人像算法改了，旧的版本要重做
     const out = kd + '/' + id + '.mp4'
     used.add(id + '.mp4')
     if (!(await $.fs.stat(out).then((x: any) => x.size > 4096).catch(() => false))) {
@@ -2069,7 +2092,7 @@ async function keyPrepare($: any, proj: string, final: boolean, say: (m: string)
       const maxH = final ? 1920 : 960
       let r = await run(['ffmpeg', '-v', 'error', '-y', '-ss', String(j.si), '-to', String(j.so), '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-vf', `scale=-2:'min(${maxH},ih)',setsar=1`, '-c:v', 'libx264', '-preset', final ? 'fast' : 'ultrafast', '-crf', final ? '12' : '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', ext])
       if (r.exitCode !== 0) { bad = '切不出素材片段'; continue }
-      r = await run([bin, 'mask', ext, msk, ...(final ? ['accurate'] : [])])
+      r = await run([bin, 'mask', ext, msk, ...(final ? ['accurate'] : [])], 3600000, { tell: maskTold(p => say(`抠像中（第 ${n} / ${jobs.length} 段，${p}%）`)) })
       if (r.exitCode !== 0) { bad = '算不出人像'; try { await $.fs.remove(ext) } catch {} continue }
       let W = 0, H = 0
       try { const q = await run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', ext], 30000); const a = String(q.stdout || '').trim().split(','); W = Number(a[0]); H = Number(a[1]) } catch {}
@@ -2129,10 +2152,58 @@ async function keyPrepare($: any, proj: string, final: boolean, say: (m: string)
   }
 }
 
-/* 字在人后：出一版「完全没有字幕」的画面 + 逐格人像遮罩，存在 .longge_behind（画面没变就一直沿用，
-   改字、移位置、开关「字在人后」都不用再算，只要几秒合成）。只在「人后」那几句的时间里，把人像那块换回没有字的画面。
+/* 人像最外圈几个像素混着原本墙的颜色，盖在发亮的大字上会多一条脏边：那一圈改用往里一点、人自己的颜色，遮罩不动。
+   [b] 没字的画面、[m] 遮罩 → [c] 修好颜色的画面、[k] 遮罩。不用 premultiply：有些版本的 ffmpeg 会原样放过，等于没做 */
+function rimClean(W: number, H: number): string[] {
+  const S = Math.min(W, H), r = Math.max(1, Math.round(S / 540)), q = Math.max(2, Math.round(S / 216))
+  const soft = `boxblur=lr=${q}:lp=2:cr=${q}:cp=2`
+  const three = (a: string) => `[${a}]split=3[${a}x][${a}y][${a}z];[${a}x][${a}y][${a}z]mergeplanes=0x001020:yuv444p[${a}3]`
+  const back = (i: number, z: number) => `c${i}='clip(${z}+(x-${z})*255/max(y,1),0,255)'`
+  return [
+    `[m]split=2[k][ma]`, `[ma]boxblur=lr=${r}:lp=2,split=2[mb][edge]`,
+    `[mb]lut=y='clip((val-236)*16,0,255)',split=2[in][ia]`, three('in'), `[ia]${soft},split=2[near][nb]`, three('nb'),
+    `[b]format=yuv444p,split=3[p0][p1][p2]`, `[p1]lut=c0=16:c1=128:c2=128[flat]`, `[flat][p2][in3]maskedmerge,${soft}[sum]`,
+    `[sum][nb3]lut2=${back(0, 16)}:${back(1, 128)}:${back(2, 128)}[own]`,
+    `[edge][near]lut2=c0='min(clip((200-x)*4,0,255),clip((y-10)*17,0,255))'[ring]`, three('ring'),
+    `[p0][own][ring3]maskedmerge,format=yuv420p[c]`,
+  ]
+}
+/* 出过的没字版和人像遮罩存在 .longge_behind。每个档旁边放一张认条（.txt）：当初照什么做的（整段文字，一个字不同就不认）＋整个档的校验。
+   同一段画面的人像另外存在里面的「人像」：小工具照画面本身认，重出没字版但画面没变（例如只换音乐），也不用再算。
+   一个项目最多存这么多，太多就先丢最久没用的；面板正在播的那份草稿不丢。一小时内用过的不当成旧的，两边同时出片才不会互相丢 */
+const BEHIND_MAX = 600e6
+// 整组人像最多算这么久（秒）。慢的电脑超过了，这一次字就放在前面；算好的已经存着，再出一次会接着算
+const BEHIND_LONG = 480
+const tooLong = new Set<string>()   // 整支算不来的工程（电脑慢，或片子很长），各记各的：草稿也只算「人后」那几句
+function maskTold(say: (p: number) => void) {   // 小工具报的进度 → 百分比，变了才说
+  let old = -1
+  return (t: string) => { const m = [...t.matchAll(/"(at|of)":(\d+)/g)].slice(-2), v = (k: string) => Number((m.find(x => x[1] === k) || [])[2]); const p = Math.min(99, Math.floor(100 * v('at') / v('of'))); if (p > old) { old = p; say(p) } }
+}
+async function behindTidy($: any, bd: string) {
+  const rm = (p: string) => $.fs.remove(p).catch(() => {}), all: { p: string; size: number; at: number; kind: string }[] = []
+  for (const d of [bd, bd + '/人像']) {
+    const names = (await $.fs.list(d).catch(() => [])).map((x: any) => String(x.name)).filter((n: string) => !n.startsWith('._'))
+    for (const n of names) {
+      const p = d + '/' + n, st = await $.fs.stat(p).catch(() => null), film = n.endsWith('.mp4')
+      if (!st || !/\.(mp4|txt|matte|part)$/.test(n)) continue
+      const old = Date.now() - st.mtimeMs > 3600e3, card = film ? await $.fs.stat(p + '.txt').catch(() => null) : null
+      if (/\.part$|\.tmp\.mp4$/.test(n) || (film && !card) || (n.endsWith('.txt') && !names.includes(n.slice(0, -4)))) { if (old) await rm(p) }   // 做到一半断掉的、旧版留下没有认条的
+      else if (!n.endsWith('.txt')) all.push({ p, size: st.size, at: (card || st).mtimeMs, kind: film ? n.slice(-8) : '' })
+    }
+  }
+  all.sort((a, b) => a.at - b.at)
+  let sum = all.reduce((a, b) => a + b.size, 0)
+  for (const f of all) {
+    const last = !all.some(x => x.kind === f.kind && x.at > f.at)   // 同一种（草稿 / 成片）只留最新那一份
+    if (f.kind.startsWith('D') && last) continue
+    if (sum <= BEHIND_MAX && (!f.kind || last || Date.now() - f.at < 3600e3)) continue
+    await rm(f.p); if (f.kind) await rm(f.p + '.txt'); sum -= f.size
+  }
+}
+/* 字在人后：出一版「完全没有字幕」的画面 + 逐格人像遮罩（画面没变就一直沿用，
+   改字、移位置都不用再算，只要几秒合成；成片只算「人后」那几句的人像，换了哪几句才再算那几句）。只在「人后」那几句的时间里，把人像那块换回没有字的画面。
    要在抠像的剪辑表还没放回之前做（画面才对得上），也要在调色补套之前做（人像那块才会一起被调色） */
-async function behindApply($: any, proj: string, rend: string[], file: string, final: boolean): Promise<string> {
+async function behindApply($: any, proj: string, rend: string[], file: string, final: boolean, say: (m: string) => void = () => {}): Promise<string> {
   const lp = proj + '/layout.json'
   let raw = '', ly: any = null
   try { raw = String(await $.fs.read(lp)); ly = JSON.parse(raw) } catch { return '' }
@@ -2140,26 +2211,40 @@ async function behindApply($: any, proj: string, rend: string[], file: string, f
   const key = ly.caps ? 'caps' : ly.captions ? 'captions' : 'caps'
   const caps: any[] = ly[key] || []
   const isB = (c: any) => c && !Array.isArray(c) && (c.behind === true || (ly.capBehind === true && c.behind !== false))
-  const rng: [number, number][] = []
-  for (const c of caps) if (isB(c)) { const s = Number(c.s), e = Number(c.e ?? c.s); if (e > s) rng.push([Math.max(0, s - 0.04), e + 0.04]) }
+  const rng: [number, number][] = [], names: string[] = []
+  for (const c of caps) if (isB(c)) { const s = Number(c.s), e = Number(c.e ?? c.s); if (e > s) { rng.push([Math.max(0, s - 0.04), e + 0.04]); names.push(String(c.t ?? '').replace(/\s+/g, '').slice(0, 10)) } }
   if (!rng.length) return ''
   if (await isWin($)) return ' · 字在人后目前只支援 Mac'
   let bin = ''
   try { bin = await visionBin($) } catch (e) { return ' · 字在人后没做：' + String((e as any)?.message || e).slice(0, 80) }
-  // 画面的「指纹」：剪辑表、动效表、拿掉字幕的 layout、出片程序；这些没变，没字版和人像就能沿用
+  // 画面的「指纹」：剪辑表、动效表、拿掉字幕的 layout、项目里的程序、用到的素材和图片；这些没变，没字版和人像就能沿用
   const pic: any = { ...ly }; for (const k of ['caps', 'captions', 'capPos', 'capFont', 'capBehind']) delete pic[k]
   // 出片程序自己不读的 grade / blur 是出完才由插件补上的，不影响没字版：不算进指纹（调色、打码改了不必重算人像）
   if (!(await scriptKnows($, proj, rend, readsLy('grade')))) delete pic.grade
   if (!(await scriptKnows($, proj, rend, readsLy('blur')))) delete pic.blur
   const rd = async (p: string) => String(await $.fs.read(p).catch(() => ''))
-  const script = rend.find(a => /\.(py|js|mjs|sh|ps1)$/i.test(a)) || ''
-  const tag = final ? 'F' : 'D'
-  const id = hashStr(['b2', await rd(proj + '/timeline.json'), await rd(proj + '/events.json'), JSON.stringify(pic), script ? await rd(/^([a-zA-Z]:|\/)/.test(script) ? script : proj + '/' + script) : rend.join(' '), tag].join('|')) + '-' + tag
-  const bd = proj + '/.longge_behind', nc = bd + '/' + id + '-nc.mp4', mk = bd + '/' + id + '-mk.mp4'
+  const script = rend.find(a => /\.(py|js|mjs|sh|ps1)$/i.test(a)) || '', abs = (p: string) => /^([a-zA-Z]:|\/)/.test(p) ? p : proj + '/' + p
+  const tag = final ? 'F' : 'D', bd = proj + '/.longge_behind', tl = await rd(proj + '/timeline.json')
+  const hash = async (how: string, list: string[]): Promise<string[]> => { if (!list.length) return []; try { return JSON.parse(String((await $.process.run([bin, 'hash', how, ...list], { timeoutMs: 600000 })).stdout).trim()).h } catch { return [] } }
+  const used: string[] = []
+  for (const x of (tl + JSON.stringify(pic)).match(/"(?:[^"\\]|\\.)+\.(?:mp4|mov|m4v|webm|mkv|avi|png|jpe?g|webp|gif|heic)"/gi) || []) try { const p = JSON.parse(x); if (!used.includes(p) && used.length < 400) used.push(p) } catch {}
+  const code = (await $.fs.list(proj).catch(() => [])).map((x: any) => String(x.name)).filter((n: string) => !n.startsWith('.') && /\.(py|js|mjs|sh|ps1)$/i.test(n)).sort()
+  const same = [tl, await rd(proj + '/events.json'), script ? await rd(abs(script)) : rend.join(' '), code, await hash('full', code.map(abs)), used, await hash('ends', used.flatMap(p => [abs('素材/' + p), abs(p)]))]
+  // 成片只算用得到的那几句；草稿整支都算，面板上开关「人后」才能马上看到。只调颜色，人的位置不会变：人像照用
+  const some = rng.map(([s, e]) => Math.max(0, s - 0.1).toFixed(2) + '-' + (e + 0.1).toFixed(2)).join(',')
+  const geo = { ...pic }; delete geo.grade
+  const kN = JSON.stringify(['b4', tag, same, pic]), id = hashStr(kN) + '-' + tag, nc = bd + '/' + id + '-nc.mp4'
+  const card = (at: string) => { const k = JSON.stringify(['b4', tag, same, geo, at, LGVISION_VER]); return { at, k, mk: bd + '/' + hashStr(k) + '-' + tag + '-mk.mp4' } }
+  let M = card(final || tooLong.has(proj) ? some : '')
   const okF = async (p: string) => { const st = await $.fs.stat(p).catch(() => null); return !!(st && st.size > 0) }
-  if (!(await okF(nc) && await okF(mk))) {
+  const drop = (p: string) => $.fs.remove(p).catch(() => {})
+  const good = async (p: string, k: string) => { try { const x = await rd(p + '.txt'), c = JSON.parse(x); if (c.k !== k || !c.sum || (await hash('full', [p]))[0] !== c.sum) return false; await $.fs.write(p + '.txt', x); return true } catch { return false } }   // 重写一次认条：记下刚用过
+  const keep = async (tmp: string, p: string, k: string, more: any = {}) => { const sum = (await hash('full', [tmp]))[0]; await drop(p + '.txt'); try { await $.fs.rename(tmp, p) } catch { await drop(tmp); return false } if (sum) await $.fs.write(p + '.txt', JSON.stringify({ k, sum, ...more })).catch(() => {}); return true }
+  const half = () => '.longge_behind/' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + '.tmp.mp4'   // 写完才换成正式名字：出到一半被关掉、两边同时出，都不会拿到半个档
+  if (!(await good(nc, kN))) {
+    const nw = half()
     await $.process.run(['mkdir', '-p', bd], { timeoutMs: 10000 }).catch(() => {})
-    const env = { ...(final ? { LONGGE_FINAL: '1' } : { LONGGE_DRAFT: '1' }), LONGGE_OUT: '.longge_behind/' + id + '-nc.mp4', PYTHONIOENCODING: 'utf-8' }
+    const env = { ...(final ? { LONGGE_FINAL: '1' } : { LONGGE_DRAFT: '1' }), LONGGE_OUT: nw, PYTHONIOENCODING: 'utf-8' }
     let r: any
     const tmpTxt = JSON.stringify({ ...ly, [key]: [] }, null, 1)
     try {
@@ -2176,24 +2261,45 @@ async function behindApply($: any, proj: string, rend: string[], file: string, f
         else { try { await $.fs.write(proj + '/.longge_restore/layout.json.出片前备份', raw) } catch {} try { const c = JSON.parse(cur); if (c && !Array.isArray(c) && Array.isArray(c[key]) && !c[key].length) await $.fs.write(lp, JSON.stringify({ ...c, [key]: caps }, null, 1)) } catch {} }
       const st = same ? await $.fs.stat(lp).catch(() => null) : null; if (st) mtimes.set(lp, st.mtimeMs); if (HOLD.has(lp)) await swapEnd($, lp) } finally { HOLD.delete(lp) }   // 被改过就不记 mtime，面板会重读
     }
-    if (r.exitCode !== 0 || !(await okF(nc))) return ' · 字在人后没做，' + (r.exitCode !== 0 ? friendly(r.stderr || r.stdout, $) : '出片程序没有出档：回到 Claude 对话请 AI 检查 render.py')
-    const m = await runLong($, [bin, 'mask', nc, mk + '.tmp.mp4', final ? 'accurate' : 'balanced'], { timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
-    if (m.exitCode !== 0) return ' · 字在人后没做：算不出人像'
-    try { await $.fs.rename(mk + '.tmp.mp4', mk) } catch { return ' · 字在人后没做' }
-    // 同一种（草稿 / 成片）只留最新这份，旧的删掉
-    try { const ls = await $.process.run(['ls', bd], { timeoutMs: 10000 }); for (const f of String(ls.stdout || '').split('\n')) if (f && f.includes('-' + tag + '-') && !f.startsWith(id)) await $.fs.remove(bd + '/' + f).catch(() => {}) } catch {}
+    if (r.exitCode !== 0) await drop(abs(nw))
+    if (r.exitCode !== 0 || !(await okF(abs(nw))) || !(await keep(abs(nw), nc, kN))) return ' · 字在人后没做，' + (r.exitCode !== 0 ? friendly(r.stderr || r.stdout, $) : '出片程序没有出档：回到 Claude 对话请 AI 检查 render.py')
   }
-  if (!final) emit($, { type: 'bmask', nc: fileUrl(nc), mk: fileUrl(mk), id })   // 面板拿去即时预览：拖字幕时马上看到字躲到人后面
-  let W = 0, H = 0
-  try { const q = await $.process.run([mediaCommand('ffprobe'), '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { cwd: proj, timeoutMs: 30000 }); const a = String(q.stdout || '').trim().split(','); W = Number(a[0]); H = Number(a[1]) } catch {}
+  while (!(await good(M.mk, M.k))) {
+    const nw = abs(half()), env = { LGVISION_LIMIT: String(BEHIND_LONG) }, tell = maskTold(p => say(`算人像中 ${p}%`))
+    const mask = (dir: string[]) => runLong($, [bin, 'mask', nc, nw, final ? 'accurate' : 'balanced', M.at || '-', ...dir], { env, tell, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+    let m = await mask([bd + '/人像']); if (m.exitCode !== 0 && m.exitCode !== 3) m = await mask([])   // 存着的有问题：不用它，整段重算
+    if (m.exitCode === 3 && !M.at) { tooLong.add(proj); await drop(nw); M = card(some); continue }
+    if (m.exitCode !== 0) { await drop(nw); return m.exitCode === 3 ? ' · 字在人后这次没做：这台电脑算人像比较慢，算好的先存着，再出一次会接着算' : ' · 字在人后没做：算不出人像' }
+    let looks: any[] = []; try { looks = JSON.parse(String(m.stdout).trim().split('\n').pop() || '{}').looks || [] } catch {}
+    if (!(await keep(nw, M.mk, M.k, { looks }))) return ' · 字在人后没做'
+    break
+  }
+  const mk = M.mk; say(final ? '出成片中' : '出草稿中')
+  // 最后一道保险（跟工作台同一套）：字和它的影子在的地方，人像还在闪、或人旁边一大块说不清是不是他的，那一句就不硬盖，字留在人前面，老实说
+  let odd: boolean[] = []
+  try { odd = JSON.parse(String((await $.process.run([bin, 'check', nc, abs(file), mk + '.txt', rng.map(([s, e]) => s.toFixed(3) + '-' + e.toFixed(3)).join(',')], { timeoutMs: 180000 })).stdout).trim().split('\n').pop() || '{}').bad || [] } catch {}
+  const clean = rng.filter((_, i) => !odd[i]), left = names.filter((_, i) => odd[i]).map(t => `「${t}」`).join('')
+  const told = left ? ` · ${left}没有放到人后面：这一段的人抠不干净，硬放边会闪。字先留在人前面，请把它拖到不挡脸的地方` : ''
+  if (!final) emit($, { type: 'bmask', nc: fileUrl(nc), mk: fileUrl(mk), id, bad: rng.filter((_, i) => odd[i]) })   // 面板拿去即时预览：拖字幕时马上看到字躲到人后面
+  if (!clean.length) { await behindTidy($, bd); return told }
+  let W = 0, H = 0, fps = 0
+  try { const q = await $.process.run([mediaCommand('ffprobe'), '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate', '-of', 'csv=p=0', file], { cwd: proj, timeoutMs: 30000 }); const a = String(q.stdout || '').trim().split(','); W = Number(a[0]); H = Number(a[1]); const [n, d] = String(a[2] || '').split('/').map(Number); fps = (n || 0) / (d || 1) } catch {}
   if (!W || !H) return ' · 字在人后没做：读不到影片大小'
-  const en = rng.map(([s, e]) => `between(t,${s.toFixed(3)},${e.toFixed(3)})`).join('+')
-  const tmp = '.behind_tmp.mp4'
-  const fc = `[2:v]format=gray,lut=y='clip((val-28)*255/190,0,255)',scale=${W}:${H}${final ? ',gblur=sigma=1.2' : ''}[m];[1:v]scale=${W}:${H},format=yuv420p[b];[b][m]alphamerge[fg];[0:v]format=yuv420p[a];[a][fg]overlay=0:0:format=yuv420:enable='${en}'[v]`   // 人像那块（带透明度）只在「人后」那几句的时间盖上去，比整格 RGB 合成快约 5 倍
+  const en = clean.map(([s, e]) => `between(t,${s.toFixed(3)},${e.toFixed(3)})`).join('+')
+  const tmp = half()
+  // 第 n 格只能配第 n 格的人像：三路的时间就算差一点点四舍五入，也不会拿到前一格（手一快就看得到重影），所以没字版提早 ¼ 格、遮罩提早 ½ 格
+  const early = (k: number) => fps > 0 ? `,setpts=PTS-${(k / fps).toFixed(6)}/TB` : ''
+  const fc = [
+    `[2:v]select='${en}',extractplanes=y,lut=y='clip((val-16)*255/219,0,255)',scale=${W}:${H}${early(0.5)}[m]`, `[1:v]select='${en}',scale=${W}:${H},format=yuv420p${early(0.25)}[b]`,   // 只拿「人后」那几句的格子来算
+    ...(final ? rimClean(W, H) : ['[m]null[k]', '[b]null[c]']),
+    `[c][k]alphamerge[fg];[0:v]format=yuv420p[a];[a][fg]overlay=0:0:format=yuv420:enable='${en}'[v]`,   // 人像那块（带透明度）只在「人后」那几句的时间盖上去，比整格 RGB 合成快约 5 倍
+  ].join(';')
   const f = await runLong($, ['ffmpeg', '-v', 'error', '-y', '-i', file, '-i', nc, '-i', mk, '-filter_complex', fc, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', final ? 'medium' : 'ultrafast', '-crf', final ? '17' : '24', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', '-shortest', tmp], { cwd: proj, timeoutMs: 3600000 }).catch((e: any) => ({ exitCode: -1, stderr: String(e) }))
+  if (f.exitCode === 0) try { await $.fs.rename(proj + '/' + tmp, proj + '/' + file) } catch { f.exitCode = 1 }
+  if (f.exitCode !== 0) await drop(abs(tmp))
+  await behindTidy($, bd)
   if (f.exitCode !== 0) return ' · 字在人后没做：' + String(f.stderr || '').trim().split('\n').pop()?.slice(0, 80)
-  try { await $.fs.rename(proj + '/' + tmp, proj + '/' + file) } catch { return ' · 字在人后没做' }
-  return ''
+  return told
 }
 /* 打码 / 模糊：x、y、w、h 是框在画面的比例（左上角 + 宽高），s、e 是成片时间，mode = blur（模糊）或 mosaic（马赛克） */
 function normBlur(list: any): any[] {
@@ -2281,17 +2387,22 @@ async function blurApply($: any, proj: string, rend: string[], file: string, fin
   return ''
 }
 /* ================= Mac 视觉小工具：智能选物件、跟踪（苹果系统内建 Vision，免费、不上网；第一次用时在这台电脑编译） ================= */
-const LGVISION_VER = '4'
+const LGVISION_VER = '8'
 const LGVISION_SRC = String.raw`// 龙哥AI剪辑器 · Mac 视觉小工具（用苹果系统内建的 Vision，免费、不上网）
 // lgvision detect <影片> <秒> <x> <y> <w> <h>        找出框附近有哪些东西：文字（车牌、贴纸、招牌）、人脸、显眼物件
 // lgvision track  <影片> <开始秒> <结束秒> <x> <y> <w> <h>   从开始那一格框住的东西一路跟到结束
-// lgvision mask   <影片> <输出.mp4> [accurate]          每一格算出人像遮罩（字在人后、抠像用）
+// lgvision mask   <影片> <输出.mp4> [accurate|balanced] [开始-结束,…] [存档夹]   每一格算出人像遮罩（字在人后、抠像用）；有给时间就只算那几段；有给存档夹，同一段画面算过就直接用
+// lgvision check  <没字版> <成片> <认条> <开始-结束,…>   「字在人后」那几句，字看得到的地方人像干不干净
+// lgvision hash   <ends|full> <档>…                    档案的指纹：ends 看大小、修改时间和头中尾，full 看整个档；读不到的是空的
 // lgvision people <图片或影片>                         数画面里有几个人（抠像的背景里有人会变两个人，要提醒）
 // 座标一律是画面比例，左上角为 0,0（跟面板一样）
 import Foundation
 import AVFoundation
 import Vision
 import CoreImage
+import CoreML
+import Accelerate
+import CryptoKit
 
 func out(_ o: Any) {
   let d = try! JSONSerialization.data(withJSONObject: o, options: [])
@@ -2305,6 +2416,24 @@ func r4(_ v: Double) -> Double { (v * 10000).rounded() / 10000 }
 
 let A = CommandLine.arguments
 if A.count < 2 { fail("用法：detect / track") }
+func hex<D: Sequence>(_ d: D) -> String where D.Element == UInt8 { d.map { String(format: "%02x", $0) }.joined() }
+if A[1] == "hash" {
+  let M = 1 << 20
+  out(["ok": true, "h": A.dropFirst(3).map { p -> String in
+    do {
+      let f = try FileHandle(forReadingFrom: URL(fileURLWithPath: p))
+      var s = stat(), h = SHA256()
+      guard fstat(f.fileDescriptor, &s) == 0, s.st_mode & S_IFMT == S_IFREG else { return "" }   // 看打开的那个档本身：素材常常是捷径
+      let size = Int(s.st_size)
+      if A[2] == "ends" { h.update(data: Data("\(size) \(s.st_mtimespec.tv_sec).\(s.st_mtimespec.tv_nsec)".utf8)) }
+      for o in A[2] == "ends" ? [0, max(0, size - M) / 2, max(0, size - M)] : Array(stride(from: 0, to: size, by: M)) {
+        try autoreleasepool { try f.seek(toOffset: UInt64(o)); h.update(data: try f.read(upToCount: M) ?? Data()) }
+      }
+      return hex(h.finalize())
+    } catch { return "" }
+  }])
+  exit(0)
+}
 let url = URL(fileURLWithPath: A[2])
 let asset = AVURLAsset(url: url)
 
@@ -2398,54 +2527,1010 @@ if A[1] == "track" {
   out(res)
   exit(0)
 }
+/* ---------- 人像遮罩用的小工具 ----------
+   苹果有两种算法，各有毛病：「人」的边最细，但白袖子、半个肩膀会整块不见；「主体」整块是实的，但会把头发旁边的暗墙、椅子也吃进去。
+   所以两个合起来：里面用主体填实，边用「人」画；「人」说不准的地方才让主体接手。头再切大一次来看，头发才准 */
+let FL = vImage_Flags(kvImageDoNotTile)   // 单线程：出片时电脑还能做别的事
+enum T {   // 查表：0–255 → 0–255
+  static func ramp(_ a: Double, _ b: Double) -> [UInt8] { (0..<256).map { UInt8(max(0, min(255, ((Double($0) / 255 - a) / (b - a) * 255).rounded(.toNearestOrEven)))) } }   // 刚好 .5 的收到偶数，跟工作台一样
+  static func on(_ a: Int, _ b: Int = 255) -> [UInt8] { (0..<256).map { $0 >= a && $0 <= b ? 255 : 0 } }   // 只收数字，不收闭包：几张表写在同一行时，Swift 6.4 会把每个闭包都当成第一个，五张表变成同一张
+  static let not: [UInt8] = (0..<256).map { UInt8(255 - $0) }
+  static let half = on(128), sure = on(205), vague = on(28, 227), faint = on(77), much = on(97), wholly = on(243)
+  static let clean = ramp(0.06, 0.95), clear = ramp(0.12, 0.3)
+  static let seen: [UInt8] = (0..<256).map { UInt8(min(255, 16 * $0)) }
+  static let video: [UInt8] = (0..<256).map { UInt8((16 + Double($0) * 219 / 255).rounded()) }
+  static let steep = ramp(0.955, 1), alike = on(0, 4), equal = on(0, 2), other = on(5), bare = on(0, 19), still = on(0, 6), jumped = on(71)
+  static let cut = ramp(0.4, 0.65).map { 255 - $0 }, own = ramp(0.1, 0.4), rim = ramp(0.25, 0.55)   // 拿掉以后旁边留多少、「人」自己画的边
+  static func vote(_ a: Int, _ b: Int = 255) -> [UInt8] { (0..<256).map { $0 >= a && $0 <= b ? 23 : 0 } }   // 前后五格加自己，十一票里的一票
+  static let certain = on(250), firm = on(231), waver = on(77, 230), alone = on(0, 23), few = on(0, 45), voice = vote(0), once = vote(128), doubt = vote(0, 249)
+  static func least(_ k: Double) -> [UInt8] { (0..<256).map { Double($0) >= 255 * k ? 255 : 0 } }
+  static func under(_ k: Double) -> [UInt8] { (0..<256).map { Double($0) >= 255 * k ? 0 : 255 } }
+}
+final class Plane {   // 一格、一个通道；deep 是 4 的是小彩图（蓝绿红，最后一个通道空着用）
+  let w: Int, h: Int, n: Int, p: UnsafeMutablePointer<UInt8>
+  init(_ w: Int, _ h: Int, _ deep: Int = 1) { self.w = max(1, w); self.h = max(1, h); n = self.w * self.h * deep; p = .allocate(capacity: n); p.initialize(repeating: 0, count: n) }
+  deinit { p.deallocate() }
+  var b: vImage_Buffer { vImage_Buffer(data: p, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: n / h) }
+  var white: Int { var n = 0; for i in 0..<(w * h) { n += p[i] == 255 ? 1 : 0 }; return n }
+  var any: Bool { for i in stride(from: 0, to: w * h, by: 7) where p[i] > 127 { return true }; return false }
+}
+func made(_ w: Int, _ h: Int, _ deep: Int = 1, _ f: (inout vImage_Buffer) -> vImage_Error) -> Plane { let o = Plane(w, h, deep); var b = o.b; if f(&b) != kvImageNoError { fail("遮罩算不出来") }; return o }
+func size(_ a: vImage_Buffer, _ w: Int, _ h: Int) -> Plane { var x = a; return made(w, h) { vImageScale_Planar8(&x, &$0, nil, FL) } }
+func size(_ a: Plane, _ w: Int, _ h: Int) -> Plane { size(a.b, w, h) }
+func grow(_ a: Plane, _ r: Int) -> Plane { var x = a.b; let k = vImagePixelCount(2 * r + 1); return made(a.w, a.h) { vImageMax_Planar8(&x, &$0, nil, 0, 0, k, k, FL) } }
+func shrink(_ a: Plane, _ r: Int) -> Plane { var x = a.b; let k = vImagePixelCount(2 * r + 1); return made(a.w, a.h) { vImageMin_Planar8(&x, &$0, nil, 0, 0, k, k, FL) } }
+func soft(_ a: Plane, _ r: Int) -> Plane { var x = a.b; let k = UInt32(2 * r + 1); return made(a.w, a.h) { vImageTentConvolve_Planar8(&x, &$0, nil, 0, 0, k, k, 0, FL | vImage_Flags(kvImageEdgeExtend)) } }
+func curve(_ a: Plane, _ t: [UInt8]) -> Plane { var x = a.b; return made(a.w, a.h) { vImageTableLookUp_Planar8(&x, &$0, t, FL) } }
+func times(_ a: Plane, _ c: Plane) -> Plane { var x = a.b, y = c.b; return made(a.w, a.h) { vImagePremultiplyData_Planar8(&x, &y, &$0, FL) } }
+func least(_ a: Plane, _ c: Plane) -> Plane { var x = a.b, y = c.b; return made(a.w, a.h) { vImageClipToAlpha_Planar8(&x, &y, &$0, FL) } }
+func share(_ a: Plane, _ c: Plane) -> Plane { var x = a.b, y = c.b; return made(a.w, a.h) { vImageUnpremultiplyData_Planar8(&x, &y, &$0, FL) } }
+func over(_ a: Plane, _ c: Plane, _ t: Plane? = nil) -> Plane { var x = a.b, y = c.b, z = (t ?? a).b; return made(a.w, a.h) { vImagePremultipliedAlphaBlend_Planar8(&x, &z, &y, &$0, FL) } }
+func mix(_ a: Plane, _ c: Plane, _ t: Plane) -> Plane { over(times(a, t), c, t) }   // t 白的地方用 a，黑的地方用 c
+func less(_ a: Plane, _ c: Plane) -> Plane { curve(over(curve(a, T.not), c, Plane(c.w, c.h)), T.not) }   // a 减掉 c
+func pack(_ a: Plane) -> Data {   // 遮罩放着等的时候只占二十分之一
+  let d = Data(bytesNoCopy: a.p, count: a.n, deallocator: .none)
+  guard let z = try? (d as NSData).compressed(using: .lz4) else { fail("遮罩存不下") }
+  return Data(referencing: z)
+}
+func plain(_ z: Data, _ w: Int, _ h: Int) -> Plane? {
+  guard let d = try? (z as NSData).decompressed(using: .lz4), d.length == w * h else { return nil }
+  let m = Plane(w, h); memcpy(m.p, d.bytes, w * h); return m
+}
+func seal(_ a: Plane, _ r: Int) -> Plane { curve(soft(curve(soft(a, r), T.ramp(0.12, 0.13)), r), T.ramp(0.87, 0.88)) }   // 补缺口，角是圆的
+func paste(_ a: Plane, _ onto: Plane, _ x: Int, _ y: Int, _ t: Plane) {
+  let top = times(a, t); defer { withExtendedLifetime(top) {} }; var u = top.b, z = t.b
+  var there = vImage_Buffer(data: onto.p + y * onto.w + x, height: vImagePixelCount(a.h), width: vImagePixelCount(a.w), rowBytes: onto.w), same = there
+  vImagePremultipliedAlphaBlend_Planar8(&u, &z, &there, &same, FL)
+}
+func small(_ w: Int, _ h: Int) -> (Int, Int) { let k = 270 / Double(min(w, h)), up = { (n: Int) in Int((Double(n) * k - 1e-6).rounded(.up)) }; return (up(w), up(h)) }   // 往上收：切头那一块的高是去掉小数的，四舍五入会少一行，跟工作台不一样
+func small(_ a: Plane) -> (Int, Int) { small(a.w, a.h) }
+/* 小彩图：看画面本身长什么样 */
+func photo(_ a: vImage_Buffer, _ w: Int, _ h: Int) -> Plane { var x = a; return made(w, h, 4) { vImageScale_ARGB8888(&x, &$0, nil, FL) } }
+func wide(_ a: Plane, _ f: (inout vImage_Buffer, inout vImage_Buffer) -> vImage_Error) -> Plane { var x = a.b; return made(a.w, a.h, 4) { f(&x, &$0) } }
+func mark(_ a: Plane, _ m: Plane) -> Plane { var x = m.b, y = a.b; return made(a.w, a.h, 4) { vImageOverwriteChannels_ARGB8888(&x, &y, &$0, 1, FL) } }
+func last(_ a: Plane) -> Plane { var x = a.b; return made(a.w, a.h) { vImageExtractChannel_ARGB8888(&x, &$0, 3, FL) } }
+func lay(_ a: Plane, _ c: Plane) -> Plane { var x = a.b, y = c.b; return made(a.w, a.h, 4) { vImagePremultipliedAlphaBlend_BGRA8888(&x, &y, &$0, FL) } }
+func upon(_ a: Plane, _ c: Plane, _ t: Plane) -> Plane { lay(wide(mark(a, t)) { vImagePremultiplyData_RGBA8888(&$0, &$1, FL) }, c) }   // t 白的地方是 a，黑的地方是 c
+func around(_ a: Plane, _ m: Plane) -> (Plane, Plane) {   // m 白的地方的颜色往旁边带开，和带到了哪里
+  var c = a, q = m
+  for r in [12, 18] {
+    let k = UInt32(2 * r + 1)
+    c = wide(mark(c, q)) { vImagePremultiplyData_RGBA8888(&$0, &$1, FL) }
+    c = wide(c) { vImageTentConvolve_ARGB8888(&$0, &$1, nil, 0, 0, k, k, nil, FL | vImage_Flags(kvImageEdgeExtend)) }
+    q = curve(last(c), T.seen)
+    c = wide(c) { vImageUnpremultiplyData_RGBA8888(&$0, &$1, FL) }
+  }
+  return (c, q)
+}
+func apart(_ a: Plane, _ c: Plane) -> Plane {   // 两张差多少：三个颜色加起来，510 是白
+  let o = Plane(a.w, a.h)
+  for i in 0..<(a.w * a.h) { var s = 0; for k in 4 * i..<4 * i + 3 { s += abs(Int(a.p[k]) - Int(c.p[k])) }; o.p[i] = UInt8(min(255, (s + 1) / 2)) }
+  return o
+}
+func reach(_ c: Plane) -> (Plane, Plane) { (wide(c) { vImageMax_ARGB8888(&$0, &$1, nil, 0, 0, 3, 3, FL) }, wide(c) { vImageMin_ARGB8888(&$0, &$1, nil, 0, 0, 3, 3, FL) }) }   // 旁边一点里有的颜色，最亮到最暗
+func moved(_ a: Plane, _ r: (Plane, Plane)) -> Plane {   // 同上，手震一点点不算：旁边一点里有这个颜色就当没变
+  let (hi, lo) = r, o = Plane(a.w, a.h)
+  for i in 0..<(a.w * a.h) { var s = 0; for k in 4 * i..<4 * i + 3 { let x = Int(a.p[k]); s += max(0, x - Int(hi.p[k]), Int(lo.p[k]) - x) }; o.p[i] = UInt8(min(255, (s + 1) / 2)) }
+  return o
+}
+func moved(_ a: Plane, _ c: Plane) -> Plane { moved(a, reach(c)) }
+func floats(_ a: Plane) -> [Float] { var o = [Float](repeating: 0, count: a.n); vDSP_vfltu8(a.p, 1, &o, 1, vDSP_Length(a.n)); return o }
+func bareWall(_ all: [Plane], _ where_: [Plane]) -> [Float] {   // 人后面那面空的墙：每一格只取没有人的地方，平均起来
+  let n = where_[0].n; var total = [Float](repeating: 0, count: 4 * n)
+  total.withUnsafeMutableBufferPointer { q in
+    let t = q.baseAddress!
+    for (a, m) in zip(all, where_) { vDSP_vadd(floats(wide(mark(a, m)) { vImagePremultiplyData_RGBA8888(&$0, &$1, FL) }), 1, t, 1, t, 1, vDSP_Length(4 * n)) }
+    var few: Float = 0.01, white: Float = 255
+    vDSP_vsadd(t + 3, 4, &few, t + 3, 4, vDSP_Length(n))
+    for k in 0..<3 { vDSP_vdiv(t + 3, 4, t + k, 4, t + k, 4, vDSP_Length(n)) }
+    vDSP_vsmul(t, 1, &white, t, 1, vDSP_Length(4 * n))
+  }
+  return total
+}
+func apart(_ a: Plane, _ c: [Float]) -> Plane {   // 跟那面墙差多少
+  let n = a.w * a.h; var x = floats(a), d = [Float](repeating: 0, count: n)
+  x.withUnsafeMutableBufferPointer { q in
+    let x = q.baseAddress!
+    vDSP_vsub(c, 1, x, 1, x, 1, vDSP_Length(4 * n)); vDSP_vabs(x, 1, x, 1, vDSP_Length(4 * n))
+    d.withUnsafeMutableBufferPointer { vDSP_vadd(x, 4, x + 1, 4, $0.baseAddress!, 1, vDSP_Length(n)); vDSP_vadd(x + 2, 4, $0.baseAddress!, 1, $0.baseAddress!, 1, vDSP_Length(n)) }
+  }
+  return d.withUnsafeMutableBytes { q in
+    var u = vImage_Buffer(data: q.baseAddress!, height: vImagePixelCount(a.h), width: vImagePixelCount(a.w), rowBytes: 4 * a.w)
+    return made(a.w, a.h) { vImageConvert_PlanarFtoPlanar8(&u, &$0, 510, 0, FL) }
+  }
+}
+/* 两份说法不同的地方，画面自己看得出谁对：旁边肯定是人的颜色叠在旁边肯定是墙的颜色上，照两份各叠一次，像原画面的那一份才对。
+   三份答案都是「主体把墙也吃进去了」：看得出来的、很像的、完全没有疑问的 */
+func proven(_ c: Plane, _ person: Plane, _ subject: Plane) -> [Plane] {
+  let p = size(person, c.w, c.h), s = size(subject, c.w, c.h), q = curve(p, T.not), r = curve(s, T.not)
+  let (front, near) = around(c, shrink(curve(least(p, s), T.wholly), 1)), (behind, far) = around(c, shrink(curve(least(q, r), T.wholly), 1))
+  let split = times(q, s), much = soft(split, 3), off = { (m: Plane) in share(soft(times(apart(c, upon(front, behind, m)), split), 3), much) }
+  let mine = off(p), other = off(s), known = times(least(near, far), curve(much, T.ramp(0.02, 0.08))), less = share(mine, other), (w, h) = small(person)
+  let one = { (a: Double, b: Double, u: Double, v: Double) in size(times(times(curve(less, T.ramp(a, b)), curve(other, T.ramp(u / 510, v / 510))), known), w, h) }
+  return [one(0.6, 0.47, 90, 115), one(0.42, 0.3, 150, 200), one(0.32, 0.22, 150, 200)]
+}
+/* 每张脸的上面和两旁：一份到嘴为止，一份只到眼睛。脸的中心和宽，用小图的点数 */
+func beside(_ faces: [(Double, Double, Double)], _ w: Int, _ h: Int) -> [Plane] {
+  let cut = { (v: Double, n: Int) in max(0, min(n, Int(v.rounded()))) }
+  return [0.3, -0.15].map { low in
+    let o = Plane(w, h)
+    for (x, y, f) in faces {
+      let l = cut(x - 1.6 * f, w), r = cut(x + 1.6 * f, w), top = cut(y - 2.4 * f, h)
+      if r > l { for j in top..<max(top, cut(y + low * f, h)) { memset(o.p + j * w + l, 255, r - l) } }
+    }
+    return soft(o, 10)
+  }
+}
+
+func join(_ person: Plane, _ subject: Plane, _ people: Plane?, _ shown: [Plane]? = nil, _ hair: [Plane]? = nil, _ gap: Plane? = nil) -> Plane {
+  let (w, h) = small(person), p = size(person, w, h)
+  let whole = curve(size(subject, w, h), T.half), deep = shrink(whole, 7), seen = soft(deep, 20)
+  var sound = curve(share(soft(times(p, deep), 20), seen), T.ramp(0.74, 0.92))
+  sound = over(sound, curve(seen, T.ramp(0.1, 0.03)))
+  let patchy = curve(soft(curve(p, T.vague), 5), T.ramp(0.45, 0.7))
+  var trust = times(times(sound, curve(patchy, T.not)), grow(whole, 8))
+  if let q = people, case var lone = times(times(shrink(curve(p, T.sure), 4), curve(grow(whole, 3), T.not)), q), lone.white > 0 {   // 主体漏掉的另一个人。要真的认到有人才算：「人」会把红沙发当成皮肤
+    let shape = curve(p, T.faint)
+    for _ in 0..<8 { lone = times(grow(lone, 6), shape) }
+    trust = over(trust, grow(lone, 4))
+  }
+  trust = times(trust, curve(soft(deep, 2), T.not))
+  if let z = shown, let at = hair.map({ q in gap.map { over(q[0], $0) } ?? q[0] }) ?? gap {
+    // 手肘和身体中间的空隙，多深都照「人」画，但旁边大半要认得出是人，而且要在那里一阵子；发丝会动、又细，一格一格看，旁边认得出一点就够
+    let full = share(soft(times(p, whole), 20), soft(whole, 20))
+    var wall = times(times(z[0], at), times(curve(full, T.ramp(0.6, 0.75)), curve(sound, T.ramp(0.15, 0.35))))
+    if let q = hair { for (a, b, c) in [(z[1], q[1], T.ramp(0.12, 0.26)), (z[2], q[0], T.ramp(0.3, 0.42))] { wall = over(times(times(a, b), curve(full, c)), wall) } }   // 眼睛以上几乎不会有手：离得远的单根头发在那里也看
+    trust = over(wall, trust)
+  }
+  return shrink(curve(mix(person, subject, size(soft(trust, 2), person.w, person.h)), T.clean), 1)   // 两种边都多吃墙约一点，往里收一点
+}
+struct Answer { var masks: [Plane]; let person: Int, subject: Int }
+func mattes(_ person: Plane, _ subject: Plane?, _ heads: [Head], _ people: Plane?, _ shown: [Plane]? = nil, _ hair: [Plane]? = nil, _ gap: Plane? = nil, _ wide: Bool = true) -> Answer {
+  let (w, h) = small(person), body = curve(size(person, w, h), T.half)
+  let full = { (a: Plane) in size(soft(a, 2), person.w, person.h) }
+  let n = body.white, m = subject.map { curve(size($0, w, h), T.half).white } ?? 0
+  let o: Plane
+  if let s = subject, m * 5 >= n * 2 { o = join(person, wide ? s : times(s, full(seal(body, 30))), people, shown, hair, gap) }   // 宽：连椅子、电脑；紧：只到人身边
+  else { o = join(person, full(seal(body, 6)), people) }                                                                // 旧系统没有「主体」，或这一格漏了
+  for x in heads {
+    let (p, q) = x.only(person, subject), top = x.above
+    var closer = mattes(p, q, [], nil, q.map { proven(x.picture!, p, $0) }, top).masks[0]
+    if let s = subject {   // 嘴以下，近看只补不拿：整张画面两份都肯定是人的（手指）不准切掉
+      let firm = least(curve(x.crop(person), T.sure), curve(x.crop(s), T.sure))
+      closer = over(size(times(soft(shrink(firm, 2), 1), curve(top[0], T.not)), closer.w, closer.h), closer)
+    }
+    if let (there, lost) = x.odd {   // 「人」有、近看主体没有：不准多过近看主体，漏掉的耳朵、手指除外
+      let full = { (a: Plane) in size(soft(a, 1), closer.w, closer.h) }; var most = q!
+      if let a = lost { let b = times(p, full(a)); closer = over(b, closer); most = over(b, most) }
+      closer = least(closer, over(curve(full(there), T.not), most))
+    }
+    if x.inside(o) { paste(closer, o, x.x, x.y, x.mask) }
+  }
+  return Answer(masks: [o], person: n, subject: m)
+}
+/* 把头那一块切出来再看一次：整张画面进算法时头很小，头发上面的暗墙会被当成帽子 */
+struct Head {
+  let x: Int, y: Int, w: Int, h: Int, cx: Double, cy: Double, face: Double, mask: Plane
+  var person: Plane! = nil, subject: Plane? = nil, picture: Plane? = nil, little: Plane? = nil, odd: (Plane, Plane?)? = nil
+  init(_ cx: Double, _ cy: Double, _ f: Double, _ W: Int, _ H: Int) {
+    self.cx = cx; self.cy = cy; face = f
+    w = min(W, Int((2.8 * f).rounded()) / 2 * 2); h = min(H, w * 16 / 9)
+    x = max(0, min(W - w, Int((cx - Double(w) / 2).rounded()))); y = max(0, min(H - h, Int((cy + 0.1 * f - Double(h) / 2).rounded())))
+    let q = Plane(max(1, w / 4), max(1, h / 4)), px = (cx - Double(x)) / 4, py = (cy - Double(y)) / 4, g = f / 4
+    let cut = { (v: Double, n: Int) in max(0, min(n, Int(v.rounded()))) }
+    let l = cut(px - 1.15 * g, q.w), r = cut(px + 1.15 * g, q.w), t = cut(py - 1.7 * g, q.h), b = cut(py + 1.05 * g, q.h)   // 头发、耳朵、脖子；到肩膀和这一块的边以前淡掉
+    if r > l && b > t { for j in t..<b { memset(q.p + j * q.w + l, 255, r - l) } }
+    mask = size(soft(q, max(1, Int((0.12 * g).rounded()))), w, h)
+  }
+  var above: [Plane] { let (a, b) = small(w, h), k = Double(a) / Double(w); return beside([((cx - Double(x)) * k, (cy - Double(y)) * k, face * k)], a, b) }
+  func crop(_ a: Plane) -> Plane { let (u, v) = small(w, h); defer { withExtendedLifetime(a) {} }; return size(vImage_Buffer(data: a.p + y * a.w + x, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: a.w), u, v) }
+  func crop8(_ a: Plane, _ W: Int, _ H: Int) -> Plane {   // 八分之一大的那种，也切同一块
+    let (g, k) = small(W, H), (u, v) = small(w, h), q = size(a, g, k); defer { withExtendedLifetime(q) {} }
+    return curve(size(vImage_Buffer(data: q.p + y * g / W * g + x * g / W, height: vImagePixelCount(max(1, h * g / W)), width: vImagePixelCount(max(1, w * g / W)), rowBytes: g), u / 2, v / 2), T.half)
+  }
+  func along(_ a: Plane, _ W: Int, _ H: Int, _ faces: [(Double, Double, Double)], _ others: [(Double, Double, Double)]) -> Plane? {   // 另一格的四分之一大那种，这张脸移到哪里就切哪里
+    let far = { (x: Double, y: Double, b: (Double, Double, Double)) in max(abs(b.0 - x), abs(b.1 - y)) }
+    guard let me = faces.min(by: { far(cx, cy, $0) < far(cx, cy, $1) }), let it = others.min(by: { far(me.0, me.1, $0) < far(me.0, me.1, $1) }), far(me.0, me.1, it) <= me.2 else { return nil }
+    let at = { (v: Int, a: Double, b: Double, room: Int) in max(0, min(room, Int((Double(v) + b - a).rounded(.toNearestOrEven)))) }
+    let g = a.w, i = at(x, me.0, it.0, W - w) * g / W, j = at(y, me.1, it.1, H - h) * g / W, (u, v) = small(w, h); defer { withExtendedLifetime(a) {} }
+    return size(vImage_Buffer(data: a.p + j * g + i, height: vImagePixelCount(max(1, h * g / W)), width: vImagePixelCount(max(1, w * g / W)), rowBytes: g), u, v)
+  }
+  func only(_ person: Plane, _ subject: Plane?) -> (Plane, Plane?) {   // 近看的两份，不要旁边另一个人：整张画面完全不认识的实心东西拿掉
+    let (a, b) = small(w, h); var known = curve(crop(person), T.faint)
+    if let s = subject { known = over(curve(crop(s), T.faint), known) }
+    let cut = { (v: Plane) -> Plane in
+      let new = shrink(times(curve(size(v, a, b), T.half), curve(grow(known, 3), T.not)), 6)
+      if new.white == 0 { return v }
+      return times(v, size(curve(soft(times(grow(new, 16), curve(grow(known, 1), T.not)), 2), T.not), v.w, v.h))
+    }
+    return (cut(self.person), self.subject.map(cut))
+  }
+  func near(_ a: Double, _ b: Double, _ f: Double) -> Bool { max(abs(a - cx), abs(b - cy)) < 0.15 * face && f / face > 0.85 && f / face < 1.18 }   // 脸真的移开才换位置，不然边会抖
+  func inside(_ a: Plane) -> Bool {   // 整张画面里不算进来的路人，不能只剩一个头
+    var n = 0
+    for i in [-0.25, 0, 0.25] { for j in [-0.25, 0, 0.25] { let u = Int(cx + i * face), v = Int(cy + j * face); if u >= 0 && u < a.w && v >= 0 && v < a.h && a.p[v * a.w + u] > 127 { n += 1 } } }
+    return n >= 6
+  }
+}
+/* 看前后几格：抱枕只出现几格、电脑只不见几格这种闪，拿掉或补回。不做前后平均，手一快会拖影 */
+struct Cells {   // 画面分成 60x108 小格，一格一位，一行从新的一个数开始
+  let w: Int, h: Int, k: Int; var v: [UInt64]
+  init(_ w: Int, _ h: Int) { self.w = w; self.h = h; k = (w + 63) / 64; v = [UInt64](repeating: 0, count: k * h) }
+  init(_ a: Plane, _ w: Int, _ h: Int, _ ok: (UInt8) -> Bool = { $0 > 110 }) {
+    self.init(w, h); let q = size(a, w, h)
+    for y in 0..<h { for x in 0..<w where ok(q.p[y * w + x]) { v[y * k + x >> 6] |= 1 << UInt64(x & 63) } }
+  }
+  var n: Int { from(0) }
+  var any: Bool { v.contains { $0 != 0 } }
+  func from(_ row: Int) -> Int { var s = 0; for i in min(h, row) * k..<v.count { s += v[i].nonzeroBitCount }; return s }
+  private func with(_ o: Cells, _ f: (UInt64, UInt64) -> UInt64) -> Cells { var r = self; for i in 0..<v.count { r.v[i] = f(v[i], o.v[i]) }; return r }
+  static func & (a: Cells, b: Cells) -> Cells { a.with(b) { $0 & $1 } }
+  static func | (a: Cells, b: Cells) -> Cells { a.with(b) { $0 | $1 } }
+  static func - (a: Cells, b: Cells) -> Cells { a.with(b) { $0 & ~$1 } }
+  var spread: Cells {   // 连旁边一格
+    var a = self, r = self; let end: UInt64 = w % 64 == 0 ? ~0 : 1 << UInt64(w % 64) - 1
+    for i in 0..<v.count {
+      let j = i % k; a.v[i] = v[i] | v[i] << 1 | v[i] >> 1 | (j > 0 ? v[i - 1] >> 63 : 0) | (j < k - 1 ? v[i + 1] << 63 : 0)
+      if j == k - 1 { a.v[i] &= end }
+    }
+    for i in 0..<v.count { r.v[i] = a.v[i] | (i >= k ? a.v[i - k] : 0) | (i + k < v.count ? a.v[i + k] : 0) }
+    return r
+  }
+  func pieces(_ few: Int = 6) -> [Cells] {   // 连在一起的一块一块，碎屑不要
+    var left = self, r: [Cells] = []
+    while let i = left.v.firstIndex(where: { $0 != 0 }) {
+      var one = Cells(w, h), was = one; one.v[i] = left.v[i] & (0 &- left.v[i])
+      while one.v != was.v { was = one; one = was.spread & left }
+      left = left - one; if one.n >= few { r.append(one) }
+    }
+    return r
+  }
+  var inner: Cells {   // 不算贴着画面边的
+    var o = self; for y in 0..<h { for x in 0..<w where x < 2 || x > w - 3 || y < 2 || y > h - 3 { o.v[y * k + x >> 6] &= ~(1 << UInt64(x & 63)) } }
+    return o
+  }
+  var each: [(Int, Int)] { var o: [(Int, Int)] = []; for y in 0..<h { for x in 0..<w where v[y * k + x >> 6] >> UInt64(x & 63) & 1 == 1 { o.append((x, y)) } }; return o }
+  func plane(_ a: Int, _ b: Int) -> Plane { let q = Plane(w, h); for y in 0..<h { for x in 0..<w where v[y * k + x >> 6] >> UInt64(x & 63) & 1 == 1 { q.p[y * w + x] = 255 } }; return size(q, a, b) }
+}
+func grid(_ W: Int, _ H: Int) -> (Int, Int) { let k = min(W, H), row = { (n: Int) in (n * 60 / k + 3) / 4 * 4 }; return (row(W), row(H)) }   // 1080x1920 是 60x108 格，跟工作台一样
+final class Still {   // 镜头还没完的一格：遮罩压着放，另外留小小一份给整个镜头投票
+  let t: CMTime, W: Int, H: Int, gw: Int, gh: Int, picture: Plane, small_: [Plane], faces: [(Double, Double, Double)]
+  let person: Data, subject: Data?, people: (Data, Int, Int)?, heads: [(Head, Data, Data?)]
+  var wall: Plane?, near: Plane?, rim: Plane?, firm: Plane?, back: Plane?            // 拿掉的、它旁边、贴着人的一圈、一直是人的、主体漏掉一下的
+  var said: (Plane, Plane, Plane)! = nil, new: Plane! = nil, there: Plane! = nil, things: [(Cells, Bool)] = []
+  init(_ pb: CVPixelBuffer, _ f: Seen, _ t: CMTime) {
+    self.t = t; W = f.person.w; H = f.person.h; faces = f.faces; (gw, gh) = grid(W, H)
+    CVPixelBufferLockBaseAddress(pb, .readOnly); defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+    let s = CVPixelBufferGetBytesPerRow(pb), base = CVPixelBufferGetBaseAddress(pb)!
+    let look = { (x: Int, y: Int, u: Int, v: Int) -> Plane in let (m, n) = small(u, v); return photo(vImage_Buffer(data: base + y * s + x * 4, height: vImagePixelCount(v), width: vImagePixelCount(u), rowBytes: s), m / 2, n / 2) }
+    let c = look(0, 0, W, H); picture = c
+    small_ = [f.person, f.subject].compactMap { $0.map { size($0, c.w, c.h) } }
+    person = pack(f.person); subject = f.subject.map(pack); people = f.people.map { (pack($0), $0.w, $0.h) }
+    heads = f.heads.map { var x = $0; x.picture = look(x.x, x.y, x.w, x.h); let a = pack(x.person), b = x.subject.map(pack); x.person = nil; x.subject = nil; return (x, a, b) }
+  }
+  /* 照决定好的打开：不是他的拿掉，漏掉的补回 */
+  func open() -> Frame {
+    let read = { (z: Data, w: Int, h: Int) -> Plane in guard let a = plain(z, w, h) else { fail("遮罩读不回来") }; return a }
+    var p = read(person, W, H), s = subject.map { read($0, W, H) }
+    var hs = heads.map { (x, a, b) -> Head in var x = x; x.person = read(a, x.w, x.h); x.subject = b.map { read($0, x.w, x.h) }; return x }
+    if let q = wall, let n = near, let m = rim {
+      (p, s) = without(p, s, q, n, m)
+      for i in hs.indices { let part = hs[i].crop8(q, W, H); if part.white > 0 { (hs[i].person, hs[i].subject) = without(hs[i].person, hs[i].subject, part, hs[i].crop8(n, W, H), hs[i].crop8(m, W, H)) } }
+    }
+    let full = { (a: Plane) in size(soft(a, 1), self.W, self.H) }
+    if let q = firm { s = s.map { over(times(curve(p, T.clear), full(grow(q, 1))), $0) } }
+    if let q = back { s = s.map { over(full(q), $0) } }
+    return Frame(picture, p, s, hs, people.map { read($0.0, $0.1, $0.2) }, faces, t)
+  }
+  private func without(_ person: Plane, _ subject: Plane?, _ wall: Plane, _ near: Plane, _ rim: Plane) -> (Plane, Plane?) {   // 「人」也被骗的东西旁边，只留它完全没有疑问的
+    var p = person, s = subject; let full = { (a: Plane) in size(soft(a, 1), person.w, person.h) }
+    let fooled = shrink(least(curve(size(p, wall.w, wall.h), T.faint), wall), 1)
+    if fooled.white > 0 {
+      let beside = full(least(near, grow(fooled, 5))), sure = curve(p, T.steep)
+      p = mix(sure, p, beside); s = s.map { mix(least(sure, $0), $0, beside) }
+    }
+    let own = times(curve(p, T.own), curve(size(rim, person.w, person.h), T.rim)), left = over(own, curve(full(wall), T.cut))
+    return (times(p, left), s.map { times($0, left) })
+  }
+}
+final class Frame {
+  var person: Plane, subject: Plane?, heads: [Head], people: Plane?, hair: [Plane]?, shown: [Plane]?, picture: Plane?, little: Plane?, done: Answer? = nil, low: [Plane?] = []
+  let t: CMTime, gw: Int, gh: Int, chin: Int, faces: [(Double, Double, Double)]
+  var on: Cells, solid: Cells, extra: Cells, only: Cells, sure: Cells, both: Cells, gap: Cells, kept: Cells   // 有人的、很实的、只有主体说有的、只有人说有的、其中很肯定的、两份都肯定的、画面证实的空隙、决定照人补的
+  init(_ c: Plane, _ person: Plane, _ subject: Plane?, _ heads: [Head], _ people: Plane?, _ faces: [(Double, Double, Double)], _ t: CMTime) {
+    self.t = t; self.person = person; self.subject = subject; self.people = people; self.faces = faces; picture = c
+    self.heads = heads.map { var x = $0; let (u, v) = small(x.w, x.h); x.little = size(x.person, u, v); return x }
+    let W = person.w, H = person.h, k = min(W, H), (w, h) = small(W, H), (a, b) = grid(W, H)
+    gw = a; gh = b
+    let g = Double(w) / Double(W)
+    hair = faces.isEmpty ? nil : beside(faces.map { ($0.0 * g, $0.1 * g, $0.2 * g) }, w, h)
+    chin = faces.first.map { max(0, min(b, Int(($0.1 + 0.5 * $0.2) * 60 / Double(k)))) } ?? 0
+    let p = size(person, w, h), none = Cells(a, b); little = p; var some = curve(p, T.half), full = curve(p, T.sure)
+    extra = none; only = none; sure = none; both = none; gap = none; kept = none; shown = nil
+    if let q = subject {
+      let s = size(q, w, h), whole = curve(s, T.half), beyond = curve(grow(whole, 2), T.not), z = proven(c, person, q)
+      extra = Cells(times(whole, curve(grow(some, 4), T.not)), a, b)
+      only = Cells(times(curve(p, T.faint), beyond), a, b); sure = Cells(times(full, beyond), a, b)
+      both = Cells(least(full, curve(s, T.sure)), a, b)
+      gap = Cells(curve(times(times(z[0], whole), curve(p, T.not)), T.half), a, b); shown = z
+      some = over(some, whole); full = over(full, whole)
+    }
+    on = Cells(some, a, b); solid = Cells(full, a, b)
+  }
+  func below(_ c: Cells) -> Bool { 2 * c.from(chin) >= c.n }   // 在下巴以下。头旁边站着的可能是另一个人
+  func same(_ o: Frame, _ by: UInt8 = 6) -> Cells { Cells(moved(picture!, o.picture!), gw, gh) { $0 < by } }   // 画面跟那一格一样的地方
+}
+/* 最后多看一眼，照看片的人那样看。记两样，连同是第几格、盖到哪些小格：眼睛那么大的一块忽然不见或冒出来、而画面那里根本没变；
+   镜头在动、没得投票的时候，人旁边一大块东西忽然不见或冒出来。碍不碍事要看字在哪里，这里还不知道 */
+final class Doubt {
+  var rows: [(Int, Int, Cells)] = [], at = 0, times: [Double] = []; private var last: (Plane, Plane, Cells, Cells)? = nil
+  func see(_ fresh: Bool, _ picture: Plane, _ answer: Plane, _ beside: Cells?, _ t: Double = 0) {
+    let now = size(answer, picture.w, picture.h), (gw, gh) = grid(answer.w, answer.h), none = Cells(gw, gh), here = beside == nil ? none : Cells(now, gw, gh)
+    if let (old, before, there, other) = last, !fresh {
+      let still = curve(soft(apart(old, picture), 1), T.still)
+      for (a, b) in [(before, now), (now, before)] { for p in Cells(curve(least(less(a, b), still), T.jumped), gw, gh).pieces(12) { rows.append((at, 0, p)) } }
+      if let q = beside { for (a, b) in [(q & here, there), (other & there, here)] { for p in (a - b.spread.spread.spread).pieces(30) { rows.append((at, 1, p)) } } }   // 手上的东西会跟着移一点
+    }
+    last = (picture, now, here, beside ?? none); at += 1; times.append(t)
+  }
+  /* 字和它的影子在的地方，人像一定要对；别的地方底下就是同一个画面，看不出来 */
+  static func bad(_ rows: [(Int, Int, Cells)], _ area: Cells, _ frames: Int) -> Bool {
+    var flashes = 0, near: [(Int, Int, Int)] = []
+    for (n, kind, cells) in rows {
+      let c = (cells & area).each
+      if c.count < (kind == 1 ? 30 : 12) { continue }
+      let x = c.reduce(0) { $0 + $1.0 } / c.count, y = c.reduce(0) { $0 + $1.1 } / c.count
+      if near.contains(where: { n - $0.0 <= 6 && max(abs(x - $0.1), abs(y - $0.2)) <= 14 }) { continue }   // 变回来的那一下算同一次；一直闪个不停的，过了六格再算一次
+      flashes += 1; near.append((n, x, y))
+    }
+    return flashes > 1 + frames / 90
+  }
+}
+/* 人旁边的东西算不算他的，整个镜头只决定一次。椅子、扶手、灯，两份遮罩都会有几格算进来、有几格不算；可是它们不会动：
+   从整个镜头平均挑十六格，每个地方只让画面一样的那几格投票。大部分时间是人的就一直是；不是的就一直不是，除非主体一直都有、
+   而且人就围在它旁边（腿上的电脑）。手和手上的东西会动，那里每一格自己说了算。镜头自己在动就不投票：画面里没有一个地方是不动的 */
+final class Shot {
+  let most = 240, votes = 16, few = 10
+  var f: [Still] = [], said: [(Cells, Bool)] = [], open = 0; let near = Near()
+  var doubt: Doubt? { get { near.doubt } set { near.doubt = newValue } }
+  func add(_ s: Still) { f.append(s) }
+  /* 一格一格来：上一格拿走了才合下一格，记忆体不会堆着 */
+  func ready(_ last: Bool) -> AnyIterator<(Answer, CMTime)> { AnyIterator { autoreleasepool { self.one(last) } } }
+  private func one(_ last: Bool) -> (Answer, CMTime)? {
+    while true {
+      if let x = near.one(last && f.isEmpty) { return x }
+      if open == 0 {
+        guard !f.isEmpty && (last || f.count >= most) else { return nil }
+        let rows = Array(f.prefix(most)), moving = !(rows.count >= few && rows.allSatisfy { $0.small_.count > 1 } && vote(rows))
+        if near.wide == nil { near.wide = wide(rows); near.moving = moving }
+        open = last && rows.count == f.count ? rows.count : most / 2
+      }
+      near.add(f.removeFirst().open()); open -= 1
+    }
+  }
+  /* 宽还是紧，整个镜头只用一种，椅子才不会忽有忽无。看投完票剩下的 */
+  func wide(_ rows: [Still]) -> Bool {
+    let left = { (s: Still, a: Plane) in curve(s.wall.map { least(a, curve($0, T.not)) } ?? a, T.half).white }
+    let people = rows.map { left($0, $0.small_[0]) }, subjects = rows.map { $0.small_.count > 1 ? left($0, $0.small_[1]) : 0 }
+    let mid = { (v: [Int]) in Double(v.sorted()[v.count / 2]) }, body = max(1, mid(people)), jump = zip(subjects, subjects.dropFirst()).map { abs($0 - $1) }.max() ?? 0
+    return mid(zip(people, subjects).map { $1 - $0 }) <= 0.9 * body && Double(jump) <= 0.15 * body && Double(subjects.max()!) <= 0.8 * Double(rows[0].picture.w * rows[0].picture.h)
+  }
+  private func bare(_ s: Still) -> Plane { shrink(curve(over(s.small_[0], s.small_[1]), T.bare), 1) }   // 两份都说没有人的地方
+  func still(_ rows: [Still], _ at: [Int]) -> Bool {   // 镜头有没有动：两格都是墙的地方一不一样
+    let first = rows[at[at.count / 2]], here = bare(first); var good = 0
+    for k in at {
+      let both = least(here, bare(rows[k])), same = least(both, curve(moved(first.picture, rows[k].picture), T.alike))
+      if Double(same.white) >= 0.9 * Double(max(400, both.white)) { good += 1 }
+    }
+    return Double(good) >= 0.9 * Double(at.count)
+  }
+  func vote(_ rows: [Still]) -> Bool {
+    let n = rows.count, count = min(n, votes), at = (0..<count).map { $0 * (n - 1) / (count - 1) }
+    if !still(rows, at) { return false }
+    let voice = 255 / count, once = (0..<256).map { UInt8($0 > 0 ? voice : 0) }, part = (0..<256).map { UInt8(($0 * voice + 127) / 255) }
+    let none = Plane(rows[0].picture.w, rows[0].picture.h)
+    let jury = at.map { (reach(rows[$0].picture), curve(rows[$0].small_[0], part), curve(rows[$0].small_[1], part)) }, empty = at.map { bare(rows[$0]) }
+    let behind = bareWall(at.map { rows[$0].picture }, empty); var known = none
+    for a in empty { known = over(known, curve(a, once), none) }
+    let twice = T.least(1.5 * Double(voice) / 255), many = T.least(0.35 * Double(voice) * Double(count) / 255); known = curve(known, twice)
+    for s in rows {
+      var seen = none, person = none, subject = none
+      for (r, a, b) in jury {
+        let same = curve(shrink(curve(moved(s.picture, r), T.alike), 1), once)
+        seen = over(seen, same, none); person = over(person, least(same, a), none); subject = over(subject, least(same, b), none)
+      }
+      person = share(person, seen); subject = share(subject, seen)
+      let far = apart(s.picture, behind), off = soft(far, 1)
+      // 会动的手旁边，画面一样的没有几格。那里也认：画面就是那面空的墙
+      let wall = least(least(known, curve(off, T.equal)), least(curve(person, T.under(0.25)), curve(seen, twice)))
+      s.said = (person, subject, over(curve(seen, many), wall)); s.new = curve(off, T.other); s.there = curve(far, T.other); s.things = things(s)
+    }
+    for k in at { said += rows[k].things }
+    for s in rows { settle(s); s.said = nil; s.new = nil; s.there = nil }
+    for s in rows { s.things = [] }
+    return true
+  }
+  /* 大部分时间是人的，和不是人的。只看有足够几格能说话的地方 */
+  func parts(_ s: Still) -> (Plane, Plane) {
+    let (person, subject, seen) = s.said, half = least(curve(person, T.least(0.3)), curve(subject, T.least(0.9)))
+    let body = least(seen, over(curve(person, T.least(0.5)), grow(shrink(half, 1), 1)))
+    return (body, least(seen, curve(body, T.not)))
+  }
+  /* 主体多出来的一块一块，和它是不是他的：主体一直都有，而且人围住它三分之二，或「人」自己也看到一点 */
+  func things(_ s: Still) -> [(Cells, Bool)] {
+    let (person, subject, _) = s.said, (body, rest) = parts(s), cells = { (a: Plane) in Cells(a, s.gw, s.gh) }
+    let now = curve(over(s.small_[0], s.small_[1]), T.faint), always = cells(least(rest, curve(subject, T.least(0.8)))), some = cells(least(rest, curve(person, T.least(0.15))))
+    let about = cells(over(least(now, curve(rest, T.not)), body)).spread
+    return cells(least(rest, curve(subject, T.least(0.3)))).pieces().map { p in
+      let ring = (p.spread - p).inner
+      return (p, (3 * (ring & about).n >= 2 * ring.n || 2 * (p & some).n >= p.n) && 2 * (p & always).n >= p.n)
+    }
+  }
+  /* 这一格拿掉什么、补回什么 */
+  func settle(_ s: Still) {
+    let (person, subject, seen) = s.said, p = s.small_[0], q = s.small_[1]; var (body, rest) = parts(s)
+    let no = { (a: Plane) in curve(a, T.not) }, cells = { (a: Plane) in Cells(a, s.gw, s.gh) }, plane = { (a: Cells) in curve(a.spread.plane(p.w, p.h), T.half) }
+    var keep = Cells(s.gw, s.gh), drop = keep
+    for (piece, _) in s.things {
+      let votes = said.filter { 2 * (piece & $0.0).n >= piece.n }, yes = votes.filter { $0.1 }.count
+      if 2 * yes > votes.count { keep = keep | piece } else { drop = drop | piece }
+    }
+    if keep.any { let k = plane(keep); body = over(body, k); rest = least(rest, no(k)) }
+    // 不是他的，每一格都拿掉。只有几格才多出来的，拿掉那几格；头发的毛边每一格都是半个人，不碰
+    let odd = over(least(curve(p, T.faint), curve(less(p, person), T.least(0.25))), curve(less(q, subject), T.least(0.3)))
+    var out = least(rest, drop.any ? over(plane(drop), odd) : odd)
+    // 自己一个、那里从来没有过、两份都肯定：外面伸进来的手
+    let lone = cells(least(least(curve(p, T.sure), curve(q, T.sure)), least(out, curve(subject, T.under(0.2)))))
+    if lone.any {
+      let about = cells(over(least(curve(over(p, q), T.faint), no(rest)), s.said.0.n > 0 ? parts(s).0 : body)); var apart = Cells(s.gw, s.gh)
+      for piece in cells(out).pieces(1) where 2 * (piece & lone).n >= piece.n && !(piece.spread.spread & about).any { apart = apart | piece }
+      if apart.any { out = least(out, no(plane(apart))) }
+    }
+    // 两份都肯定、几乎从来没有过、画面又不是墙：伸到前面的手
+    var hand = least(least(curve(p, T.sure), curve(q, T.sure)), s.new)
+    hand = least(hand, no(least(seen, curve(over(person, subject), T.least(0.2))))); hand = no(grow(shrink(hand, 1), 1))
+    out = least(out, hand)
+    // 比三点还细的是边。一样东西旁边和里面剩下的，也是它的
+    out = grow(shrink(out, 1), 1)
+    out = over(least(grow(out, 2), rest), least(shrink(grow(out, 3), 3), no(body)))
+    // 只有「人」看到、又一直不怎么相信的小东西：地板的反光
+    let none = least(curve(subject, T.under(0.2)), hand), few = least(least(seen, none), least(curve(p, T.faint), curve(person, T.under(0.9))))
+    let always = cells(curve(person, T.least(0.9))), there = cells(s.there)   // 沿着人的边、画面又不是墙的，是腿的边，不是反光
+    let bits = cells(few).pieces(2).filter { b in let ring = (b.spread - b).inner; return b.n < 20 && !(4 * (ring & always).n >= ring.n && 2 * (b & there).n >= b.n) }
+    let glint = bits.isEmpty ? nil : least(plane(bits.reduce(Cells(s.gw, s.gh)) { $0 | $1 }), none)
+    if let g = glint { out = over(g, out) }
+    // 一直是人的，这一格也是，形状照细的那份；主体忽然漏掉一下的，补满
+    let firm = least(least(seen, grow(shrink(curve(person, T.least(0.8)), 1), 1)), curve(q, T.under(0.9)))
+    let back = least(least(seen, least(curve(less(subject, q), T.least(0.3)), curve(subject, T.least(0.8)))), body)
+    let any = out.white > 0
+    s.wall = any ? out : nil; s.near = any ? least(grow(out, 3), no(body)) : nil; s.rim = nil
+    if any {   // 小图一格八点，照它切会啃到人的边。贴着人的那一圈由「人」那份来画；它自己也被那样东西骗了、或画面根本就是墙的地方不算
+      let here = curve(p, T.faint), fooled = grow(shrink(least(here, out), 1), 2), ring = least(grow(least(here, no(out)), 1), grow(out, 1))
+      s.rim = least(least(ring, no(glint.map { over(fooled, $0) } ?? fooled)), s.there)
+    }
+    s.firm = firm.white > 0 ? firm : nil; s.back = back.white > 0 ? back : nil
+  }
+}
+final class Near {   // 一个镜头里连续的格子
+  static let none = Plane(1, 1)
+  let ahead = 5, later = 3
+  var f: [Frame] = [], next = 0, wide: Bool? = nil, moving = false, doubt: Doubt? = nil
+  func add(_ s: Frame) { f.append(s) }
+  func one(_ last: Bool) -> (Answer, CMTime)? {   // 后面几格都看到了，才答这一格
+    guard next + (last ? 0 : ahead + later) < f.count else { return nil }
+    let i = next
+    answer(i)
+    if i > 0 && i < f.count - 1 { flash(i) }
+    if i > 0 { for k in f[i - 1].low.indices { _ = low(i - 1, k) }; f[i - 1].done = nil }
+    if i > 1 { f[i - 2].low = [] }
+    if i > ahead { f[i - ahead].picture = nil; f[i - ahead].heads = []; f[i - ahead].little = nil }
+    next += 1
+    doubt?.see(i == 0, f[i].picture!, f[i].done!.masks[0], moving ? f[i].extra : nil, f[i].t.seconds)
+    return (f[i].done!, f[i].t)
+  }
+  func low(_ i: Int, _ k: Int) -> Plane {   // 答案缩小成四分之一，只缩一次
+    let s = f[i], q = min(k, s.low.count - 1)
+    if let a = s.low[q] { return a }
+    let a = s.done!.masks[q], (w, h) = small(a), o = size(a, w, h)
+    s.low[q] = o; return o
+  }
+  func answer(_ i: Int) {
+    let s = f[i]
+    if s.done != nil { return }
+    steady(i)
+    for k in s.heads.indices { s.heads[k].odd = odd(i, s.heads[k]) }
+    let a = mattes(s.person, s.subject, s.heads, s.people, s.shown, s.hair, gap(i), wide ?? true)
+    s.done = a; s.low = [Plane?](repeating: nil, count: a.masks.count)
+    if i > 0 { held(i); f[i - 1].person = Near.none; f[i - 1].subject = nil }
+    for k in s.heads.indices { s.heads[k].person = nil; s.heads[k].subject = nil; s.heads[k].odd = nil }   // 后面几格还要看小的那份
+    s.people = nil; s.hair = nil; s.shown = nil
+  }
+  /* 近看的「人」有、近看的主体没有的地方，和其中哪些其实是他的。耳朵后面墙上的字、头发上面的暗墙：近看的「人」自己拿不定，就是这一格，或画面没变的旁边几格。
+     路过的人：整张的「人」前后有几格拿不定。漏掉的耳朵、手指，它们一直都肯定 */
+  func odd(_ i: Int, _ x: Head) -> (Plane, Plane?)? {
+    guard let q = x.subject, let mine = x.little else { return nil }
+    let s = f[i], W = s.person.w, H = s.person.h, w = mine.w, h = mine.h, none = Plane(w, h), whole = x.crop(s.person), subject = s.subject.map { curve(x.crop($0), T.certain) } ?? none
+    var odd = least(curve(mine, T.faint), curve(curve(size(q, w, h), T.faint), T.not))
+    odd = grow(shrink(least(odd, grow(over(curve(whole, T.faint), subject), 3)), 1), 1)
+    if odd.white == 0 { return nil }
+    var lost = least(least(curve(whole, T.firm), over(curve(mine, T.certain), subject)), grow(odd, 3))
+    if lost.white > 0 {
+      var seen = curve(none, T.voice), doubts = curve(mine, T.doubt), vague = none
+      for j in max(0, i - ahead)..<min(f.count, i + ahead + 1) where j != i {
+        if let there = x.along(f[j].little!, W, H, s.faces, f[j].faces) { vague = over(vague, curve(grow(shrink(curve(there, T.waver), 3), 3), T.once), none) }   // 边不算拿不定
+        for o in f[j].heads where o.x == x.x && o.y == x.y && o.w == x.w {
+          let still = curve(size(curve(soft(apart(x.picture!, o.picture!), 1), T.still), w, h), T.once)
+          seen = over(seen, still, none); doubts = over(doubts, least(still, curve(o.little!, T.doubt)), none)
+        }
+      }
+      lost = least(lost, over(curve(share(doubts, seen), T.under(0.3)), curve(seen, T.alone)))
+      lost = least(lost, curve(vague, T.few))
+      let most = share(soft(least(lost, odd), 9), soft(odd, 9))   // 碎屑不算
+      lost = grow(shrink(least(lost, curve(most, T.least(0.6))), 1), 6)
+    }
+    return (grow(odd, 2), lost.white > 0 ? shrink(lost, 4) : nil)
+  }
+  /* 从这块往前后走，一格一格还连得上几格 */
+  func run(_ i: Int, _ p: Cells, _ step: (Int, Cells) -> Cells?) -> Int {
+    var n = 1
+    for d in [1, -1] {
+      var now = p
+      for k in 1...ahead {
+        let j = i + d * k
+        guard j >= 0, j < f.count, let q = step(j, now) else { break }
+        now = q; n += 1
+      }
+    }
+    return n
+  }
+  var long: Int { min(ahead, f.count - 1) }
+  func stays(_ i: Int, _ p: Cells) -> Int {   // 这块东西前后连续在几格里
+    let most = 0.4 * Double(p.n)
+    return run(i, p) { j, now in let q = self.f[j].on & now.spread; return Double(q.n) < most ? nil : q }
+  }
+  func gap(_ i: Int) -> Plane? {   // 画面证实的空隙，要在那里一阵子才算。两份自己都看到空隙的那一格也算，只要画面没变
+    let s = f[i]; var there = Cells(s.gw, s.gh), same: [Int: Cells] = [:]
+    for p in s.gap.pieces(1) {
+      let few = 0.4 * Double(p.n); var most = p.n
+      let n = run(i, p) { j, now in
+        let g = self.f[j]; var q = g.gap & now.spread; most = max(most, q.n)
+        if Double(q.n) < few {
+          let c = same[j] ?? s.same(g); same[j] = c
+          q = q | ((p - g.on) & c)
+        }
+        return Double(q.n) < few ? nil : q
+      }
+      if n > long && most > 2 { there = there | p }
+    }
+    if !there.any { return nil }
+    let (w, h) = small(s.person); return there.spread.plane(w, h)
+  }
+  /* 前臂后面的大腿，主体会一直漏掉，「人」看得到形状但只有一半把握：有一格很肯定就够，之后一直算到它不在为止 */
+  func beyond(_ i: Int, _ p: Cells) -> Bool {
+    let n = Double(p.n)
+    if !f[i].below(p) { return false }
+    if i > 0 && Double((f[i - 1].kept.spread & p).n) >= 0.4 * n { return true }
+    var sure = (f[i].sure & p).n
+    let m = run(i, p) { j, now in
+      let g = self.f[j], wide = now.spread, q = (g.on & wide) | (g.only & wide)
+      if Double(q.n) < 0.4 * n { return nil }
+      sure = max(sure, (g.sure & q.spread).n); return q
+    }
+    return m > long && Double(sure) >= 0.5 * n
+  }
+  func held(_ i: Int) {   // 前两格都有、画面没变、细的那份也肯定是人：不能因为另一份漏了就不见。只补一整块，不补碎屑
+    let s = f[i]; var sure: Plane? = nil, same: Cells? = nil
+    for k in s.done!.masks.indices {
+      let both = least(low(i - 1, k), low(max(0, i - 2), k)), odd = curve(least(shrink(both, 1), curve(low(i, k), T.not)), T.much)
+      if odd.white < 24 { continue }
+      let a = sure ?? curve(size(s.person, both.w, both.h), T.sure), c = same ?? s.same(f[i - 1]); sure = a; same = c
+      var there = Cells(s.gw, s.gh)
+      for p in Cells(times(odd, a), s.gw, s.gh).pieces(1) where s.below(p) && Double((p & c).n) >= 0.8 * Double(p.n) { there = there | p }
+      if !there.any { continue }
+      let add = times(curve(there.spread.plane(both.w, both.h), T.much), least(both, grow(a, 1))), now = s.done!.masks[k]
+      s.done!.masks[k] = over(size(soft(add, 1), now.w, now.h), now); s.low[k] = nil
+    }
+  }
+  /* 前一格和后面三格里的一格都说有（或都说没有），中间不一样：照前后，不然手上破一个洞、暗桌子被当成人，都会闪一下。
+     留 12 点给会动的边；画面自己也变了（手划过去）就不碰 */
+  func flash(_ i: Int) {
+    let s = f[i], no = { (a: Plane) in curve(a, T.not) }; var known: [Int: Cells] = [:]
+    let same = { (j: Int, by: UInt8) -> Cells in let key = j * 256 + Int(by), c = known[key] ?? s.same(self.f[j], by); known[key] = c; return c }
+    for k in s.done!.masks.indices {
+      for (hole, by) in [(true, UInt8(16)), (false, UInt8(6))] {
+        let look = { (j: Int) in hole ? self.low(j, k) : no(self.low(j, k)) }
+        let b = look(i - 1), n = no(look(i)); var patch: Plane? = nil
+        if curve(least(shrink(b, 3), n), T.much).white < 24 { continue }
+        for j in i + 1..<min(f.count, i + 1 + later) {
+          answer(j)
+          let both = least(b, look(j)); var odd = curve(least(shrink(both, 3), n), T.much)
+          if odd.white < 24 { continue }
+          let still = (same(i - 1, by) & same(j, by)) - (hole ? s.gap : s.both)   // 发丝中间的墙不是洞；两份都肯定的人不是闪
+          var there = Cells(s.gw, s.gh)
+          for p in Cells(odd, s.gw, s.gh).pieces(2) where Double((p & still).n) >= 0.7 * Double(p.n) { there = there | p.spread }
+          if !there.any { continue }
+          odd = least(grow(curve(times(odd, there.plane(b.w, b.h)), T.much), 5), both)   // 补到、拿到软边为止，不留细线
+          patch = patch.map { over(odd, $0) } ?? odd
+        }
+        if let q = patch {
+          let now = s.done!.masks[k], z = size(soft(q, 1), now.w, now.h)
+          s.done!.masks[k] = hole ? over(z, now) : times(now, no(z)); s.low[k] = nil
+        }
+      }
+    }
+  }
+  func steady(_ i: Int) {
+    let s = f[i], W = s.person.w, H = s.person.h; var flash = Cells(s.gw, s.gh), lost = flash
+    for p in s.extra.pieces() where stays(i, p) <= long { flash = flash | p }
+    if flash.any, let q = s.subject { s.subject = times(q, curve(flash.spread.plane(W, H), T.not)); s.extra = s.extra - flash }
+    for p in s.only.pieces() where beyond(i, p) { s.kept = s.kept | p }
+    if s.kept.any, let q = s.subject { s.subject = over(times(curve(s.person, T.clear), s.kept.spread.spread.plane(W, H)), q) }
+    if i == 0 { return }
+    let b = f[i - 1], gone = b.solid - s.solid.spread
+    if gone.any {   // 上一格有、这一格没有、下面几格又有，而画面在那里根本没变：是漏掉，补回来
+      let same = s.same(b)
+      for p in gone.pieces() {
+        let n = Double(p.n)
+        if Double((p & same).n) >= 0.8 * n, (i + 1..<min(f.count, i + 4)).contains(where: { Double((f[$0].solid & p).n) >= 0.6 * n }) { lost = lost | p }
+      }
+    }
+    if lost.any {
+      let there = lost.spread.plane(W, H)
+      s.person = over(times(b.person, there), s.person)
+      if let q = s.subject, let r = b.subject { s.subject = over(times(r, there), q) }
+      s.on = s.on | lost; s.solid = s.solid | lost; s.extra = s.extra | (lost & b.extra)
+    }
+  }
+}
+struct Take {   // 最后多看一眼记下来的，跟人像一起存：第几格、哪一种、盖到哪些小格
+  static func pack(_ rows: [(Int, Int, Cells)]) -> Data {
+    var d = Data("look".utf8)
+    for (n, kind, c) in rows.prefix(4000) { d.append(contentsOf: [24, 16, 8, 0].map { UInt8(n >> $0 & 255) } + [UInt8(kind)]); d.append(bits(c)) }
+    return small(d)
+  }
+  static func read(_ z: Data, _ w: Int, _ h: Int) -> [(Int, Int, Cells)]? {
+    let size = 5 + bits(Cells(w, h)).count
+    guard let d = large(z), d.prefix(4) == Data("look".utf8), (d.count - 4) % size == 0 else { return nil }
+    return stride(from: d.startIndex + 4, to: d.endIndex, by: size).map { i in (d[i..<i + 4].reduce(0) { $0 << 8 | Int($1) }, Int(d[i + 4]), cells(d[i + 5..<i + size], w, h)) }
+  }
+  static func bits(_ c: Cells) -> Data { c.v.withUnsafeBytes { Data($0) } }
+  static func cells(_ d: Data, _ w: Int, _ h: Int) -> Cells {
+    var c = Cells(w, h); if d.count == c.v.count * 8 { _ = c.v.withUnsafeMutableBytes { d.copyBytes(to: $0) } }
+    return c
+  }
+  static func small(_ d: Data) -> Data { guard let z = try? (d as NSData).compressed(using: .zlib) else { fail("遮罩存不下") }; return Data(referencing: z) }
+  static func large(_ z: Data) -> Data? { (try? (z as NSData).decompressed(using: .zlib)).map { Data(referencing: $0) } }
+}
+/* 算过的人像存起来，下次同一段画面直接用。认的是那一段每一格画面本身，连同大小、格数、细或快、算法和系统的版本，差一个点就当没算过。
+   档案：开头 8 个字、指纹 32、每一格（长度 4 ＋ 压缩过的遮罩）、最后多看一眼记下来的（一样写法）、整个档的校验 32。写完才换成正式名字，读的时候整个档对过才用；写不进去就算了，不影响出片 */
+let MARK = Data("LGMATTE1".utf8)
+final class Kept {
+  let d: Data; var at = 40, note = Data()
+  init?(_ f: URL, _ key: Data, _ n: Int) {
+    guard let x = try? Data(contentsOf: f, options: .alwaysMapped), x.count >= 72, x.prefix(40) == MARK + key, Data(SHA256.hash(data: x.prefix(x.count - 32))) == x.suffix(32) else { return nil }
+    d = x
+    for _ in 0..<n { if next() == nil { return nil } }
+    guard let z = next(), at == x.count - 32 else { return nil }
+    note = z; at = 40
+  }
+  func next() -> Data? {
+    guard at + 4 <= d.count - 32 else { return nil }
+    let k = d[at..<at + 4].reduce(0) { $0 << 8 | Int($1) }
+    guard k > 0, at + 4 + k <= d.count - 32 else { return nil }
+    defer { at += 4 + k }
+    return d.subdata(in: at + 4..<at + 4 + k)
+  }
+}
+final class Keep {
+  let to: URL, part: URL; var f: FileHandle?, sum = SHA256(), left: Int, room = 300_000_000
+  init(_ to: URL, _ key: Data, _ n: Int) {
+    let dir = to.deletingLastPathComponent(); left = n + 1
+    self.to = to; part = dir.appendingPathComponent("." + UUID().uuidString + ".part")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let free = (try? FileManager.default.attributesOfFileSystem(forPath: dir.path))?[.systemFreeSize] as? NSNumber
+    if (free?.int64Value ?? 0) > 1_300_000_000, FileManager.default.createFile(atPath: part.path, contents: nil) { f = try? FileHandle(forWritingTo: part) }
+    add(MARK + key)
+  }
+  private func add(_ x: Data) {
+    guard let h = f else { return }
+    room -= x.count
+    do { if room < 0 { throw CocoaError(.fileWriteOutOfSpace) }; try h.write(contentsOf: x); sum.update(data: x) } catch { drop() }
+  }
+  func frame(_ z: Data) { let k = UInt32(z.count); add(Data([UInt8(k >> 24), UInt8(k >> 16 & 255), UInt8(k >> 8 & 255), UInt8(k & 255)])); add(z); left -= 1 }
+  func close() {
+    guard let h = f, left == 0 else { drop(); return }
+    do { try h.write(contentsOf: Data(sum.finalize())); try h.synchronize(); try h.close(); f = nil; if rename(part.path, to.path) != 0 { drop() } } catch { drop() }
+  }
+  func drop() { try? f?.close(); f = nil; try? FileManager.default.removeItem(at: part) }
+}
+struct Seen { let person: Plane, subject: Plane?, heads: [Head], people: Plane?, faces: [(Double, Double, Double)] }
+final class Eye {   // 苹果的几种识别；第一格先量速度，太慢或出错就换图形处理器，再不行才用轻的那一档
+  let fine: Bool, slow: Double
+  var level = VNGeneratePersonSegmentationRequest.QualityLevel.balanced, gpuP = false, gpuS = false, thing = false, closer = false, set = false, took = 0.0
+  var whole: VNGeneratePersonSegmentationRequest!, near: VNGeneratePersonSegmentationRequest!, heads: [Head] = [], known: [(Double, Double, Double)] = []
+  init(fine: Bool) { self.fine = fine; slow = fine ? 0.45 : 0.12 }
+  var how: String { (level == .accurate ? "细" : "快") + (gpuP ? "·图形处理器" : "") + (thing ? "＋主体" : "") + (closer ? "＋近看头" : "") }
+  func gpu(_ r: VNRequest) {
+    #if compiler(>=5.9)
+    if #available(macOS 14.0, *) { for (s, ds) in (try? r.supportedComputeStageDevices) ?? [:] { for d in ds { if case .gpu = d { r.setComputeDevice(d, for: s) } } } }
+    #endif
+  }
+  func human(_ q: VNGeneratePersonSegmentationRequest.QualityLevel, _ g: Bool) -> VNGeneratePersonSegmentationRequest {
+    let r = VNGeneratePersonSegmentationRequest(); r.qualityLevel = q; r.outputPixelFormat = kCVPixelFormatType_OneComponent8
+    if g { gpu(r) }
+    return r
+  }
+  func able(_ h: VNImageRequestHandler, _ limit: Double?, _ make: (Bool) -> VNRequest) -> Bool? {   // 第一次要载入，后面三次里最快的才是真的速度（电脑刚好很忙的那一下不算数）。答案：要不要换到图形处理器
+    for g in [false, true] {
+      let r = make(g)
+      guard (try? h.perform([r])) != nil else { continue }
+      var d = Double.infinity
+      for _ in 0..<3 where d > 0.1 { let t = Date(); if (try? h.perform([r])) == nil { d = .infinity; break }; d = min(d, Date().timeIntervalSince(t)) }
+      if d < (limit ?? .infinity) { took = d; return g }
+    }
+    return nil
+  }
+  func settle(_ h: VNImageRequestHandler) -> Bool {
+    let ways: [(VNGeneratePersonSegmentationRequest.QualityLevel, Double?)] = fine ? [(.accurate, slow), (.balanced, slow), (.balanced, nil)] : [(.balanced, nil)]
+    set = false
+    for (q, l) in ways { if let g = able(h, l, { human(q, $0) }) { level = q; gpuP = g; set = true; break } }
+    if !set { return false }
+    let a = took; thing = false; closer = false
+    #if compiler(>=5.9)
+    if #available(macOS 14.0, *), let g = able(h, slow, { let r = VNGenerateForegroundInstanceMaskRequest(); if $0 { self.gpu(r) }; return r }) { gpuS = g; thing = true; closer = fine && a + took <= slow / 2 }
+    #endif
+    return true
+  }
+  func reset() { whole = human(level, gpuP); near = human(level, gpuP); heads = []; known = [] }
+  func read(_ m: CVPixelBuffer, _ f: (vImage_Buffer) -> Plane) -> Plane {
+    CVPixelBufferLockBaseAddress(m, .readOnly); defer { CVPixelBufferUnlockBaseAddress(m, .readOnly) }
+    return f(vImage_Buffer(data: CVPixelBufferGetBaseAddress(m)!, height: vImagePixelCount(CVPixelBufferGetHeight(m)), width: vImagePixelCount(CVPixelBufferGetWidth(m)), rowBytes: CVPixelBufferGetBytesPerRow(m)))
+  }
+  func things(_ h: VNImageRequestHandler, _ person: Plane) -> Plane? {   // 画面里显眼的东西当中，真的是人的那几个
+    #if compiler(>=5.9)
+    if #available(macOS 14.0, *) {
+      let r = VNGenerateForegroundInstanceMaskRequest(); if gpuS { gpu(r) }
+      guard (try? h.perform([r])) != nil else { return nil }
+      guard let ob = r.results?.first else { return Plane(person.w, person.h) }
+      let ids = read(ob.instanceMask) { b in let o = Plane(Int(b.width), Int(b.height)); for y in 0..<o.h { memcpy(o.p + y * o.w, b.data + y * b.rowBytes, o.w) }; return o }
+      let mark = size(person, ids.w, ids.h)
+      var a = [Int](repeating: 0, count: 256), b = a
+      for i in 0..<(ids.w * ids.h) { if mark.p[i] > 127 { a[Int(ids.p[i])] += 1 } else { b[Int(ids.p[i])] += 1 } }
+      let keep = ob.allInstances.filteredIndexSet { $0 > 0 && $0 < 256 && a[$0] > 0 && a[$0] * 5 >= a[$0] + b[$0] }
+      if keep.isEmpty { return Plane(person.w, person.h) }
+      guard let m = try? ob.generateScaledMaskForImage(forInstances: keep, from: h), CVPixelBufferGetPixelFormatType(m) == kCVPixelFormatType_OneComponent32Float else { return nil }
+      let e = read(m) { b in var x = b; return made(Int(b.width), Int(b.height)) { vImageConvert_PlanarFtoPlanar8(&x, &$0, 1, 0, FL) } }
+      return e.w == person.w && e.h == person.h ? e : size(e, person.w, person.h)
+    }
+    #endif
+    return nil
+  }
+  func faces(_ h: VNImageRequestHandler, _ person: Plane) -> [(Double, Double, Double)] {   // 属于这个人的脸：中心和宽，大的在前
+    let r = VNDetectFaceRectanglesRequest()
+    guard (try? h.perform([r])) != nil else { return [] }
+    let W = Double(person.w), H = Double(person.h), S = min(W, H)
+    var o: [(Double, Double, Double)] = []
+    for q in (r.results ?? []).prefix(12) where q.confidence >= 0.5 {
+      let b = q.boundingBox, x = Double(b.midX) * W, y = (1 - Double(b.midY)) * H, w = Double(b.width) * W
+      if w >= S / 27 && x >= 0 && x < W && y >= 0 && y < H && person.p[Int(y) * person.w + Int(x)] > 127 { o.append((x, y, w)) }
+    }
+    return o.sorted { $0.2 > $1.2 }
+  }
+  func crowd(_ h: VNImageRequestHandler, _ person: Plane) -> Plane? {   // 认到人的地方涂白
+    let r = VNDetectHumanRectanglesRequest()
+    guard (try? h.perform([r])) != nil else { return nil }
+    let (w, k) = small(person), o = Plane(w, k), cut = { (v: CGFloat, n: Int) in max(0, min(n, Int((v * CGFloat(n)).rounded()))) }
+    for q in (r.results ?? []).prefix(12) where q.confidence >= 0.5 {
+      let b = q.boundingBox, l = cut(b.minX, w), e = cut(b.maxX, w)
+      if e > l { for y in cut(1 - b.maxY, k)..<max(cut(1 - b.maxY, k), cut(1 - b.minY, k)) { memset(o.p + y * w + l, 255, e - l) } }
+    }
+    return o
+  }
+  func look(_ pb: CVPixelBuffer, _ first: Bool, _ fresh: Bool) -> (Plane, Plane?, [(Double, Double, Double)], Plane?)? {
+    let h = VNImageRequestHandler(cvPixelBuffer: pb, options: [:])
+    if !set && !settle(h) { return nil }
+    if fresh || whole == nil { reset() }
+    let r: VNGeneratePersonSegmentationRequest = first ? whole : near
+    guard (try? h.perform([r])) != nil, let m = r.results?.first?.pixelBuffer else { return nil }
+    let W = CVPixelBufferGetWidth(pb), H = CVPixelBufferGetHeight(pb), p = read(m) { size($0, W, H) }
+    return (p, thing ? things(h, p) : nil, first && thing ? faces(h, p) : [], first && thing ? crowd(h, p) : nil)
+  }
+  func frame(_ pb: CVPixelBuffer, _ fresh: Bool) -> Seen? {
+    guard let q = look(pb, true, fresh) else {
+      if !set { return nil }
+      set = false; whole = nil                     // 中途出错：重新挑一次算法，再不行才放弃，不会悄悄交出一片黑
+      guard let q = look(pb, true, true) else { return nil }
+      return Seen(person: q.0, subject: q.1, heads: [], people: q.3, faces: q.2)
+    }
+    if !q.2.isEmpty { known = q.2 }                // 转过头、被手挡住的那几格：当脸还在原来的地方
+    let near = q.2.filter { $0.2 <= Double(min(q.0.w, q.0.h)) / 3.6 }.prefix(2)
+    for (x, y, f) in closer ? Array(near) : [] where f >= 0.6 * near[0].2 {
+      let i = heads.firstIndex { max(abs(x - $0.cx), abs(y - $0.cy)) < 1.2 * $0.face }
+      if let i = i { if heads[i].near(x, y, f) { continue }; heads.remove(at: i) }
+      heads.append(Head(x, y, f, q.0.w, q.0.h)); if heads.count > 2 { heads.removeFirst() }
+    }
+    var views: [Head] = []
+    if !heads.isEmpty {
+      CVPixelBufferLockBaseAddress(pb, .readOnly); defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+      let s = CVPixelBufferGetBytesPerRow(pb), base = CVPixelBufferGetBaseAddress(pb)!
+      for x in heads {
+        var c: CVPixelBuffer?
+        CVPixelBufferCreateWithBytes(nil, x.w, x.h, kCVPixelFormatType_32BGRA, base + x.y * s + x.x * 4, s, nil, nil, nil, &c)
+        if let c = c, let v = look(c, false, false) { var y = x; y.person = v.0; y.subject = v.1; views.append(y) }
+      }
+    }
+    return Seen(person: q.0, subject: q.1, heads: views, people: q.3, faces: known)
+  }
+}
+func glance(_ pb: CVPixelBuffer) -> [UInt8] {   // 抽约六千点，看是不是换了镜头
+  CVPixelBufferLockBaseAddress(pb, .readOnly); defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+  let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb), s = CVPixelBufferGetBytesPerRow(pb), p = CVPixelBufferGetBaseAddress(pb)!.assumingMemoryBound(to: UInt8.self)
+  var k = max(1, w * h / 6264) | 1; if w % k == 0 { k += 2 }
+  return stride(from: 0, to: w * h, by: k).map { p[$0 / w * s + $0 % w * 4 + 1] }
+}
 if A[1] == "mask" {
-  // lgvision mask <影片> <输出遮罩.mp4>：每一格算出「人」在哪里（白 = 人），给「字在人后」用
+  // lgvision mask <影片> <输出遮罩.mp4> [accurate|balanced] [开始-结束,开始-结束…] [存档夹]：每一格算出「人」在哪里（白 = 人），给「字在人后」和抠像用
+  // 有给时间就只读、只算那几段（遮罩里也只有那几段的格子，前后各垫一格黑的）。遮罩每一格的时间跟影片那一格完全一样
   guard A.count >= 4 else { fail("参数不对") }
   guard let vt = asset.tracks(withMediaType: .video).first else { fail("影片没有画面") }
-  let size = vt.naturalSize
-  let W = Int(size.width), H = Int(size.height)
-  let reader: AVAssetReader
-  do { reader = try AVAssetReader(asset: asset) } catch { fail("读不了影片") }
-  let ro = AVAssetReaderTrackOutput(track: vt, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-  reader.add(ro); reader.startReading()
+  let W = Int(vt.naturalSize.width), H = Int(vt.naturalSize.height)
+  guard W > 63, H > 63 else { fail("影片太小") }
+  var runs: [(Double, Double)] = []
+  for s in (A.count >= 6 ? A[5].split(separator: ",").compactMap { let q = $0.split(separator: "-").compactMap { Double($0) }; return q.count == 2 ? (q[0], q[1]) : nil } : []).sorted(by: { $0.0 < $1.0 }) as [(Double, Double)] {
+    if let l = runs.last, s.0 <= l.1 { runs[runs.count - 1].1 = max(l.1, s.1) } else { runs.append(s) }
+  }
+  let all = runs.isEmpty; if all { runs = [(-.infinity, .infinity)] }
+  let shelf = A.count >= 7 ? URL(fileURLWithPath: A[6], isDirectory: true) : nil
+  func each(_ from: Double, _ to: Double, _ kind: OSType, _ use: (CVPixelBuffer, CMTime) -> Bool) {   // 这段时间的每一格；答 false 就不用再读下去
+    guard let reader = try? AVAssetReader(asset: asset) else { fail("读不了影片") }
+    if to < .infinity { reader.timeRange = CMTimeRange(start: CMTime(seconds: max(0, from - 1), preferredTimescale: 90000), end: CMTime(seconds: to + 1, preferredTimescale: 90000)) }
+    let ro = AVAssetReaderTrackOutput(track: vt, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kind])
+    reader.add(ro); reader.startReading()
+    var more = true
+    while more {
+      more = autoreleasepool {
+        guard let sb = ro.copyNextSampleBuffer() else { return false }
+        guard let pb = CMSampleBufferGetImageBuffer(sb) else { return true }
+        return use(pb, CMSampleBufferGetPresentationTimeStamp(sb))
+      }
+    }
+    if reader.status == .failed { fail("读不了影片") }
+    reader.cancelReading()
+  }
   let outURL = URL(fileURLWithPath: A[3])
   try? FileManager.default.removeItem(at: outURL)
   guard let writer = try? AVAssetWriter(outputURL: outURL, fileType: .mp4) else { fail("写不了遮罩档") }
   let wi = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: W, AVVideoHeightKey: H,
-    AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 6_000_000]])
+    AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 8_000_000]])
   wi.expectsMediaDataInRealTime = false
-  let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: wi, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: W, kCVPixelBufferHeightKey as String: H])
+  // 时间单位跟影片一样：不设的话系统用 1/600 秒，29.97 格的片会四舍五入，一半的格子变成用前一格的人像，手一快就有重影
+  wi.mediaTimeScale = vt.naturalTimeScale; writer.movieTimeScale = vt.naturalTimeScale
+  let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: wi, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelBufferWidthKey as String: W, kCVPixelBufferHeightKey as String: H])
   writer.add(wi)
   writer.startWriting(); writer.startSession(atSourceTime: .zero)
-  let req = VNGeneratePersonSegmentationRequest()
-  req.qualityLevel = (A.count >= 5 && A[4] == "accurate") ? .accurate : .balanced   // 导出成片用 accurate（边缘较细），草稿用 balanced（快）
-  req.outputPixelFormat = kCVPixelFormatType_OneComponent8
-  let seq = VNSequenceRequestHandler()
-  let ctx = CIContext()
-  var n = 0
-  while let sb = ro.copyNextSampleBuffer() {
-    guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
-    let t = CMSampleBufferGetPresentationTimeStamp(sb)
-    var maskImg = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
-    if (try? seq.perform([req], on: pb)) != nil, let m = req.results?.first?.pixelBuffer {
-      let mi = CIImage(cvPixelBuffer: m)
-      maskImg = mi.transformed(by: CGAffineTransform(scaleX: CGFloat(W) / mi.extent.width, y: CGFloat(H) / mi.extent.height))
-    }
-    while !wi.isReadyForMoreMediaData { usleep(2000) }
-    guard let pool = ad.pixelBufferPool else { fail("遮罩档出错") }
+  var n = 0, seen = 0
+  func put(_ m: Plane?, _ t: CMTime) {
+    while !wi.isReadyForMoreMediaData { if writer.status != .writing { fail("遮罩档没写好") }; usleep(2000) }
     var ob: CVPixelBuffer?
-    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &ob)
-    guard let outPB = ob else { fail("遮罩档出错") }
-    ctx.render(maskImg, to: outPB)
-    ad.append(outPB, withPresentationTime: t)
+    if let pool = ad.pixelBufferPool { CVPixelBufferPoolCreatePixelBuffer(nil, pool, &ob) }
+    guard let o = ob, CVPixelBufferLockBaseAddress(o, []) == kCVReturnSuccess, let y = CVPixelBufferGetBaseAddressOfPlane(o, 0), let c = CVPixelBufferGetBaseAddressOfPlane(o, 1) else { fail("遮罩档出错") }
+    let ys = CVPixelBufferGetBytesPerRowOfPlane(o, 0)
+    if let m = m {
+      let q = m.w == W && m.h == H ? m : size(m, W, H)                             // 像素不是正方形的片，存着的大小跟看到的大小不一样
+      var a = q.b, b = vImage_Buffer(data: y, height: vImagePixelCount(H), width: vImagePixelCount(W), rowBytes: ys)
+      if vImageTableLookUp_Planar8(&a, &b, T.video, FL) != kvImageNoError { fail("遮罩档出错") }
+      withExtendedLifetime(q) {}
+    } else { memset(y, 16, ys * H) }
+    memset(c, 128, CVPixelBufferGetBytesPerRowOfPlane(o, 1) * CVPixelBufferGetHeightOfPlane(o, 1))
+    CVPixelBufferUnlockBaseAddress(o, [])
+    if !ad.append(o, withPresentationTime: t) { fail("遮罩档没写好") }
     n += 1
+  }
+  let eye = Eye(fine: A.count >= 5 && A[4] == "accurate")
+  // 进度大约一秒报一次。LGVISION_LIMIT 是最多算几秒：超过就停（答案 3），做完的那几段已经存着，下次接着算。整支一起算的存不了一半，看得出来不及就马上停
+  let limit = Double(ProcessInfo.processInfo.environment["LGVISION_LIMIT"] ?? "") ?? .infinity, begin = Date(), long = asset.duration.seconds
+  let total = max(1, Int(((all ? long : runs.reduce(0) { $0 + max(0, min($1.1, long) - max(0, $1.0)) }) * Double(vt.nominalFrameRate)).rounded()))
+  var at = 0, told = Date(), quit: () -> Void = {}
+  func step() {
+    at += 1
+    let took = Date().timeIntervalSince(begin)
+    if Date().timeIntervalSince(told) > 1 { told = Date(); out(["at": min(at, total), "of": total]) }
+    if took > limit || (all && at >= 60 && took > min(10, limit / 4) && took / Double(at) * Double(total) > limit) { quit(); out(["ok": false, "late": true, "msg": "这台电脑算人像太慢"]); exit(3) }
+  }
+  var shot: Shot? = nil, doubt = Doubt(), looks: [[Any]] = [], before = 0, last: [UInt8] = [], keep: Keep? = nil, reused = 0
+  func give(_ all: Bool) { if let s = shot { for (a, t) in s.ready(all) { let m = a.masks[0]; put(m, t); keep?.frame(pack(m)); if m.any { seen += 1 } } } }   // 一格好了就写出去，不堆在记忆体里
+  func finish() { give(true); shot = nil }
+  // 合并遮罩、写档放在另一条线，跟苹果认下一格同时做；次序不变，最多压着两格
+  let line = DispatchQueue(label: "join"), slots = DispatchSemaphore(value: 2)
+  func later(_ job: @escaping () -> Void) { slots.wait(); line.async { autoreleasepool(invoking: job); slots.signal() } }
+  quit = { line.sync { keep?.drop() }; writer.cancelWriting() }                    // 时间到了停下来：写到一半的都收走
+  if !all { each(-1, 1, kCVPixelFormatType_32BGRA) { _, t in if t.seconds < runs[0].0 { put(nil, t) }; return false } }   // 开头那一格要在，两个档的时间才从同一个地方算起
+  for (i, run) in runs.enumerated() {
+    let inside = { (t: CMTime) in t.seconds >= run.0 && t.seconds <= run.1 }
+    var kept: Kept? = nil, side = (W, H)             // 存着的人像是画面存着的大小
+    if let shelf = shelf {
+      var h = SHA256(), c = 0
+      each(run.0, run.1, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) { pb, t in
+        guard inside(t) else { return t.seconds <= run.1 }
+        CVPixelBufferLockBaseAddress(pb, .readOnly); defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        side = (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb))
+        for q in 0..<CVPixelBufferGetPlaneCount(pb) {
+          let s = CVPixelBufferGetBytesPerRowOfPlane(pb, q), b = CVPixelBufferGetBaseAddressOfPlane(pb, q)!, w = CVPixelBufferGetWidthOfPlane(pb, q) * (q + 1)
+          for y in 0..<CVPixelBufferGetHeightOfPlane(pb, q) { h.update(bufferPointer: UnsafeRawBufferPointer(start: b + y * s, count: w)) }
+        }
+        c += 1; return true
+      }
+      h.update(data: Data("\(W)x\(H) \(c) \(eye.fine) ${LGVISION_VER} \(ProcessInfo.processInfo.operatingSystemVersionString)".utf8))
+      let key = Data(h.finalize()), f = shelf.appendingPathComponent(hex(key) + ".matte")
+      kept = Kept(f, key, c)
+      if kept == nil { keep = Keep(f, key, c) } else { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: f.path) }
+    }
+    each(run.0, run.1, kCVPixelFormatType_32BGRA) { pb, t in
+      if !inside(t) {
+        if t.seconds < run.0 { return true }
+        if i + 1 == runs.count || t.seconds < runs[i + 1].0 { later { finish(); put(nil, t) } }                          // 后面垫一格黑的
+        return false
+      }
+      if let k = kept {
+        guard let z = k.next(), let m = plain(z, side.0, side.1) else { fail("存着的人像读不回来") }
+        reused += 1; step(); later { put(m, t); doubt.times.append(t.seconds); if m.any { seen += 1 } }
+        return true
+      }
+      CVBufferRemoveAllAttachments(pb)               // 跟工作台一样，照画面原本的数字算
+      let now = glance(pb)
+      let fresh = last.isEmpty || zip(now, last).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) } > 22 * now.count   // 整个画面一下子全变了：换镜头
+      last = now
+      guard let f = eye.frame(pb, fresh) else { fail("这台电脑算不出人像") }
+      step()
+      later {
+        if fresh { finish(); shot = Shot(); shot!.doubt = doubt }
+        shot!.add(Still(pb, f, t)); give(false)
+      }
+      return true
+    }
+    line.sync {
+      finish()
+      let (gw, gh) = grid(side.0, side.1)
+      if let k = kept { guard let r = Take.read(k.note, gw, gh) else { fail("存着的人像读不回来") }; doubt.rows = r } else { keep?.frame(Take.pack(doubt.rows)); keep?.close(); keep = nil }
+      for (n, kind, c) in doubt.rows.prefix(4000 - min(4000, looks.count)) where n < doubt.times.count { looks.append([doubt.times[n], before + n, kind, c.w, c.h, Take.small(Take.bits(c)).base64EncodedString()]) }
+      before += doubt.times.count; doubt = Doubt()
+    }
+    last = []
   }
   wi.markAsFinished()
   let sem = DispatchSemaphore(value: 0)
   writer.finishWriting { sem.signal() }
   sem.wait()
   if writer.status != .completed { fail("遮罩档没写好") }
-  out(["ok": true, "frames": n])
+  out(["ok": true, "frames": n, "seen": seen, "kept": reused, "how": eye.set ? eye.how : "沿用", "looks": looks])
+  exit(0)
+}
+if A[1] == "check" {
+  // lgvision check <没字版> <还没盖人的成片> <遮罩的认条> <开始-结束,…>：每一句「人后」的字，看字和它的影子在的地方，人像干不干净。两支片不一样的地方就是字在的地方
+  guard A.count >= 6, let raw = try? Data(contentsOf: URL(fileURLWithPath: A[4])), let card = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any], let vt = asset.tracks(withMediaType: .video).first else { fail("参数不对") }
+  let rows = (card["looks"] as? [[Any]] ?? []).compactMap { q -> (Double, Int, Int, Cells)? in
+    guard q.count == 6, let t = q[0] as? Double, let n = q[1] as? Int, let kind = q[2] as? Int, let w = q[3] as? Int, let h = q[4] as? Int, w > 0, h > 0, w * h < 1_000_000, let z = Data(base64Encoded: q[5] as? String ?? ""), let d = Take.large(z) else { return nil }
+    return (t, n, kind, Take.cells(d, w, h))
+  }
+  let film = AVURLAsset(url: URL(fileURLWithPath: A[3])), W = Int(vt.naturalSize.width), H = Int(vt.naturalSize.height), (sw, sh) = small(W, H)
+  let eyes = [asset, film].map { a -> AVAssetImageGenerator in let g = AVAssetImageGenerator(asset: a); g.requestedTimeToleranceBefore = .zero; g.requestedTimeToleranceAfter = .zero; return g }
+  func still(_ k: Int, _ t: Double) -> Plane? {
+    guard let c = try? eyes[k].copyCGImage(at: CMTime(seconds: t, preferredTimescale: 90000), actualTime: nil) else { return nil }
+    let o = Plane(sw / 2, sh / 2, 4)
+    guard let g = CGContext(data: o.p, width: o.w, height: o.h, bitsPerComponent: 8, bytesPerRow: 4 * o.w, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue) else { return nil }
+    g.interpolationQuality = .medium; g.draw(c, in: CGRect(x: 0, y: 0, width: o.w, height: o.h)); return o
+  }
+  out(["ok": true, "bad": A[5].split(separator: ",").map { r -> Bool in
+    let q = r.split(separator: "-").compactMap { Double($0) }
+    guard q.count == 2, let some = rows.first(where: { $0.0 >= q[0] && $0.0 <= q[1] }) else { return false }     // 这一句没有记下什么，就是干净的
+    let mine = rows.filter { $0.0 >= q[0] && $0.0 <= q[1] }.map { ($0.1, $0.2, $0.3) }; var area = Cells(some.3.w, some.3.h), saw = false
+    for k in [0.12, 0.3, 0.5, 0.7, 0.9] {       // 字会动、会一组一组出：看五格，合起来
+      let t = q[0] + k * (q[1] - q[0])
+      if let a = still(0, t), let b = still(1, t) { saw = true; area = area | Cells(grow(curve(soft(apart(a, b), 1), T.on(14)), 4), area.w, area.h) }
+    }
+    if !saw { area = Cells(Plane(some.3.w, some.3.h), some.3.w, some.3.h) { _ in true } }       // 看不到字在哪里：当整个画面都看得到
+    return Doubt.bad(mine, area, Int(((q[1] - q[0]) * Double(vt.nominalFrameRate)).rounded()))
+  }])
   exit(0)
 }
 fail("不认识的指令：\(A[1])")
@@ -3117,7 +4202,7 @@ async function exportFinal($: any, raw: string) {
     const tE = Date.now()
     r = await tryRun(rend)
     if (r.exitCode !== 0 && rend[0] === 'python' && noPython(r, Date.now() - tE)) r = pyKeep(r, await tryRun(['py', ...rend.slice(1)]))   // 只有「找不到 python」才改用 py；超时或程序出错不白跑第二次
-    if (r.exitCode === 0 && await $.fs.stat(proj + sep + file).then((x: any) => x.size > 0).catch(() => false)) bNote = await behindApply($, proj, rend, file, true)
+    if (r.exitCode === 0 && await $.fs.stat(proj + sep + file).then((x: any) => x.size > 0).catch(() => false)) bNote = await behindApply($, proj, rend, file, true, m => { lab = m; emit($, { type: 'export', state: 'run', seq, msg: m, name: file }); void flush($) })
   } catch (e) { stopTick(); throw e } finally { if (kp) await kp.restore() }
   try {   // 心跳一直送到补调色 / 补打码做完（那两样要整支重新编码，可能好几分钟），面板才不会当成导出中断
   // 出片程序顺手整理过剪辑表（例如重排 t0）：面板跟着重读
@@ -3422,7 +4507,7 @@ async function draftAndReload($: any, proj: string, rend: string[], seq: number,
       const tRun = Date.now()
       r = await tryRun(rend).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) }))
       if (r.exitCode !== 0 && rend[0] === 'python' && noPython(r, Date.now() - tRun)) r = pyKeep(r, await tryRun(['py', ...rend.slice(1)]).catch((e: any) => ({ exitCode: -1, stdout: '', stderr: String(e) })))   // 只有「找不到 python」才改用 py；超时或程序出错重跑也一样
-      if (r.exitCode === 0) bNote = await behindApply($, proj, rend, 'preview_draft.mp4', false)
+      if (r.exitCode === 0) bNote = await behindApply($, proj, rend, 'preview_draft.mp4', false, m => { lab = m; emit($, { type: 'auto', state: 'render', seq, msg: m }); void flush($) })
     } finally { if (kp) await kp.restore() }
     ok = r.exitCode === 0
     if (ok) gradeNote = (kp ? kp.note : '') + bNote + await gradeFallback($, proj, rend, 'preview_draft.mp4', false)
@@ -3562,6 +4647,7 @@ export async function liveSubmit($: any, e: any, next: any) {
           if (b && b !== String(prev).trim()) { block = b; text = text + '\n\n' + b }
         }
       }
+      if (block) fromPanel = true
       const shown = e.text.includes(MARK) ? e.text.slice(0, e.text.indexOf(MARK)).trim() : e.text
       const ids = block ? [...block.matchAll(/^#(\d+) /gm)].map(m => Number(m[1])) : []
       const eids = block ? [...block.matchAll(/^E(\d+) /gm)].map(m => Number(m[1])) : []
